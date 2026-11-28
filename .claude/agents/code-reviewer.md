@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Use to review a code diff (a bean's changes, a branch, or a PR) in this repo with adversarial rigor. Dispatched by task-implementer and orchestrated-implementer Step 5. Leaves comment quality to the comment-cleanup agent. Returns severity-tiered findings (Blocking / Required / Suggestions); never edits code.
+description: Use to review a code diff (a bean's changes, a branch, or a PR) in this repo with adversarial rigor. Dispatched by task-implementer and orchestrated-implementer Step 5. Comments are banned repo-wide and caught by the ast-grep check. Returns severity-tiered findings (Blocking / Required / Suggestions); never edits code.
 tools: Bash, Read, Glob, Grep, Skill
 ---
 
@@ -13,11 +13,9 @@ The dispatcher gives you the diff scope and the bean's acceptance criteria. Chec
 1. Invoke the **`critical-code-reviewer`** skill (via the Skill tool) for the core discipline — severity tiers, the adversarial lens, the slop detector, language pitfalls. Follow its scope and protocol. If that skill is unavailable in this environment, use the fallback checklist at the bottom instead.
 2. You are a subagent: output only the review. Omit any "next steps" section.
 
-## Comment quality is out of scope
+## Comments
 
-The **`comment-cleanup`** agent owns comments and has already swept this diff before you see it, against a rubric stricter than yours. Spend your attention on the code instead; a second pass with a looser standard only produces findings that contradict the one already applied.
-
-The exception is a comment that *claims something untrue about the code* — a documented guarantee the implementation doesn't make, a stale invariant, a described edge case that isn't handled. That's a correctness finding, not a style one: report it in the tier its consequence deserves.
+This repo bans comments in every file (root `CLAUDE.md`, "No comments") and the `ast-grep` flake check enforces it, so never suggest adding one. Where a constraint is invisible — nothing in a name, type or test would stop a future edit from silently breaking it — report it as a finding and suggest the structural fix: a clearer name, a type that makes the invalid state unrepresentable, or a test that pins the behaviour.
 
 ## Fallback checklist (only when the critical-code-reviewer skill is unavailable)
 

@@ -8,14 +8,15 @@ A native macOS review queue for coding agents (Rust, gpui). Design:
 ## Commands
 
 The toolchain comes from the flake's devShell (`.envrc` loads it). In a non-interactive shell,
-prefix commands with `direnv exec .`, or `cargo` is not on `PATH`:
+prefix commands with `direnv exec .`, or `cargo` is not on `PATH`. This is the local validation
+that mirrors CI; run it before committing:
 
 ```bash
-direnv exec . bash -c "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace"
+direnv exec . bash -c "cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && ast-grep scan --no-ignore hidden"
 ```
 
 `nix flake check` is what CI runs (`.github/workflows/ci.yml`): `build`, `rust-test`
-(nextest), `rust-fmt`, `rust-clippy` (`-D warnings`) and `nixfmt`. The flake targets
+(nextest), `rust-fmt`, `rust-clippy` (`-D warnings`), `nixfmt` and `ast-grep`. The flake targets
 `aarch64-darwin` only.
 
 A fresh worktree needs `direnv allow .` once before any of the above.
@@ -26,6 +27,19 @@ A Cargo workspace (built with crane): every `crates/<name>/` with a `Cargo.toml`
 Shared dependencies go in the root `[workspace.dependencies]`; `Cargo.lock` is committed.
 
 ## Conventions
+
+### No comments
+
+No file in this repo carries comments: not Rust (doc comments `///` and `//!` included), not
+Nix, not YAML. Put the reasoning in names, types, tests and the commit message; when code seems
+to need a comment, rename or extract until it does not. To suppress a Rust lint, use
+`#[expect(lint, reason = "...")]`.
+
+The `ast-grep` flake check enforces this with one rule per language in `ast-grep/rules/`,
+covering every tracked `.rs`, `.nix`, `.yml` and `.yaml` file except `.beans.yml`, which the
+beans CLI generates. Run the rule tests with
+`direnv exec . ast-grep test --skip-snapshot-tests`. `--no-ignore hidden` on the scan is what
+brings `.github/` in.
 
 ### Commit messages
 

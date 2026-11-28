@@ -18,7 +18,6 @@
       crane,
     }:
     let
-      # obelus is a macOS app (gpui), so there is no Linux output to build or check.
       system = "aarch64-darwin";
       pkgs = import nixpkgs {
         inherit system;
@@ -26,9 +25,6 @@
       };
       inherit (pkgs) lib;
 
-      # Built binaries embed rust-src paths, which would pull the whole toolchain into
-      # the runtime closure, so the build toolchain leaves it out and only the
-      # devShell adds it.
       buildToolchain = pkgs.rust-bin.stable.latest.default;
       devToolchain = buildToolchain.override {
         extensions = [
@@ -39,10 +35,7 @@
 
       craneLib = (crane.mkLib pkgs).overrideToolchain buildToolchain;
 
-      # Shared by the package and every check, so dependencies compile once into
-      # `cargoArtifacts`.
       commonArgs = {
-        # The root manifest is a virtual workspace, so crane cannot infer a name.
         pname = "obelus";
         version = "0.1.0";
         src = lib.fileset.toSource {
@@ -63,7 +56,6 @@
         commonArgs
         // {
           inherit cargoArtifacts;
-          # Tests run in the rust-test check instead.
           doCheck = false;
           meta.mainProgram = "obelus";
         }
@@ -87,11 +79,37 @@
           nixfmt --check ${./flake.nix}
           touch $out
         '';
+        ast-grep =
+          let
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./sgconfig.yml
+                ./ast-grep
+                (lib.fileset.fileFilter (
+                  file:
+                  lib.any file.hasExt [
+                    "rs"
+                    "nix"
+                    "yml"
+                    "yaml"
+                  ]
+                ) ./.)
+              ];
+            };
+          in
+          pkgs.runCommandLocal "ast-grep-check" { nativeBuildInputs = [ pkgs.ast-grep ]; } ''
+            cd ${src}
+            ast-grep test --skip-snapshot-tests
+            ast-grep scan --no-ignore hidden
+            touch $out
+          '';
       };
 
       devShells.${system}.default = pkgs.mkShell {
         packages = [
           devToolchain
+          pkgs.ast-grep
           pkgs.cargo-nextest
           pkgs.nil
           pkgs.nixfmt

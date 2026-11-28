@@ -1,0 +1,8 @@
+id: no-comments-nix
+valid:
+  - '{ url = "https://example.com/#anchor"; }'
+  - "{ script = ''\n  # a shell comment inside a Nix string\n''; }"
+invalid:
+  - '# a line comment'
+  - '{ a = 1; # trailing }'
+  - '/* a block comment */'

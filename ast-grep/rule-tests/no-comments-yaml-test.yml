@@ -1,0 +1,7 @@
+id: no-comments-yaml
+valid:
+  - 'url: "https://example.com/#anchor"'
+  - "run: |\n  # a shell comment inside a block scalar\n  echo hi"
+invalid:
+  - '# a line comment'
+  - 'a: 1 # trailing'

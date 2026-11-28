@@ -65,33 +65,24 @@ Then follow each bean's plan and the repo's conventions (see the root and neares
 beans update <id> --body-replace-old "- [ ] <item>" --body-replace-new "- [x] <item>"
 ```
 
-**Write comments why-first.** Add a comment only where non-obvious rationale, assumptions, or domain context add lasting value — explain *why*, never restate *what* the code already says. Two traps to avoid even within a *why* comment: **don't duplicate an adjacent name** — a test title, function name, or descriptive variable is already documentation, so a comment that paraphrases it is noise; and **keep it as short as the rationale** — when one clause carries the why, the surrounding sentences are narration, so cut them. A why-comment is not automatically good; it must be brief and non-redundant. Leave a comment out rather than pad it. This is proactive authoring, not a cleanup pass over the finished diff. Step 5 sweeps the finished diff with the **comment-cleanup** agent regardless, but that pass only subtracts — the context it can't recover is the rationale you never wrote down.
+**Write no comments.** This repo bans them in every file (see the root `CLAUDE.md`, "No comments"), and the `ast-grep` flake check fails on any. Put the reasoning in names, types, tests and the commit message; when code seems to need a comment, rename or extract until it does not.
 
-Validate the way the repo expects — the full check that CI runs:
-
-```bash
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-```
+Validate the way the repo expects: run the local validation command from the root `CLAUDE.md` ("Commands"), which mirrors what CI's `nix flake check` runs.
 
 Do not move on with failing checks.
 
 ## Step 5 — Subagent review
 
-Hand the change to fresh subagents rather than reviewing your own work — a second context catches what the implementing one rationalizes away. Three passes, dispatched **in this order**:
+Hand the change to fresh subagents rather than reviewing your own work — a second context catches what the implementing one rationalizes away. Two read-only passes, dispatched **in this order**:
 
 1. **`ontological-reviewer`** (`subagent_type: ontological-reviewer`) — wraps the **ontological-review** skill in change mode as a read-only reviewer, so a finding stays the author's decision. Give it the diff scope for this branch. You are the worst-placed reader for this pass: you just invented these concepts, so you are the least likely to notice that the system already had a word for one of them.
-2. **`comment-cleanup`** (`subagent_type: comment-cleanup`) — sweeps the diff against the repo's why-first comment standard and applies its removals and rewrites directly. Give it the diff scope for this branch.
-3. **`code-reviewer`** (`subagent_type: code-reviewer`) — wraps the critical-code-reviewer discipline. Scope it to the same diff and give it the acceptance criteria of every bean in your subtree so it checks intent, not just style.
+2. **`code-reviewer`** (`subagent_type: code-reviewer`) — wraps the critical-code-reviewer discipline. Scope it to the same diff and give it the acceptance criteria of every bean in your subtree so it checks intent, not just style.
 
-Run them sequentially, not concurrently: the cleanup agent edits the working tree while the other two only read it, so anything running alongside it would cite line numbers that shift underneath it and flag comments that are already gone. Cleanup before the code review also means the reviewer reads the diff that will actually land.
-
-Ontology first, ahead of cleanup, because that pass reads comments as primary evidence — a comment spelling out which field combinations are legal, or what unit a parameter is in, is how it finds a distinction the code failed to make. Cleanup rewrites exactly those comments, so running it first destroys the evidence. Its findings also tend to produce renames and reuse of existing concepts, which the later passes should see.
+Ontology first: its findings tend to produce renames and reuse of existing concepts, which the code review should see.
 
 Triage the ontological findings by the tier the skill assigns them: fix **Introduced** items before moving on — the code is still open and they are cheap now and expensive after the concept has spread. **Entrenched** items are pre-existing splits this change deepens; you are running unattended, so do not widen the branch's scope to fix one — file it as a bean and name it in the merge summary. Offer **Pre-existing** items as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
 
 Triage the reviewer's findings: address Blocking and Required items before landing. For Suggestions, apply the worthwhile ones and offer the rest to the user as optional follow-up beans.
-
-Read the cleanup agent's edits as you would any diff — it is subtractive by design and did not write the code, so restore anything it cut that carried a real constraint (a protocol field, a load-bearing write order, a pinned wire format). Its judgment on *your* prose is better than yours; its judgment on what the code depends on is not.
 
 Re-run validation after any fixes from either pass.
 
