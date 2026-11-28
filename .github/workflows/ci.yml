@@ -10,20 +10,15 @@ permissions:
   contents: read
 
 jobs:
-  # Branch protection should require this job's name as the status context.
   flake-check:
-    # macos-latest is arm64, matching the flake's only system (aarch64-darwin).
     runs-on: macos-latest
-    # Without a cap, a hung build holds the runner for GitHub's 6 h default.
     timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write # niks3-action's OIDC push to nimbus
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
-      # Fork PRs get no secrets, so the load fails soft: Nix treats nimbus's 401s as
-      # cache misses and builds instead.
       - name: Load nimbus read token
         id: op
         continue-on-error: true
@@ -32,8 +27,6 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           NIMBUS_READ_TOKEN: op://dev-obelus/nimbus-gha-obelus/credential
 
-      # macOS's BSD `install` has no `-D`, hence mkdir + tee. The file exists even
-      # without a token, since nix.conf points at it.
       - name: Write nimbus netrc
         env:
           NIMBUS_READ_TOKEN: ${{ steps.op.outputs.NIMBUS_READ_TOKEN }}
@@ -45,8 +38,6 @@ jobs:
               | sudo tee /etc/nix/netrc > /dev/null
           fi
 
-      # Upstream Nix, not Determinate: with `id-token: write` Determinate logs in to
-      # FlakeHub and every lookup 401s there first, and it overrides `netrc-file`.
       - uses: DeterminateSystems/nix-installer-action@v22
         with:
           determinate: false
@@ -55,11 +46,7 @@ jobs:
             extra-substituters = https://nimbus.jb7.sh/cache
             extra-trusted-public-keys = nimbus.jb7.sh-1:xC0SywnAo21b9XFPpFuiM5ht1Pllne791lwdeZJkJjY=
 
-      # Pushes every output built after this step. Only main pushes: the trust rule
-      # binds refs/heads/main, because nimbus signs whatever it is sent and main's
-      # builds substitute it. Pinned to a commit because it can mint the job's
-      # identity token.
-      - uses: Mic92/niks3-action@01820a2b97ac01531ad9fb859db94af63ffcbd83 # v1.10.0
+      - uses: Mic92/niks3-action@01820a2b97ac01531ad9fb859db94af63ffcbd83
         with:
           server-url: https://nimbus.jb7.sh
           skip-push: ${{ github.ref != 'refs/heads/main' }}

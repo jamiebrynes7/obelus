@@ -1,0 +1,13 @@
+id: no-comments-rust
+valid:
+  - 'const URL: &str = "https://example.com";'
+  - 'const NOT_A_COMMENT: &str = "/* nor this */";'
+  - 'const RAW: &str = r#"// x /* y */"#;'
+  - "const SLASH: char = '/';"
+invalid:
+  - '// a line comment'
+  - '/// a doc comment'
+  - '//! an inner doc comment'
+  - '/* a block comment */'
+  - '/** a block doc comment */'
+  - 'fn f() -> u8 { 1 /* trailing */ }'

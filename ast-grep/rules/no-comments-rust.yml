@@ -1,0 +1,9 @@
+id: no-comments-rust
+language: rust
+severity: error
+message: comments are not allowed
+note: 'Put the reasoning in names, types, tests or the commit message. To suppress a Rust lint, use #[expect(lint, reason = "...")].'
+rule:
+  any:
+    - kind: line_comment
+    - kind: block_comment

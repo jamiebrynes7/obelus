@@ -1,0 +1,9 @@
+id: no-comments-yaml
+language: yaml
+severity: error
+message: comments are not allowed
+note: 'Put the reasoning in names, types, tests or the commit message. To suppress a Rust lint, use #[expect(lint, reason = "...")].'
+rule:
+  kind: comment
+ignores:
+  - .beans.yml
