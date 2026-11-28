@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# dispatch <bean-id> <model> — claim a bean's subtree and start an implementer on it.
+#
+# Derives branch, slug, title and the full claim set from the bean itself: claiming
+# only the parent leaves its child tasks ready, and the next selection hands them to
+# a second workspace already duplicating work in flight.
+
+source "$(dirname "$0")/lib.sh"
+init_state
+
+# No default model: a script cannot see which model the orchestrator runs on, and a
+# hard-coded fallback silently goes stale when a new model ships.
+bean="${1:?usage: dispatch <bean-id> <model>}"
+model="${2:?usage: dispatch <bean-id> <model>}"
+[[ "$model" == */* ]] || model="claude/$model"
+
+# paseo run accepts an unknown model id without complaint and the child then fails on
+# its first provider call, minutes later and out of view. Check it here instead.
+provider="${model%%/*}"; modelId="${model#*/}"
+paseo provider models "$provider" --json 2>/dev/null | jq -e --arg m "$modelId" \
+  'any(.[]; .id == $m)' >/dev/null || die "unknown model for provider $provider: $modelId"
+
+[[ -n "$(ledger_get "$bean")" ]] && die "$bean is already in the ledger"
+
+meta="$(beans query --json "{ bean(id: \"$bean\") {
+  id title type slug status
+  children { id status children { id status children { id status } } }
+} }")"
+[[ "$(jq -r '.bean' <<<"$meta")" == "null" ]] && die "no such bean: $bean"
+
+title="$(jq -r '.bean.title' <<<"$meta")"
+slug="$(jq -r '.bean.slug' <<<"$meta")"
+branch="$(jq -r '.bean.type' <<<"$meta")/$slug"
+
+# Every non-terminal bean in the subtree. A completed child must not be reopened.
+mapfile -t claims < <(jq -r '[.bean | .. | objects | select(has("id"))]
+  | map(select(.status != "completed" and .status != "scrapped"))
+  | .[].id' <<<"$meta")
+[[ ${#claims[@]} -gt 0 ]] || die "$bean has no claimable beans"
+
+for c in "${claims[@]}"; do
+  held="$(jq -r --arg c "$c" '.[] | select(.status == "in-flight") | select(.claims | index($c)) | .bean' "$Ledger")"
+  [[ -n "$held" ]] && die "$c is already claimed by in-flight $held"
+done
+
+wks=""
+rollback() {
+  # Failing after workspace create would otherwise leak the worktree.
+  [[ -n "$wks" ]] && paseo workspace archive "$wks" >/dev/null 2>&1
+  for c in "${claims[@]}"; do release_claim "$c"; done
+}
+trap rollback ERR
+
+for c in "${claims[@]}"; do beans update "$c" -s in-progress >/dev/null; done
+
+# Two calls, not one: `paseo run --new-workspace` reports the workspace id only as a
+# human-readable line, while `workspace create --json` returns it as data.
+wks="$(paseo workspace create --json --isolation worktree --mode branch-off \
+  --base origin/main \
+  --new-branch "$branch" --worktree-slug "$slug" \
+  --title "$bean $title" | jq -r '.workspaceId')"
+[[ -n "$wks" && "$wks" != "null" ]] || die "workspace create returned no id"
+
+agent="$(paseo run -d --json --provider "$model" --mode auto --workspace "$wks" \
+  --label "bean=$bean" --label role=obelus-implementer \
+  "/orchestrated-implementer $bean" | jq -r '.agentId')"
+[[ -n "$agent" && "$agent" != "null" ]] || die "paseo run returned no agent id"
+
+# Spawned from this session, a child is its subagent and dies with it.
+paseo agent detach "$agent" >/dev/null
+trap - ERR
+
+ledger_put "$(jq -nc --arg b "$bean" --arg t "$title" --arg w "$wks" \
+  --arg a "$agent" --arg br "$branch" --argjson c "$(printf '%s\n' "${claims[@]}" | jq -Rn '[inputs]')" \
+  '{bean:$b, title:$t, workspace:$w, agent:$a, branch:$br, claims:$c, status:"in-flight", pr:null}')"
+
+jq -nc --arg b "$bean" --arg w "$wks" --arg a "$agent" --arg br "$branch" \
+  --argjson c "$(printf '%s\n' "${claims[@]}" | jq -Rn '[inputs]')" \
+  '{bean:$b, workspace:$w, agent:$a, branch:$br, claimed:$c}'

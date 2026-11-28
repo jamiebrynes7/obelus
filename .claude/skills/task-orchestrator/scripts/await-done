@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# await-done [timeout] — block until at least one child reports DONE, then print
+# "<bean-id> <agent-id>" per line.
+#
+# The bus is a directory of marker files, one per landed unit, dropped by the child
+# itself (see orchestrated-implementer Step 9). A file persists until drained, so a
+# DONE written while we were reaping is picked up by the next call rather than lost —
+# which is what the removed `paseo chat` needed a cursor to fake.
+
+source "$(dirname "$0")/lib.sh"
+init_state
+
+timeout="${1:-25m}"
+case "$timeout" in
+  *m) seconds=$(( ${timeout%m} * 60 )) ;;
+  *s) seconds=${timeout%s} ;;
+  *)  seconds=$timeout ;;
+esac
+
+# A marker for a bean we are not holding in flight is stale — a child that wrote twice,
+# or a leftover from a released run. Consume it silently rather than reaping a slot twice.
+drain() {
+  local f bean agent live
+  for f in "$DoneDir"/*; do
+    [[ -e "$f" ]] || continue
+    bean="$(basename "$f")"
+    agent="$(tr -d '[:space:]' < "$f")"
+    rm -f "$f"
+    live="$(ledger_get "$bean")"
+    [[ -n "$live" && "$(jq -r '.status' <<<"$live")" == "in-flight" ]] || {
+      note "ignoring stale DONE marker for $bean"
+      continue
+    }
+    echo "$bean ${agent:-unknown}"
+  done
+}
+
+found="$(drain)"
+deadline=$(( SECONDS + seconds ))
+while [[ -z "$found" && $SECONDS -lt $deadline ]]; do
+  sleep 10
+  found="$(drain)"
+done
+
+if [[ -z "$found" ]]; then
+  silent=$(( $(cat "$SilentCount") + 1 ))
+  echo "$silent" > "$SilentCount"
+  note "no DONE markers after ${timeout} (${silent} consecutive silent waits)"
+  [[ $silent -ge 2 ]] && note "two silent waits: run .claude/skills/task-orchestrator/scripts/inflight to check for a stalled or dead child"
+  exit 0
+fi
+
+echo 0 > "$SilentCount"
+echo "$found"

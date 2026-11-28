@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# inflight — the ledger, joined against each child's live agent status.
+#
+# The escape hatch for Step 5: a child that merged its PR and died, or one whose PR is
+# permanently conflicted, never posts DONE and would otherwise starve its slot forever.
+
+source "$(dirname "$0")/lib.sh"
+init_state
+
+jq -c '.[]' "$Ledger" | while read -r e; do
+  agent="$(jq -r '.agent' <<<"$e")"
+  live="$(paseo inspect "$agent" --json 2>/dev/null | jq -c '{status: .Status, archived: .Archived}' || echo 'null')"
+  jq -c --argjson live "$live" '{bean, title, status, branch, workspace, pr, agent: $live}' <<<"$e"
+done

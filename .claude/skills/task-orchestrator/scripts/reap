@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# reap <bean-id> — tear down a landed unit's workspace and refresh main.
+
+source "$(dirname "$0")/lib.sh"
+init_state
+
+bean="${1:?usage: reap <bean-id>}"
+entry="$(ledger_get "$bean")"
+[[ -n "$entry" ]] || die "$bean is not in the ledger"
+[[ "$(jq -r '.status' <<<"$entry")" == "in-flight" ]] || die "$bean is not in flight"
+
+wks="$(jq -r '.workspace' <<<"$entry")"
+branch="$(jq -r '.branch' <<<"$entry")"
+mapfile -t claims < <(jq -r '.claims[]' <<<"$entry")
+
+paseo workspace archive "$wks" >/dev/null
+# Archive deregisters the worktree but leaves the branch; without both, branches accumulate.
+git -C "$RepoRoot" worktree prune
+git -C "$RepoRoot" branch -D "$branch" >/dev/null 2>&1 || note "branch $branch already gone"
+
+# The child's own PR carries these beans to completed on main.
+for c in "${claims[@]}"; do release_claim "$c"; done
+ledger_set "$bean" '.status = "landed"'
+
+# Recorded before the refresh: once the entry is landed reap cannot be re-run, so a
+# refresh failure must not cost the final report its PR link.
+pr="$(gh pr list --head "$branch" --state merged --limit 1 --json number,url,title \
+  | jq -c '.[0] // null')" \
+  || die "looking up the merged PR failed; reaped $bean but main was not refreshed"
+[[ "$pr" != "null" ]] && ledger_set "$bean" "$(printf '.pr = %s' "$pr")"
+
+# Rebase onto an explicit ref: a bare pull rebases onto whatever FETCH_HEAD holds, and a
+# sibling worktree fetching concurrently can leave several heads there.
+git -C "$RepoRoot" fetch origin main \
+  || die "fetching origin main failed; reaped $bean but main was not refreshed"
+
+# Set the remaining claims aside by hand rather than with --autostash: a conflicted
+# autostash reapply exits 0 and parks its entry on the stash stack every worktree shares.
+claims_stash="$(git -C "$RepoRoot" stash create)" \
+  || die "setting claims aside failed; resolve existing conflicts in $RepoRoot, then refresh main"
+if [[ -n "$claims_stash" ]]; then
+  # Until the reapply, this dangling commit is the only copy of the claims.
+  note "claims set aside in $claims_stash"
+  git -C "$RepoRoot" reset -q --hard
+fi
+if ! git -C "$RepoRoot" rebase origin/main; then
+  # Fails with "no rebase in progress" when the rebase never started; either way the tree is back.
+  git -C "$RepoRoot" rebase --abort >/dev/null || true
+  [[ -z "$claims_stash" ]] || git -C "$RepoRoot" stash apply -q "$claims_stash"
+  die "rebasing main onto origin/main failed; reaped $bean but main was not refreshed"
+fi
+
+# A child that filed a follow-up touching a bean we hold claimed conflicts on the
+# reapply, so rebuild the conflicted files from the ledger rather than leaving markers.
+if [[ -n "$claims_stash" ]] && ! git -C "$RepoRoot" stash apply -q "$claims_stash"; then
+  mapfile -t unmerged < <(git -C "$RepoRoot" diff --name-only --diff-filter=U)
+  (( ${#unmerged[@]} )) || die "reapplying claims from $claims_stash failed; resolve it in $RepoRoot"
+  # Checked before touching any file, so a die leaves every claim where git put it.
+  for f in "${unmerged[@]}"; do
+    [[ "$f" == .beans/* ]] \
+      || die "$f conflicted on reapplying claims from $claims_stash; resolve it in $RepoRoot, then re-apply the in-flight claims"
+  done
+  note "claims conflicted with the refreshed main; rebuilding them from the ledger"
+  for f in "${unmerged[@]}"; do
+    git -C "$RepoRoot" restore --staged --worktree --source=HEAD -- "$f"
+  done
+  while read -r c; do beans update "$c" -s in-progress >/dev/null; done < <(inflight_claims)
+fi
+
+jq -nc --arg b "$bean" --argjson pr "$pr" '{bean:$b, reaped:true, pr:$pr}'

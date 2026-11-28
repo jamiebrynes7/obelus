@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# rollup-candidates <bean-id> — walk the landed bean's parent chain and report, for
+# each ancestor, whether every child is now terminal.
+#
+# Mechanical input to a judgment call: completing an ancestor claims something shipped,
+# so the caller decides which of these to actually roll up.
+
+source "$(dirname "$0")/lib.sh"
+
+bean="${1:?usage: rollup-candidates <bean-id>}"
+id="$(beans query --json "{ bean(id: \"$bean\") { parent { id } } }" | jq -r '.bean.parent.id // empty')"
+
+while [[ -n "$id" ]]; do
+  info="$(beans query --json "{ bean(id: \"$id\") {
+    id title type status children { id title status } parent { id }
+  } }")"
+
+  jq -c '.bean | {
+    id, title, type, status,
+    open: [.children[] | select(.status != "completed" and .status != "scrapped")] | length,
+    completed: [.children[] | select(.status == "completed")] | length,
+    scrapped: [.children[] | select(.status == "scrapped")] | length,
+    ready: ([.children[] | select(.status != "completed" and .status != "scrapped")] | length) == 0,
+    blockers: [.children[] | select(.status != "completed" and .status != "scrapped") | .title]
+  }' <<<"$info"
+
+  # Stop at the first ancestor with unfinished children — nothing above it can be ready.
+  [[ "$(jq -r '[.bean.children[] | select(.status != "completed" and .status != "scrapped")] | length' <<<"$info")" == "0" ]] || break
+  id="$(jq -r '.bean.parent.id // empty' <<<"$info")"
+done
