@@ -11,20 +11,13 @@ const SESSION_ID_SUFFIX_LEN: usize = 6;
 #[serde(try_from = "String", into = "String")]
 pub struct SessionId(String);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid session id {0:?}: expected {prefix} followed by {suffix_len} lowercase letters or digits",
+    prefix = SESSION_ID_PREFIX,
+    suffix_len = SESSION_ID_SUFFIX_LEN
+)]
 pub struct InvalidSessionId(String);
-
-impl fmt::Display for InvalidSessionId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "invalid session id {:?}: expected {SESSION_ID_PREFIX} followed by {SESSION_ID_SUFFIX_LEN} lowercase letters or digits",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for InvalidSessionId {}
 
 impl SessionId {
     pub const RANDOM_BYTES: usize = SESSION_ID_SUFFIX_LEN;
@@ -77,16 +70,9 @@ impl fmt::Display for SessionId {
 #[serde(try_from = "String", into = "String")]
 pub struct Title(String);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("title must not be empty")]
 pub struct InvalidTitle;
-
-impl fmt::Display for InvalidTitle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("title must not be empty")
-    }
-}
-
-impl std::error::Error for InvalidTitle {}
 
 impl Title {
     pub fn as_str(&self) -> &str {

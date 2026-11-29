@@ -1,12 +1,13 @@
-use std::fmt;
 use std::process::ExitCode;
 
 use obelus::client::ClientError;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Failure {
+    #[error("{0}")]
     Usage(String),
-    Daemon(ClientError),
+    #[error(transparent)]
+    Daemon(#[from] ClientError),
 }
 
 impl Failure {
@@ -15,20 +16,5 @@ impl Failure {
             Self::Usage(_) => ExitCode::from(1),
             Self::Daemon(_) => ExitCode::from(2),
         }
-    }
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Usage(message) => f.write_str(message),
-            Self::Daemon(error) => error.fmt(f),
-        }
-    }
-}
-
-impl From<ClientError> for Failure {
-    fn from(error: ClientError) -> Self {
-        Self::Daemon(error)
     }
 }

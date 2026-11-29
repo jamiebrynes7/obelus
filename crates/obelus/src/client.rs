@@ -1,4 +1,3 @@
-use std::fmt;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -17,59 +16,30 @@ pub struct Client {
     writer: UnixStream,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    Unreachable { socket: PathBuf, source: io::Error },
-    VersionMismatch(VersionMismatch),
+    #[error("obelusd is not running (socket {}): {source}", socket.display())]
+    Unreachable {
+        socket: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{0}")]
+    VersionMismatch(#[source] VersionMismatch),
+    #[error("obelusd: {message}")]
     Rejected { message: String },
-    Connection(io::Error),
+    #[error("lost connection to obelusd: {0}")]
+    Connection(#[source] io::Error),
+    #[error("obelusd did not reply within {} seconds", REPLY_TIMEOUT.as_secs())]
     TimedOut,
+    #[error("obelusd closed the connection")]
     Disconnected,
-    UnencodableRequest(serde_json::Error),
-    MalformedResponse(serde_json::Error),
+    #[error("failed to encode request: {0}")]
+    UnencodableRequest(#[source] serde_json::Error),
+    #[error("malformed response from obelusd: {0}")]
+    MalformedResponse(#[source] serde_json::Error),
+    #[error("unexpected response from obelusd: {0:?}")]
     UnexpectedResponse(Box<Response>),
-}
-
-impl fmt::Display for ClientError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unreachable { socket, source } => write!(
-                f,
-                "obelusd is not running (socket {}): {source}",
-                socket.display()
-            ),
-            Self::VersionMismatch(mismatch) => mismatch.fmt(f),
-            Self::Rejected { message } => write!(f, "obelusd: {message}"),
-            Self::Connection(source) => write!(f, "lost connection to obelusd: {source}"),
-            Self::TimedOut => write!(
-                f,
-                "obelusd did not reply within {} seconds",
-                REPLY_TIMEOUT.as_secs()
-            ),
-            Self::Disconnected => f.write_str("obelusd closed the connection"),
-            Self::UnencodableRequest(source) => write!(f, "failed to encode request: {source}"),
-            Self::MalformedResponse(source) => {
-                write!(f, "malformed response from obelusd: {source}")
-            }
-            Self::UnexpectedResponse(response) => {
-                write!(f, "unexpected response from obelusd: {response:?}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ClientError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Unreachable { source, .. } | Self::Connection(source) => Some(source),
-            Self::MalformedResponse(source) | Self::UnencodableRequest(source) => Some(source),
-            Self::VersionMismatch(mismatch) => Some(mismatch),
-            Self::Rejected { .. }
-            | Self::TimedOut
-            | Self::Disconnected
-            | Self::UnexpectedResponse(_) => None,
-        }
-    }
 }
 
 impl Client {
