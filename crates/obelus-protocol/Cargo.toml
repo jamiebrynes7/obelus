@@ -1,0 +1,11 @@
+[package]
+name = "obelus-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+jiff.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

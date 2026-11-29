@@ -1,0 +1,150 @@
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+pub struct StagedFile<'a> {
+    pub name: &'a str,
+    pub contents: &'a [u8],
+}
+
+pub fn write_directory_atomically(target: &Path, files: &[StagedFile<'_>]) -> io::Result<()> {
+    let staging = staging_path(target)?;
+    let result = stage_and_rename(&staging, target, files);
+    if result.is_err() {
+        discard_staging(&staging);
+    }
+    result
+}
+
+fn staging_path(target: &Path) -> io::Result<PathBuf> {
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} has no parent directory", target.display()),
+        ));
+    };
+    let mut staging_name = std::ffi::OsString::from(".staging-");
+    staging_name.push(name);
+    Ok(parent.join(staging_name))
+}
+
+fn stage_and_rename(staging: &Path, target: &Path, files: &[StagedFile<'_>]) -> io::Result<()> {
+    if target.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", target.display()),
+        ));
+    }
+    if staging.exists() {
+        fs::remove_dir_all(staging)?;
+    }
+    fs::create_dir(staging)?;
+    for file in files {
+        let mut handle = File::create_new(staging.join(file.name))?;
+        handle.write_all(file.contents)?;
+        handle.sync_all()?;
+    }
+    File::open(staging)?.sync_all()?;
+    fs::rename(staging, target)?;
+    sync_parent_after_commit(target);
+    Ok(())
+}
+
+fn sync_parent_after_commit(target: &Path) {
+    let Some(parent) = target.parent() else {
+        return;
+    };
+    if let Err(error) = File::open(parent).and_then(|parent| parent.sync_all()) {
+        eprintln!(
+            "committed {} but failed to sync {}: {error}",
+            target.display(),
+            parent.display()
+        );
+    }
+}
+
+fn discard_staging(staging: &Path) {
+    if !staging.exists() {
+        return;
+    }
+    if let Err(error) = fs::remove_dir_all(staging) {
+        eprintln!(
+            "failed to remove staging directory {}: {error}",
+            staging.display()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_every_file_and_leaves_only_the_target() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("ob-abc123");
+
+        write_directory_atomically(
+            &target,
+            &[
+                StagedFile {
+                    name: "a.json",
+                    contents: b"{}",
+                },
+                StagedFile {
+                    name: "b.md",
+                    contents: b"# b",
+                },
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(fs::read(target.join("a.json")).unwrap(), b"{}");
+        assert_eq!(fs::read(target.join("b.md")).unwrap(), b"# b");
+        let entries: Vec<_> = fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["ob-abc123"]);
+    }
+
+    #[test]
+    fn replaces_a_stray_staging_directory_from_an_interrupted_write() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("ob-abc123");
+        let stray = parent.path().join(".staging-ob-abc123");
+        fs::create_dir(&stray).unwrap();
+        fs::write(stray.join("half-written"), b"x").unwrap();
+
+        write_directory_atomically(
+            &target,
+            &[StagedFile {
+                name: "a.json",
+                contents: b"{}",
+            }],
+        )
+        .unwrap();
+
+        assert!(!stray.exists());
+        assert!(!target.join("half-written").exists());
+    }
+
+    #[test]
+    fn refuses_a_target_that_already_exists_even_if_empty() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("ob-abc123");
+        fs::create_dir(&target).unwrap();
+
+        let result = write_directory_atomically(
+            &target,
+            &[StagedFile {
+                name: "a.json",
+                contents: b"replacement",
+            }],
+        );
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(!target.join("a.json").exists());
+        assert!(!parent.path().join(".staging-ob-abc123").exists());
+    }
+}

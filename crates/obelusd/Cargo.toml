@@ -1,0 +1,15 @@
+[package]
+name = "obelusd"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+jiff.workspace = true
+obelus-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
