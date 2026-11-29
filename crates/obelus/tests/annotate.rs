@@ -1,13 +1,14 @@
 mod support;
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
-use obelus_protocol::{MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, SessionMetadata, Subject};
+use obelus_protocol::{
+    Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, SessionMetadata, Subject,
+};
 use serde_json::Value;
 
-use support::{ScriptedDaemon, TestDaemon, obelus, stderr};
+use support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
 
 const DOC: &str = "# Design\n\nSome prose.\n";
 
@@ -30,7 +31,7 @@ fn files_the_document_and_prints_its_id() {
     let workdir = workdir_with_doc();
 
     let output = obelus(
-        daemon.home(),
+        daemon.root(),
         workdir.path(),
         &["annotate", "--title", "Design review", "doc.md"],
     );
@@ -40,7 +41,7 @@ fn files_the_document_and_prints_its_id() {
     let workdir = fs::canonicalize(workdir.path()).unwrap();
     let expected_path = workdir.join("doc.md");
 
-    let session_dir = daemon.home().join("sessions").join(id.as_str());
+    let session_dir = daemon.session_dir(&id);
     let stored: SessionMetadata =
         serde_json::from_slice(&fs::read(session_dir.join("session.json")).unwrap()).unwrap();
     assert_eq!(stored.id, id);
@@ -81,7 +82,7 @@ fn groups_by_the_git_toplevel_of_the_working_directory() {
     fs::write(nested.join("doc.md"), DOC).unwrap();
 
     let output = obelus(
-        daemon.home(),
+        daemon.root(),
         &nested,
         &["annotate", "--title", "Spec", "doc.md"],
     );
@@ -100,7 +101,7 @@ fn a_missing_file_exits_1_and_files_nothing() {
     let workdir = tempfile::tempdir().unwrap();
 
     let output = obelus(
-        daemon.home(),
+        daemon.root(),
         workdir.path(),
         &["annotate", "--title", "Spec", "missing.md"],
     );
@@ -123,7 +124,7 @@ fn an_empty_or_blank_title_exits_1_and_files_nothing() {
 
     for title in ["", "   "] {
         let output = obelus(
-            daemon.home(),
+            daemon.root(),
             workdir.path(),
             &["annotate", "--title", title, "doc.md"],
         );
@@ -140,7 +141,7 @@ fn an_absent_title_exits_1_and_files_nothing() {
     let daemon = TestDaemon::start();
     let workdir = workdir_with_doc();
 
-    let output = obelus(daemon.home(), workdir.path(), &["annotate", "doc.md"]);
+    let output = obelus(daemon.root(), workdir.path(), &["annotate", "doc.md"]);
 
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("--title"), "{}", stderr(&output));
@@ -149,17 +150,17 @@ fn an_absent_title_exits_1_and_files_nothing() {
 
 #[test]
 fn an_unreachable_daemon_exits_2_naming_the_socket() {
-    let home = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
     let workdir = workdir_with_doc();
 
     let output = obelus(
-        home.path(),
+        root.path(),
         workdir.path(),
         &["annotate", "--title", "Spec", "doc.md"],
     );
 
     assert_eq!(output.status.code(), Some(2));
-    let socket: PathBuf = home.path().join("obelusd.sock");
+    let socket = Home::new(root.path()).socket();
     let message = stderr(&output);
     assert!(message.contains("obelusd is not running"), "{message}");
     assert!(message.contains(&socket.display().to_string()), "{message}");
@@ -173,7 +174,7 @@ fn a_daemon_rejecting_our_version_exits_2_naming_both_versions() {
     let workdir = workdir_with_doc();
 
     let output = obelus(
-        &daemon.home(),
+        daemon.root(),
         workdir.path(),
         &["annotate", "--title", "Spec", "doc.md"],
     );
@@ -193,7 +194,7 @@ fn a_daemon_answering_with_another_version_exits_2_naming_both() {
     let workdir = workdir_with_doc();
 
     let output = obelus(
-        &daemon.home(),
+        daemon.root(),
         workdir.path(),
         &["annotate", "--title", "Spec", "doc.md"],
     );
@@ -220,7 +221,7 @@ fn a_document_over_the_request_limit_exits_1_and_files_nothing() {
     .unwrap();
 
     let output = obelus(
-        daemon.home(),
+        daemon.root(),
         workdir.path(),
         &["annotate", "--title", "Huge", "huge.md"],
     );
