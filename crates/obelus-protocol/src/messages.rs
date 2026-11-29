@@ -1,5 +1,3 @@
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 
 use crate::session::{NewSession, Session, SessionId, SessionSummary};
@@ -12,23 +10,12 @@ pub enum ClientHello {
     Hello { version: u32 },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[error("protocol version mismatch: client {client}, daemon {daemon}")]
 pub struct VersionMismatch {
     pub client: u32,
     pub daemon: u32,
 }
-
-impl fmt::Display for VersionMismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "protocol version mismatch: client {}, daemon {}",
-            self.client, self.daemon
-        )
-    }
-}
-
-impl std::error::Error for VersionMismatch {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

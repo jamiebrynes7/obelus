@@ -1,5 +1,4 @@
 use std::convert::Infallible;
-use std::fmt;
 use std::io;
 use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
@@ -24,40 +23,22 @@ pub struct Daemon {
     store: Arc<Mutex<Store>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    OpenStore { root: PathBuf, source: io::Error },
+    #[error("failed to open the store at {}: {source}", root.display())]
+    OpenStore {
+        root: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("obelusd is already running on {}", socket.display())]
     AlreadyRunning { socket: PathBuf },
-    Bind { socket: PathBuf, source: io::Error },
-}
-
-impl fmt::Display for StartError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::OpenStore { root, source } => {
-                write!(
-                    f,
-                    "failed to open the store at {}: {source}",
-                    root.display()
-                )
-            }
-            Self::AlreadyRunning { socket } => {
-                write!(f, "obelusd is already running on {}", socket.display())
-            }
-            Self::Bind { socket, source } => {
-                write!(f, "failed to listen on {}: {source}", socket.display())
-            }
-        }
-    }
-}
-
-impl std::error::Error for StartError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::OpenStore { source, .. } | Self::Bind { source, .. } => Some(source),
-            Self::AlreadyRunning { .. } => None,
-        }
-    }
+    #[error("failed to listen on {}: {source}", socket.display())]
+    Bind {
+        socket: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 impl Daemon {

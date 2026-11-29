@@ -1,5 +1,4 @@
 use std::env;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 const HOME_OVERRIDE_VAR: &str = "OBELUS_HOME";
@@ -8,19 +7,12 @@ const SOCKET_FILE_NAME: &str = "obelusd.sock";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Home(PathBuf);
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "cannot locate the obelus home: neither {} nor HOME is set",
+    HOME_OVERRIDE_VAR
+)]
 pub struct HomeError;
-
-impl fmt::Display for HomeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "cannot locate the obelus home: neither {HOME_OVERRIDE_VAR} nor HOME is set"
-        )
-    }
-}
-
-impl std::error::Error for HomeError {}
 
 impl Home {
     pub fn new(root: impl Into<PathBuf>) -> Self {
