@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use obelus_protocol::{PROTOCOL_VERSION, SessionId, SessionMetadata, Subject};
+use obelus_protocol::{MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, SessionMetadata, Subject};
 use serde_json::Value;
 
 use support::{ScriptedDaemon, TestDaemon, obelus, stderr};
@@ -207,4 +207,30 @@ fn a_daemon_answering_with_another_version_exits_2_naming_both() {
         "{}",
         stderr(&output)
     );
+}
+
+#[test]
+fn a_document_over_the_request_limit_exits_1_and_files_nothing() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    fs::write(
+        workdir.path().join("huge.md"),
+        "a".repeat(MAX_REQUEST_BYTES),
+    )
+    .unwrap();
+
+    let output = obelus(
+        daemon.home(),
+        workdir.path(),
+        &["annotate", "--title", "Huge", "huge.md"],
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    let message = stderr(&output);
+    assert!(
+        message.contains(&format!("exceeds the {MAX_REQUEST_BYTES} byte limit")),
+        "{message}"
+    );
+    assert_eq!(daemon.list(), []);
+    assert!(daemon.session_dir_names().is_empty());
 }

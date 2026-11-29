@@ -7,7 +7,16 @@ pub enum Failure {
     #[error("{0}")]
     Usage(String),
     #[error(transparent)]
-    Daemon(#[from] ClientError),
+    Daemon(ClientError),
+}
+
+impl From<ClientError> for Failure {
+    fn from(error: ClientError) -> Self {
+        match error {
+            ClientError::RequestTooLarge { .. } => Self::Usage(error.to_string()),
+            other => Self::Daemon(other),
+        }
+    }
 }
 
 impl Failure {

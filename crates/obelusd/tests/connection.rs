@@ -1,11 +1,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
-use obelus_protocol::{DaemonHello, Home, PROTOCOL_VERSION, Response, VersionMismatch};
+use obelus_protocol::{
+    DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Response, VersionMismatch,
+};
 use obelusd::{Daemon, StartError};
 use serde::de::DeserializeOwned;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
+
+const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 struct RunningDaemon {
     home: TempDir,
@@ -29,6 +33,7 @@ impl RunningDaemon {
 
     fn connect(&self) -> RawConnection {
         let stream = UnixStream::connect(Home::new(self.home.path()).socket()).unwrap();
+        stream.set_read_timeout(Some(REPLY_TIMEOUT)).unwrap();
         RawConnection {
             reader: BufReader::new(stream.try_clone().unwrap()),
             writer: stream,
@@ -60,6 +65,18 @@ impl RawConnection {
                 version: PROTOCOL_VERSION
             }
         );
+    }
+
+    fn send_bytes(&mut self, bytes: &[u8]) -> Response {
+        let mut writer = self.writer.try_clone().unwrap();
+        let bytes = bytes.to_vec();
+        let sender = std::thread::spawn(move || {
+            let _ = writer.write_all(&bytes);
+        });
+        let mut reply = String::new();
+        self.reader.read_line(&mut reply).unwrap();
+        sender.join().unwrap();
+        serde_json::from_str(&reply).unwrap()
     }
 
     fn is_closed(&mut self) -> bool {
@@ -100,6 +117,20 @@ fn mismatched_version_is_rejected_naming_both_versions_and_closed() {
 }
 
 #[test]
+fn an_oversized_hello_is_rejected_and_closed() {
+    let daemon = RunningDaemon::start();
+    let mut connection = daemon.connect();
+
+    let reply: DaemonHello = connection.exchange(&"a".repeat(4096));
+
+    assert!(
+        matches!(&reply, DaemonHello::Error { message } if message.starts_with("hello exceeds")),
+        "{reply:?}"
+    );
+    assert!(connection.is_closed());
+}
+
+#[test]
 fn a_request_before_hello_is_rejected_and_closed() {
     let daemon = RunningDaemon::start();
     let mut connection = daemon.connect();
@@ -134,6 +165,34 @@ fn a_malformed_request_is_answered_and_the_connection_stays_usable() {
     let list: Response = connection.exchange(r#"{"type":"list"}"#);
 
     assert!(message.starts_with("malformed request"), "{message}");
+    assert_eq!(list, Response::Sessions { sessions: vec![] });
+}
+
+#[test]
+fn a_request_over_the_size_limit_is_rejected_and_closed() {
+    let daemon = RunningDaemon::start();
+    let mut connection = daemon.connect();
+    connection.handshake();
+
+    let message = error_message(connection.send_bytes(&vec![b'a'; MAX_REQUEST_BYTES + 1]));
+
+    assert_eq!(
+        message,
+        format!("request exceeds the {MAX_REQUEST_BYTES} byte limit")
+    );
+    assert!(connection.is_closed());
+}
+
+#[test]
+fn a_non_utf8_request_is_answered_and_the_connection_stays_usable() {
+    let daemon = RunningDaemon::start();
+    let mut connection = daemon.connect();
+    connection.handshake();
+
+    let message = error_message(connection.send_bytes(b"\xff\xfe\n"));
+    let list: Response = connection.exchange(r#"{"type":"list"}"#);
+
+    assert_eq!(message, "malformed request: message is not valid UTF-8");
     assert_eq!(list, Response::Sessions { sessions: vec![] });
 }
 

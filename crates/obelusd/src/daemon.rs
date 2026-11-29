@@ -6,18 +6,22 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use obelus_protocol::{
-    ClientHello, DaemonHello, Home, PROTOCOL_VERSION, Request, Response, VersionMismatch,
+    ClientHello, DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
+    VersionMismatch,
 };
 use serde::Serialize;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::instance_lock::{AcquireError, InstanceLock};
+use crate::message_reader::{Incoming, read_message};
 use crate::owner_only_dir::create_owner_only_dir;
 use crate::store::Store;
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
+const MAX_HELLO_BYTES: usize = 1024;
+const NOT_UTF8: &str = "message is not valid UTF-8";
 
 pub struct Daemon {
     _instance: InstanceLock,
@@ -113,12 +117,57 @@ fn replace_stale_socket_and_bind(
 
 async fn serve_connection(stream: UnixStream, store: Arc<Mutex<Store>>) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let mut reader = BufReader::new(reader);
 
-    let Some(hello) = lines.next_line().await? else {
-        return Ok(());
+    let reply = match read_message(&mut reader, MAX_HELLO_BYTES).await? {
+        Incoming::Closed => return Ok(()),
+        Incoming::Message(hello) => reply_to_hello(&hello),
+        Incoming::NotUtf8 => DaemonHello::Error {
+            message: format!("expected hello: {NOT_UTF8}"),
+        },
+        Incoming::TooLarge => DaemonHello::Error {
+            message: format!("hello exceeds the {MAX_HELLO_BYTES} byte limit"),
+        },
     };
-    let reply = match serde_json::from_str::<ClientHello>(&hello) {
+    let accepted = matches!(reply, DaemonHello::Hello { .. });
+    send(&mut writer, &reply).await?;
+    if !accepted {
+        return Ok(());
+    }
+
+    loop {
+        let response = match read_message(&mut reader, MAX_REQUEST_BYTES).await? {
+            Incoming::Closed => return Ok(()),
+            Incoming::TooLarge => {
+                return send(
+                    &mut writer,
+                    &Response::Error {
+                        message: too_large(),
+                    },
+                )
+                .await;
+            }
+            Incoming::NotUtf8 => Response::Error {
+                message: format!("malformed request: {NOT_UTF8}"),
+            },
+            Incoming::Message(line) => match serde_json::from_str::<Request>(&line) {
+                Ok(request) => {
+                    let store = Arc::clone(&store);
+                    tokio::task::spawn_blocking(move || respond(request, &store))
+                        .await
+                        .map_err(io::Error::other)?
+                }
+                Err(error) => Response::Error {
+                    message: format!("malformed request: {error}"),
+                },
+            },
+        };
+        send(&mut writer, &response).await?;
+    }
+}
+
+fn reply_to_hello(hello: &str) -> DaemonHello {
+    match serde_json::from_str::<ClientHello>(hello) {
         Ok(ClientHello::Hello { version }) if version == PROTOCOL_VERSION => DaemonHello::Hello {
             version: PROTOCOL_VERSION,
         },
@@ -129,28 +178,11 @@ async fn serve_connection(stream: UnixStream, store: Arc<Mutex<Store>>) -> io::R
         Err(error) => DaemonHello::Error {
             message: format!("expected hello: {error}"),
         },
-    };
-    let accepted = matches!(reply, DaemonHello::Hello { .. });
-    send(&mut writer, &reply).await?;
-    if !accepted {
-        return Ok(());
     }
+}
 
-    while let Some(line) = lines.next_line().await? {
-        let response = match serde_json::from_str::<Request>(&line) {
-            Ok(request) => {
-                let store = Arc::clone(&store);
-                tokio::task::spawn_blocking(move || respond(request, &store))
-                    .await
-                    .map_err(io::Error::other)?
-            }
-            Err(error) => Response::Error {
-                message: format!("malformed request: {error}"),
-            },
-        };
-        send(&mut writer, &response).await?;
-    }
-    Ok(())
+fn too_large() -> String {
+    format!("request exceeds the {MAX_REQUEST_BYTES} byte limit")
 }
 
 fn respond(request: Request, store: &Mutex<Store>) -> Response {

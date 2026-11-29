@@ -4,6 +4,8 @@ use crate::session::{NewSession, Session, SessionId, SessionSummary};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientHello {
