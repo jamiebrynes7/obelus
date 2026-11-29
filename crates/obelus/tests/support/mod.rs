@@ -5,7 +5,7 @@ use std::process::{Command, Output};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use obelus::client::Client;
+use obelus_client::Client;
 use obelus_protocol::{Home, SessionSummary};
 pub use obelusd::test_support::TestDaemon;
 use tempfile::TempDir;

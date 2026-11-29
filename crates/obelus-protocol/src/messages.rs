@@ -33,6 +33,7 @@ pub enum Request {
     Create(NewSession),
     Get { id: SessionId },
     List,
+    Subscribe,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +42,14 @@ pub enum Response {
     Created { id: SessionId },
     Session { session: Session },
     Sessions { sessions: Vec<SessionSummary> },
+    Subscribed { sessions: Vec<SessionSummary> },
     Error { message: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Created { session: SessionSummary },
 }
 
 #[cfg(test)]
@@ -117,6 +125,7 @@ mod tests {
                 id: SessionId::try_from("ob-abc123".to_owned()).unwrap(),
             },
             Request::List,
+            Request::Subscribe,
         ];
         for request in requests {
             let line = serde_json::to_string(&request).unwrap();
@@ -143,6 +152,9 @@ mod tests {
                 },
             },
             Response::Sessions {
+                sessions: vec![summary.clone()],
+            },
+            Response::Subscribed {
                 sessions: vec![summary],
             },
             Response::Error {
@@ -153,6 +165,34 @@ mod tests {
             let line = serde_json::to_string(&response).unwrap();
             assert_eq!(serde_json::from_str::<Response>(&line).unwrap(), response);
         }
+    }
+
+    #[test]
+    fn created_event_has_its_wire_shape() {
+        let session = SessionSummary {
+            metadata: SessionMetadata {
+                id: SessionId::try_from("ob-abc123".to_owned()).unwrap(),
+                created_at: "2026-11-29T10:00:00Z".parse().unwrap(),
+                filing: annotate_filing(),
+            },
+        };
+        let event = Event::Created { session };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            json,
+            json!({
+                "type": "created",
+                "session": {
+                    "id": "ob-abc123",
+                    "created_at": "2026-11-29T10:00:00Z",
+                    "title": "Spec",
+                    "group": "/repo",
+                    "kind": "annotate",
+                    "path": "/repo/doc.md",
+                },
+            })
+        );
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
     }
 
     #[test]

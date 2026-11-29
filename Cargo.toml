@@ -7,9 +7,14 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+futures = "0.3.34"
 getrandom = "0.4.3"
+gpui-kit = { version = "0.11.0", default-features = false, features = ["component"] }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["runtime_shaders"] }
 jiff = { version = "1.0.3", features = ["serde"] }
+obelus-client = { path = "crates/obelus-client" }
 obelus-protocol = { path = "crates/obelus-protocol" }
 obelusd = { path = "crates/obelusd" }
 serde = { version = "1.0.229", features = ["derive"] }

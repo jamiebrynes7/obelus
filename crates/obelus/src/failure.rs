@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use obelus::client::ClientError;
+use obelus_client::ClientError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Failure {

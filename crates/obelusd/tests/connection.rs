@@ -1,8 +1,11 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
+use std::path::PathBuf;
+
 use obelus_protocol::{
-    DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Response, VersionMismatch,
+    DaemonHello, Event, Filing, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
+    Response, SessionId, Subject, Title, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Daemon, StartError};
@@ -44,6 +47,33 @@ impl RawConnection {
                 version: PROTOCOL_VERSION
             }
         );
+    }
+
+    fn request(&mut self, request: &Request) -> Response {
+        self.exchange(&serde_json::to_string(request).unwrap())
+    }
+
+    fn file(&mut self, title: &str) -> SessionId {
+        let new_session = NewSession {
+            filing: Filing {
+                title: Title::try_from(title.to_owned()).unwrap(),
+                group: PathBuf::from("/repo"),
+                subject: Subject::Annotate {
+                    path: PathBuf::from("/repo/doc.md"),
+                },
+            },
+            snapshot: "# Doc\n".to_owned(),
+        };
+        match self.request(&Request::Create(new_session)) {
+            Response::Created { id } => id,
+            other => panic!("expected created, got {other:?}"),
+        }
+    }
+
+    fn receive<T: DeserializeOwned>(&mut self) -> T {
+        let mut line = String::new();
+        self.reader.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) -> Response {
@@ -197,4 +227,73 @@ fn a_stale_socket_from_a_dead_daemon_is_replaced() {
     let _context = runtime.enter();
 
     assert!(Daemon::start(&home).is_ok());
+}
+
+fn subscribed_sessions(response: Response) -> Vec<SessionId> {
+    match response {
+        Response::Subscribed { sessions } => sessions
+            .into_iter()
+            .map(|session| session.metadata.id)
+            .collect(),
+        other => panic!("expected subscribed, got {other:?}"),
+    }
+}
+
+#[test]
+fn subscribe_answers_with_the_current_sessions_then_streams_new_ones() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let existing = filer.file("Existing");
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+
+    let snapshot = subscribed_sessions(subscriber.request(&Request::Subscribe));
+    let filed_later = filer.file("Later");
+    let event: Event = subscriber.receive();
+
+    assert_eq!(snapshot, [existing]);
+    match event {
+        Event::Created { session } => {
+            assert_eq!(session.metadata.id, filed_later);
+            assert_eq!(session.metadata.filing.title.as_str(), "Later");
+        }
+    }
+}
+
+#[test]
+fn every_subscriber_receives_each_created_session() {
+    let daemon = TestDaemon::start();
+    let mut subscribers: Vec<_> = (0..2)
+        .map(|_| {
+            let mut subscriber = connect(&daemon);
+            subscriber.handshake();
+            assert_eq!(
+                subscribed_sessions(subscriber.request(&Request::Subscribe)),
+                []
+            );
+            subscriber
+        })
+        .collect();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+
+    let id = filer.file("Spec");
+
+    for subscriber in &mut subscribers {
+        let Event::Created { session } = subscriber.receive();
+        assert_eq!(session.metadata.id, id);
+    }
+}
+
+#[test]
+fn a_request_after_subscribing_closes_the_connection() {
+    let daemon = TestDaemon::start();
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+    subscribed_sessions(subscriber.request(&Request::Subscribe));
+
+    writeln!(subscriber.writer, r#"{{"type":"list"}}"#).unwrap();
+
+    assert!(subscriber.is_closed());
 }
