@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, Response,
-    Session, SessionId, SessionSummary, VersionMismatch,
+    ClientHello, DaemonHello, Event, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
+    Response, Session, SessionId, SessionSummary, VersionMismatch,
 };
 use serde::de::DeserializeOwned;
 
@@ -93,6 +93,18 @@ impl Client {
         }
     }
 
+    pub fn subscribe(mut self) -> Result<(Vec<SessionSummary>, Events), ClientError> {
+        match self.request(&Request::Subscribe)? {
+            Response::Subscribed { sessions } => {
+                self.writer
+                    .set_read_timeout(None)
+                    .map_err(ClientError::Connection)?;
+                Ok((sessions, Events { client: self }))
+            }
+            other => Err(unexpected(other)),
+        }
+    }
+
     fn request(&mut self, request: &Request) -> Result<Response, ClientError> {
         self.send(request)?;
         self.receive()
@@ -132,6 +144,16 @@ impl Client {
             return Err(ClientError::Disconnected);
         }
         serde_json::from_str(&line).map_err(ClientError::MalformedResponse)
+    }
+}
+
+pub struct Events {
+    client: Client,
+}
+
+impl Events {
+    pub fn receive(&mut self) -> Result<Event, ClientError> {
+        self.client.receive_line()
     }
 }
 

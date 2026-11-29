@@ -4,7 +4,7 @@ mod session;
 
 pub use home::{Home, HomeError};
 pub use messages::{
-    ClientHello, DaemonHello, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
+    ClientHello, DaemonHello, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
     VersionMismatch,
 };
 pub use session::{

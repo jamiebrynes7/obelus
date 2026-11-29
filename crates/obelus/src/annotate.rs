@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use obelus::client::Client;
+use obelus_client::Client;
 use obelus_protocol::{Filing, Home, NewSession, SessionId, Subject, Title};
 
 use crate::failure::Failure;

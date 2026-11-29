@@ -1,0 +1,13 @@
+[package]
+name = "obelus-client"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+obelus-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+obelusd = { workspace = true, features = ["test-support"] }

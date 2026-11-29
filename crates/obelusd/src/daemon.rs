@@ -1,22 +1,23 @@
 use std::convert::Infallible;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
 use obelus_protocol::{
-    ClientHello, DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
-    VersionMismatch,
+    ClientHello, DaemonHello, Event, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
+    SessionSummary, VersionMismatch,
 };
 use serde::Serialize;
-use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::net::unix::OwnedWriteHalf;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::broadcast;
 
 use crate::instance_lock::{AcquireError, InstanceLock};
 use crate::message_reader::{Incoming, read_message};
 use crate::owner_only_dir::create_owner_only_dir;
+use crate::queue::Queue;
 use crate::store::Store;
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -26,7 +27,7 @@ const NOT_UTF8: &str = "message is not valid UTF-8";
 pub struct Daemon {
     _instance: InstanceLock,
     listener: UnixListener,
-    store: Arc<Mutex<Store>>,
+    queue: Arc<Queue>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -79,7 +80,7 @@ impl Daemon {
         Ok(Self {
             _instance: instance,
             listener,
-            store: Arc::new(Mutex::new(store)),
+            queue: Arc::new(Queue::new(store)),
         })
     }
 
@@ -87,9 +88,9 @@ impl Daemon {
         loop {
             match self.listener.accept().await {
                 Ok((stream, _)) => {
-                    let store = Arc::clone(&self.store);
+                    let queue = Arc::clone(&self.queue);
                     tokio::spawn(async move {
-                        if let Err(error) = serve_connection(stream, store).await {
+                        if let Err(error) = serve_connection(stream, queue).await {
                             eprintln!("connection failed: {error}");
                         }
                     });
@@ -115,7 +116,7 @@ fn replace_stale_socket_and_bind(
     UnixListener::bind(&socket).map_err(|source| StartError::Bind { socket, source })
 }
 
-async fn serve_connection(stream: UnixStream, store: Arc<Mutex<Store>>) -> io::Result<()> {
+async fn serve_connection(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
 
@@ -152,10 +153,17 @@ async fn serve_connection(stream: UnixStream, store: Arc<Mutex<Store>>) -> io::R
             },
             Incoming::Message(line) => match serde_json::from_str::<Request>(&line) {
                 Ok(request) => {
-                    let store = Arc::clone(&store);
-                    tokio::task::spawn_blocking(move || respond(request, &store))
+                    let queue = Arc::clone(&queue);
+                    let reply = tokio::task::spawn_blocking(move || respond(request, &queue))
                         .await
-                        .map_err(io::Error::other)?
+                        .map_err(io::Error::other)?;
+                    match reply {
+                        Reply::Once(response) => response,
+                        Reply::Stream { sessions, events } => {
+                            send(&mut writer, &Response::Subscribed { sessions }).await?;
+                            return stream_events(reader, writer, events).await;
+                        }
+                    }
                 }
                 Err(error) => Response::Error {
                     message: format!("malformed request: {error}"),
@@ -185,14 +193,47 @@ fn too_large() -> String {
     format!("request exceeds the {MAX_REQUEST_BYTES} byte limit")
 }
 
-fn respond(request: Request, store: &Mutex<Store>) -> Response {
-    let mut store = store.lock().expect("store lock poisoned");
-    match request {
-        Request::Create(new_session) => match store.create(new_session, Timestamp::now()) {
+async fn stream_events(
+    mut reader: BufReader<OwnedReadHalf>,
+    mut writer: OwnedWriteHalf,
+    mut events: broadcast::Receiver<Event>,
+) -> io::Result<()> {
+    let mut unexpected_input = [0; 1];
+    loop {
+        tokio::select! {
+            event = events.recv() => match event {
+                Ok(event) => send(&mut writer, &event).await?,
+                Err(broadcast::error::RecvError::Lagged(missed)) => {
+                    eprintln!("closing a subscriber that fell {missed} events behind");
+                    return Ok(());
+                }
+                Err(broadcast::error::RecvError::Closed) => return Ok(()),
+            },
+            read = reader.read(&mut unexpected_input) => {
+                if read? > 0 {
+                    eprintln!("closing a subscriber that sent a request after subscribing");
+                }
+                return Ok(());
+            }
+        }
+    }
+}
+
+enum Reply {
+    Once(Response),
+    Stream {
+        sessions: Vec<SessionSummary>,
+        events: broadcast::Receiver<Event>,
+    },
+}
+
+fn respond(request: Request, queue: &Queue) -> Reply {
+    let response = match request {
+        Request::Create(new_session) => match queue.create(new_session) {
             Ok(metadata) => Response::Created { id: metadata.id },
             Err(error) => storage_failure("failed to store session", &error),
         },
-        Request::Get { id } => match store.get(&id) {
+        Request::Get { id } => match queue.get(&id) {
             Ok(Some(session)) => Response::Session { session },
             Ok(None) => Response::Error {
                 message: format!("unknown session {id}"),
@@ -200,9 +241,14 @@ fn respond(request: Request, store: &Mutex<Store>) -> Response {
             Err(error) => storage_failure(&format!("failed to read session {id}"), &error),
         },
         Request::List => Response::Sessions {
-            sessions: store.list(),
+            sessions: queue.list(),
         },
-    }
+        Request::Subscribe => {
+            let (sessions, events) = queue.subscribe();
+            return Reply::Stream { sessions, events };
+        }
+    };
+    Reply::Once(response)
 }
 
 fn storage_failure(context: &str, error: &io::Error) -> Response {
