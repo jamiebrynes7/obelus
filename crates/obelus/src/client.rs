@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, NewSession, PROTOCOL_VERSION, Request, Response, Session, SessionId,
-    SessionSummary, VersionMismatch,
+    ClientHello, DaemonHello, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, Response,
+    Session, SessionId, SessionSummary, VersionMismatch,
 };
 use serde::de::DeserializeOwned;
 
@@ -34,6 +34,11 @@ pub enum ClientError {
     TimedOut,
     #[error("obelusd closed the connection")]
     Disconnected,
+    #[error(
+        "request of {bytes} bytes exceeds the {limit} byte limit",
+        limit = MAX_REQUEST_BYTES
+    )]
+    RequestTooLarge { bytes: usize },
     #[error("failed to encode request: {0}")]
     UnencodableRequest(#[source] serde_json::Error),
     #[error("malformed response from obelusd: {0}")]
@@ -95,6 +100,9 @@ impl Client {
 
     fn send(&mut self, message: &impl serde::Serialize) -> Result<(), ClientError> {
         let mut line = serde_json::to_vec(message).map_err(ClientError::UnencodableRequest)?;
+        if line.len() > MAX_REQUEST_BYTES {
+            return Err(ClientError::RequestTooLarge { bytes: line.len() });
+        }
         line.push(b'\n');
         self.writer
             .write_all(&line)
