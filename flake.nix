@@ -74,7 +74,13 @@
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           }
         );
-        rust-test = craneLib.cargoNextest (commonArgs // { inherit cargoArtifacts; });
+        rust-test = craneLib.cargoNextest (
+          commonArgs
+          // {
+            inherit cargoArtifacts;
+            nativeBuildInputs = [ pkgs.git ];
+          }
+        );
         nixfmt = pkgs.runCommandLocal "nixfmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
           nixfmt --check ${./flake.nix}
           touch $out

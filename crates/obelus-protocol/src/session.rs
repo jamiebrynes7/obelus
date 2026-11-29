@@ -1,0 +1,236 @@
+use std::fmt;
+use std::path::PathBuf;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+const SESSION_ID_PREFIX: &str = "ob-";
+const SESSION_ID_SUFFIX_LEN: usize = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SessionId(String);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidSessionId(String);
+
+impl fmt::Display for InvalidSessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid session id {:?}: expected {SESSION_ID_PREFIX} followed by {SESSION_ID_SUFFIX_LEN} lowercase letters or digits",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for InvalidSessionId {}
+
+impl SessionId {
+    pub const RANDOM_BYTES: usize = SESSION_ID_SUFFIX_LEN;
+
+    pub fn from_random_bytes(bytes: [u8; Self::RANDOM_BYTES]) -> Self {
+        const ALPHABET: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+        let suffix: String = bytes
+            .iter()
+            .map(|byte| char::from(ALPHABET[usize::from(*byte) % ALPHABET.len()]))
+            .collect();
+        Self(format!("{SESSION_ID_PREFIX}{suffix}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SessionId {
+    type Error = InvalidSessionId;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let well_formed = value.strip_prefix(SESSION_ID_PREFIX).is_some_and(|suffix| {
+            suffix.len() == SESSION_ID_SUFFIX_LEN
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        });
+        if well_formed {
+            Ok(Self(value))
+        } else {
+            Err(InvalidSessionId(value))
+        }
+    }
+}
+
+impl From<SessionId> for String {
+    fn from(id: SessionId) -> Self {
+        id.0
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Title(String);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidTitle;
+
+impl fmt::Display for InvalidTitle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("title must not be empty")
+    }
+}
+
+impl std::error::Error for InvalidTitle {}
+
+impl Title {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Title {
+    type Error = InvalidTitle;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.trim().is_empty() {
+            Err(InvalidTitle)
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+
+impl From<Title> for String {
+    fn from(title: Title) -> Self {
+        title.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Subject {
+    Annotate { path: PathBuf },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filing {
+    pub title: Title,
+    pub group: PathBuf,
+    #[serde(flatten)]
+    pub subject: Subject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewSession {
+    #[serde(flatten)]
+    pub filing: Filing,
+    pub snapshot: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionMetadata {
+    pub id: SessionId,
+    pub created_at: Timestamp,
+    #[serde(flatten)]
+    pub filing: Filing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    #[serde(flatten)]
+    pub metadata: SessionMetadata,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    #[serde(flatten)]
+    pub summary: SessionSummary,
+    pub snapshot: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_id_accepts_prefix_and_six_lowercase_alphanumerics() {
+        assert!(SessionId::try_from("ob-k3f9q2".to_owned()).is_ok());
+    }
+
+    #[test]
+    fn session_id_rejects_anything_that_could_escape_the_sessions_directory() {
+        for candidate in [
+            "../../etc",
+            "ob-../../",
+            "ob-k3f9q",
+            "ob-K3F9Q2",
+            "ob-k3f9q2/",
+            "",
+        ] {
+            assert_eq!(
+                SessionId::try_from(candidate.to_owned()),
+                Err(InvalidSessionId(candidate.to_owned())),
+                "{candidate:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn session_id_from_any_random_bytes_is_well_formed() {
+        for bytes in [[0; 6], [35; 6], [255; 6], [7, 40, 99, 200, 1, 36]] {
+            let id = SessionId::from_random_bytes(bytes);
+            assert_eq!(SessionId::try_from(id.to_string()), Ok(id));
+        }
+    }
+
+    #[test]
+    fn session_id_rejected_when_deserialized_from_malformed_json() {
+        assert!(serde_json::from_str::<SessionId>("\"../x\"").is_err());
+    }
+
+    #[test]
+    fn title_rejects_empty_and_whitespace_only() {
+        assert_eq!(Title::try_from(String::new()), Err(InvalidTitle));
+        assert_eq!(Title::try_from(" \t\n".to_owned()), Err(InvalidTitle));
+        assert!(serde_json::from_str::<Title>("\"\"").is_err());
+    }
+
+    #[test]
+    fn summary_serializes_filing_and_subject_fields_alongside_metadata() {
+        let summary = SessionSummary {
+            metadata: SessionMetadata {
+                id: SessionId::try_from("ob-k3f9q2".to_owned()).unwrap(),
+                created_at: "2026-11-29T10:00:00Z".parse().unwrap(),
+                filing: Filing {
+                    title: Title::try_from("Spec".to_owned()).unwrap(),
+                    group: PathBuf::from("/repo"),
+                    subject: Subject::Annotate {
+                        path: PathBuf::from("/repo/doc.md"),
+                    },
+                },
+            },
+        };
+        let json = serde_json::to_value(&summary).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": "ob-k3f9q2",
+                "title": "Spec",
+                "group": "/repo",
+                "created_at": "2026-11-29T10:00:00Z",
+                "kind": "annotate",
+                "path": "/repo/doc.md",
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<SessionSummary>(json).unwrap(),
+            summary
+        );
+    }
+}
