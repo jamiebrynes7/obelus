@@ -1,15 +1,14 @@
 use std::collections::BTreeMap;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use obelus_protocol::{NewSession, Session, SessionId, SessionMetadata, SessionSummary, Subject};
 
+use crate::owner_only_dir::create_owner_only_dir;
 use crate::staged_directory::{StagedFile, write_directory_atomically};
 
-const OWNER_ONLY_DIR_MODE: u32 = 0o700;
 const SESSIONS_DIR_NAME: &str = "sessions";
 const METADATA_FILE_NAME: &str = "session.json";
 
@@ -27,10 +26,7 @@ pub struct Store {
 impl Store {
     pub fn open(root: &Path) -> io::Result<Self> {
         let sessions_dir = root.join(SESSIONS_DIR_NAME);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(OWNER_ONLY_DIR_MODE)
-            .create(&sessions_dir)?;
+        create_owner_only_dir(&sessions_dir)?;
         Ok(Self {
             sessions_dir,
             index: BTreeMap::new(),
@@ -114,8 +110,6 @@ fn summarize(metadata: &SessionMetadata) -> SessionSummary {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use obelus_protocol::{Filing, Title};
 
     use super::*;
@@ -192,18 +186,5 @@ mod tests {
 
         assert_ne!(older.id, newer.id);
         assert_eq!(store.list(), [summarize(&newer), summarize(&older)]);
-    }
-
-    #[test]
-    fn a_new_store_is_readable_only_by_its_owner() {
-        let parent = tempfile::tempdir().unwrap();
-        let root = parent.path().join("obelus");
-
-        Store::open(&root).unwrap();
-
-        for dir in [&root, &root.join("sessions")] {
-            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o700, "{}", dir.display());
-        }
     }
 }

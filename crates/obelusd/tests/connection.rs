@@ -146,6 +146,7 @@ fn a_second_daemon_on_the_same_home_refuses_to_start() {
     let second = Daemon::start(&Home::new(daemon.home.path()));
 
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
+    daemon.connect().handshake();
 }
 
 #[test]

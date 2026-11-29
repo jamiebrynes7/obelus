@@ -1,6 +1,5 @@
 use std::convert::Infallible;
 use std::io;
-use std::os::unix::net::UnixStream as StdUnixStream;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -14,17 +13,32 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
 
+use crate::instance_lock::{AcquireError, InstanceLock};
+use crate::owner_only_dir::create_owner_only_dir;
 use crate::store::Store;
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 pub struct Daemon {
+    _instance: InstanceLock,
     listener: UnixListener,
     store: Arc<Mutex<Store>>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
+    #[error("failed to create {}: {source}", root.display())]
+    CreateRoot {
+        root: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("failed to lock {}: {source}", path.display())]
+    Lock {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("failed to open the store at {}: {source}", root.display())]
     OpenStore {
         root: PathBuf,
@@ -43,12 +57,23 @@ pub enum StartError {
 
 impl Daemon {
     pub fn start(home: &Home) -> Result<Self, StartError> {
+        create_owner_only_dir(home.root()).map_err(|source| StartError::CreateRoot {
+            root: home.root().to_path_buf(),
+            source,
+        })?;
+        let instance = InstanceLock::acquire(home.root()).map_err(|error| match error {
+            AcquireError::HeldElsewhere => StartError::AlreadyRunning {
+                socket: home.socket(),
+            },
+            AcquireError::Io { path, source } => StartError::Lock { path, source },
+        })?;
         let store = Store::open(home.root()).map_err(|source| StartError::OpenStore {
             root: home.root().to_path_buf(),
             source,
         })?;
-        let listener = bind_socket(home.socket())?;
+        let listener = replace_stale_socket_and_bind(&instance, home.socket())?;
         Ok(Self {
+            _instance: instance,
             listener,
             store: Arc::new(Mutex::new(store)),
         })
@@ -74,14 +99,14 @@ impl Daemon {
     }
 }
 
-fn bind_socket(socket: PathBuf) -> Result<UnixListener, StartError> {
-    if socket.exists() {
-        if StdUnixStream::connect(&socket).is_ok() {
-            return Err(StartError::AlreadyRunning { socket });
-        }
-        if let Err(source) = std::fs::remove_file(&socket) {
-            return Err(StartError::Bind { socket, source });
-        }
+fn replace_stale_socket_and_bind(
+    _held: &InstanceLock,
+    socket: PathBuf,
+) -> Result<UnixListener, StartError> {
+    match std::fs::remove_file(&socket) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => return Err(StartError::Bind { socket, source }),
     }
     UnixListener::bind(&socket).map_err(|source| StartError::Bind { socket, source })
 }
@@ -158,4 +183,24 @@ async fn send(writer: &mut OwnedWriteHalf, message: &impl Serialize) -> io::Resu
     let mut line = serde_json::to_vec(message).map_err(io::Error::other)?;
     line.push(b'\n');
     writer.write_all(&line).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuses_to_start_while_another_instance_holds_the_lock_before_binding() {
+        let home_dir = tempfile::tempdir().unwrap();
+        let home = Home::new(home_dir.path());
+        let _other_instance = InstanceLock::acquire(home.root()).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(home.socket()).unwrap());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _context = runtime.enter();
+
+        let started = Daemon::start(&home);
+
+        assert!(matches!(started, Err(StartError::AlreadyRunning { .. })));
+        assert!(home.socket().exists());
+    }
 }
