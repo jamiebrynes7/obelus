@@ -4,5 +4,7 @@ mod message_reader;
 mod owner_only_dir;
 mod staged_directory;
 mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 pub use daemon::{Daemon, StartError};

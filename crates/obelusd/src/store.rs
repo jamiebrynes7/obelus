@@ -18,17 +18,24 @@ fn snapshot_file_name(subject: &Subject) -> &'static str {
     }
 }
 
+pub fn sessions_dir(root: &Path) -> PathBuf {
+    root.join(SESSIONS_DIR_NAME)
+}
+
+pub fn session_dir(root: &Path, id: &SessionId) -> PathBuf {
+    sessions_dir(root).join(id.as_str())
+}
+
 pub struct Store {
-    sessions_dir: PathBuf,
+    root: PathBuf,
     index: BTreeMap<SessionId, SessionMetadata>,
 }
 
 impl Store {
     pub fn open(root: &Path) -> io::Result<Self> {
-        let sessions_dir = root.join(SESSIONS_DIR_NAME);
-        create_owner_only_dir(&sessions_dir)?;
+        create_owner_only_dir(&sessions_dir(root))?;
         Ok(Self {
-            sessions_dir,
+            root: root.to_path_buf(),
             index: BTreeMap::new(),
         })
     }
@@ -87,7 +94,7 @@ impl Store {
     }
 
     fn session_dir(&self, id: &SessionId) -> PathBuf {
-        self.sessions_dir.join(id.as_str())
+        session_dir(&self.root, id)
     }
 
     fn unused_id(&self) -> io::Result<SessionId> {

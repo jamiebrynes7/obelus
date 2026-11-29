@@ -3,14 +3,19 @@ name = "obelusd"
 version.workspace = true
 edition.workspace = true
 
+[features]
+test-support = ["dep:tempfile"]
+
 [dependencies]
 getrandom.workspace = true
 jiff.workspace = true
 obelus-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+obelusd = { path = ".", features = ["test-support"] }
 tempfile.workspace = true

@@ -279,6 +279,7 @@ dependencies = [
  "getrandom",
  "jiff",
  "obelus-protocol",
+ "obelusd",
  "serde",
  "serde_json",
  "tempfile",

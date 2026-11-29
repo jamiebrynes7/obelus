@@ -4,40 +4,19 @@ use std::os::unix::net::UnixStream;
 use obelus_protocol::{
     DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Response, VersionMismatch,
 };
+use obelusd::test_support::TestDaemon;
 use obelusd::{Daemon, StartError};
 use serde::de::DeserializeOwned;
-use tempfile::TempDir;
 use tokio::runtime::Runtime;
 
 const REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-struct RunningDaemon {
-    home: TempDir,
-    _runtime: Runtime,
-}
-
-impl RunningDaemon {
-    fn start() -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let runtime = Runtime::new().unwrap();
-        let daemon = {
-            let _context = runtime.enter();
-            Daemon::start(&Home::new(home.path())).unwrap()
-        };
-        runtime.spawn(daemon.serve());
-        Self {
-            home,
-            _runtime: runtime,
-        }
-    }
-
-    fn connect(&self) -> RawConnection {
-        let stream = UnixStream::connect(Home::new(self.home.path()).socket()).unwrap();
-        stream.set_read_timeout(Some(REPLY_TIMEOUT)).unwrap();
-        RawConnection {
-            reader: BufReader::new(stream.try_clone().unwrap()),
-            writer: stream,
-        }
+fn connect(daemon: &TestDaemon) -> RawConnection {
+    let stream = UnixStream::connect(daemon.home().socket()).unwrap();
+    stream.set_read_timeout(Some(REPLY_TIMEOUT)).unwrap();
+    RawConnection {
+        reader: BufReader::new(stream.try_clone().unwrap()),
+        writer: stream,
     }
 }
 
@@ -94,15 +73,15 @@ fn error_message(response: Response) -> String {
 
 #[test]
 fn hello_with_the_current_version_is_answered_with_it() {
-    let daemon = RunningDaemon::start();
+    let daemon = TestDaemon::start();
 
-    daemon.connect().handshake();
+    connect(&daemon).handshake();
 }
 
 #[test]
 fn mismatched_version_is_rejected_naming_both_versions_and_closed() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
 
     let reply = connection.hello(999);
 
@@ -118,8 +97,8 @@ fn mismatched_version_is_rejected_naming_both_versions_and_closed() {
 
 #[test]
 fn an_oversized_hello_is_rejected_and_closed() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
 
     let reply: DaemonHello = connection.exchange(&"a".repeat(4096));
 
@@ -132,8 +111,8 @@ fn an_oversized_hello_is_rejected_and_closed() {
 
 #[test]
 fn a_request_before_hello_is_rejected_and_closed() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
 
     let reply: DaemonHello = connection.exchange(r#"{"type":"list"}"#);
 
@@ -146,8 +125,8 @@ fn a_request_before_hello_is_rejected_and_closed() {
 
 #[test]
 fn get_of_an_unknown_session_is_an_error() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
     connection.handshake();
 
     let message = error_message(connection.exchange(r#"{"type":"get","id":"ob-zzzzzz"}"#));
@@ -157,8 +136,8 @@ fn get_of_an_unknown_session_is_an_error() {
 
 #[test]
 fn a_malformed_request_is_answered_and_the_connection_stays_usable() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
     connection.handshake();
 
     let message = error_message(connection.exchange(r#"{"type":"get","id":"../../etc"}"#));
@@ -170,8 +149,8 @@ fn a_malformed_request_is_answered_and_the_connection_stays_usable() {
 
 #[test]
 fn a_request_over_the_size_limit_is_rejected_and_closed() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
     connection.handshake();
 
     let message = error_message(connection.send_bytes(&vec![b'a'; MAX_REQUEST_BYTES + 1]));
@@ -185,8 +164,8 @@ fn a_request_over_the_size_limit_is_rejected_and_closed() {
 
 #[test]
 fn a_non_utf8_request_is_answered_and_the_connection_stays_usable() {
-    let daemon = RunningDaemon::start();
-    let mut connection = daemon.connect();
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
     connection.handshake();
 
     let message = error_message(connection.send_bytes(b"\xff\xfe\n"));
@@ -198,24 +177,24 @@ fn a_non_utf8_request_is_answered_and_the_connection_stays_usable() {
 
 #[test]
 fn a_second_daemon_on_the_same_home_refuses_to_start() {
-    let daemon = RunningDaemon::start();
+    let daemon = TestDaemon::start();
     let runtime = Runtime::new().unwrap();
     let _context = runtime.enter();
 
-    let second = Daemon::start(&Home::new(daemon.home.path()));
+    let second = Daemon::start(&daemon.home());
 
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
-    daemon.connect().handshake();
+    connect(&daemon).handshake();
 }
 
 #[test]
 fn a_stale_socket_from_a_dead_daemon_is_replaced() {
-    let home = tempfile::tempdir().unwrap();
-    let socket = Home::new(home.path()).socket();
-    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
-    assert!(socket.exists());
+    let root = tempfile::tempdir().unwrap();
+    let home = Home::new(root.path());
+    drop(std::os::unix::net::UnixListener::bind(home.socket()).unwrap());
+    assert!(home.socket().exists());
     let runtime = Runtime::new().unwrap();
     let _context = runtime.enter();
 
-    assert!(Daemon::start(&Home::new(home.path())).is_ok());
+    assert!(Daemon::start(&home).is_ok());
 }
