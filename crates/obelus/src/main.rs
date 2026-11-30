@@ -9,8 +9,10 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 use crate::commands::annotate::annotate;
+use crate::commands::review::{PatchSource, review};
 use crate::exit::Exit;
 use crate::failure::Failure;
+use crate::git::DiffBase;
 use crate::output::Output;
 
 #[derive(Parser)]
@@ -32,6 +34,30 @@ enum Command {
         title: String,
         file: PathBuf,
     },
+    #[command(about = "File a unified diff for code review")]
+    Review {
+        #[arg(long, help = "What is under review, shown in the queue")]
+        title: String,
+        #[arg(
+            long,
+            value_name = "REF",
+            conflicts_with = "patch",
+            help = "Diff the working tree against its merge-base with REF instead of HEAD"
+        )]
+        base: Option<String>,
+        #[arg(
+            long,
+            value_name = "FILE|-",
+            help = "File this unified diff, read from FILE or from stdin for -, instead of running git"
+        )]
+        patch: Option<PathBuf>,
+        #[arg(
+            default_value = ".",
+            conflicts_with = "patch",
+            help = "Directory in the repository to diff"
+        )]
+        dir: PathBuf,
+    },
 }
 
 fn main() -> Exit {
@@ -48,6 +74,12 @@ fn main() -> Exit {
     };
     let outcome = match cli.command {
         Command::Annotate { title, file } => annotate(title, &file).map(Output::Filed),
+        Command::Review {
+            title,
+            base,
+            patch,
+            dir,
+        } => review(title, patch_source(dir, base, patch)).map(Output::Filed),
     };
     match outcome {
         Ok(output) => {
@@ -55,6 +87,22 @@ fn main() -> Exit {
             output.exit_code()
         }
         Err(failure) => report(&failure),
+    }
+}
+
+fn patch_source(dir: PathBuf, base: Option<String>, patch: Option<PathBuf>) -> PatchSource {
+    match (base, patch) {
+        (Some(_), Some(_)) => unreachable!("clap rejects --base together with --patch"),
+        (None, Some(patch)) if patch.as_os_str() == "-" => PatchSource::Stdin,
+        (None, Some(patch)) => PatchSource::File(patch),
+        (Some(reference), None) => PatchSource::WorkingTree {
+            dir,
+            base: DiffBase::MergeBaseWith(reference),
+        },
+        (None, None) => PatchSource::WorkingTree {
+            dir,
+            base: DiffBase::Head,
+        },
     }
 }
 
