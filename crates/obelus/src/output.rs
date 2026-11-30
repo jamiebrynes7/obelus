@@ -1,3 +1,5 @@
+use std::process::ExitCode;
+
 use obelus_protocol::SessionId;
 use serde::Serialize;
 
@@ -10,6 +12,12 @@ pub enum Output {
 impl Output {
     pub fn render(&self) -> String {
         serde_json::to_string(self).expect("CLI output types serialize to JSON infallibly")
+    }
+
+    pub fn exit_code(&self) -> ExitCode {
+        match self {
+            Self::Filed(_) => ExitCode::SUCCESS,
+        }
     }
 }
 
