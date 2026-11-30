@@ -102,6 +102,7 @@ impl From<Title> for String {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Subject {
     Annotate { path: PathBuf },
+    Review,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,7 +144,7 @@ pub struct Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{annotate_filing, summary};
+    use crate::test_support::{annotate_filing, review_filing, summary};
 
     #[test]
     fn session_id_accepts_prefix_and_six_lowercase_alphanumerics() {
@@ -205,6 +206,30 @@ mod tests {
                 "created_at": "2026-11-29T10:00:00Z",
                 "kind": "annotate",
                 "path": "/repo/doc.md",
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<SessionSummary>(json).unwrap(),
+            filed
+        );
+    }
+
+    #[test]
+    fn a_review_subject_serializes_as_its_kind_alone() {
+        let filed = summary(
+            "ob-k3f9q2",
+            "2026-11-29T10:00:00Z",
+            review_filing("Diff", "/repo"),
+        );
+        let json = serde_json::to_value(&filed).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": "ob-k3f9q2",
+                "title": "Diff",
+                "group": "/repo",
+                "created_at": "2026-11-29T10:00:00Z",
+                "kind": "review",
             })
         );
         assert_eq!(
