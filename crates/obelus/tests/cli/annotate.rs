@@ -1,11 +1,9 @@
-mod support;
-
 use std::fs;
 use std::process::Command;
 
 use obelus_protocol::{Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, Subject};
 
-use support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
+use crate::support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
 
 const DOC: &str = "# Design\n\nSome prose.\n";
 
