@@ -4,47 +4,51 @@ use gpui_kit::{
     prelude::*,
 };
 
-use crate::content::{OpenSession, SessionContent};
-use crate::ui::{markdown, notice};
+use crate::content::OpenSession;
+use crate::ui::shown_content::ShownContent;
+use crate::ui::{diff, markdown, notice};
 
-pub fn content_pane(open_session: &OpenSession, cx: &App) -> impl IntoElement + use<> {
-    let contents = match open_session {
-        OpenSession::Nothing => {
-            notice::notice("no-open-session", "Select a session to read it", cx)
+pub fn content_pane(
+    open_session: &OpenSession<ShownContent>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let pane = div().id("content").flex_1().min_w_0().h_full();
+    match open_session {
+        OpenSession::Nothing => pane.overflow_y_scroll().child(notice::notice(
+            "no-open-session",
+            "Select a session to read it",
+            cx,
+        )),
+        OpenSession::Loading { .. } => {
+            pane.overflow_y_scroll()
+                .child(notice::notice("loading-session", "Loading…", cx))
         }
-        OpenSession::Loading { .. } => notice::notice("loading-session", "Loading…", cx),
-        OpenSession::Unavailable { reason, .. } => unavailable(reason, cx),
-        OpenSession::Showing { content, .. } => session_content(content, cx),
-    };
-    div()
-        .id("content")
-        .flex_1()
-        .h_full()
-        .overflow_y_scroll()
-        .child(contents)
-}
-
-fn session_content(content: &SessionContent, cx: &App) -> AnyElement {
-    match content {
-        SessionContent::Annotate(doc) => markdown::markdown_doc(doc),
-        SessionContent::Review { patch } => raw_patch(patch, cx),
+        OpenSession::Unavailable { reason, .. } => {
+            pane.overflow_y_scroll().child(unavailable(reason, cx))
+        }
+        OpenSession::Showing {
+            content: ShownContent::Markdown(doc),
+            ..
+        } => pane.overflow_y_scroll().child(markdown::markdown_doc(doc)),
+        OpenSession::Showing {
+            content: ShownContent::Diff(state),
+            ..
+        } => pane.child(diff::diff(state)),
+        OpenSession::Showing {
+            content: ShownContent::EmptyPatch,
+            ..
+        } => pane.overflow_y_scroll().child(notice::notice(
+            "empty-patch",
+            "This patch changes no files",
+            cx,
+        )),
+        OpenSession::Showing {
+            content: ShownContent::UnparsedPatch { source, error },
+            ..
+        } => pane
+            .overflow_y_scroll()
+            .child(diff::unparsed_patch(source, error, cx)),
     }
-}
-
-fn raw_patch(patch: &str, cx: &App) -> AnyElement {
-    div()
-        .id("raw-patch")
-        .test_support()
-        .p_6()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_sm()
-        .whitespace_nowrap()
-        .children(
-            patch
-                .lines()
-                .map(|line| div().child(SharedString::from(line.to_owned()))),
-        )
-        .into_any_element()
 }
 
 fn unavailable(reason: &str, cx: &App) -> AnyElement {

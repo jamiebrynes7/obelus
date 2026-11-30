@@ -2,7 +2,7 @@ id: no-gpui-in-view-models
 language: rust
 severity: error
 message: view models must not depend on gpui
-note: 'queue/ and content/ hold the gpui-free view models the ui/ module renders; keep gpui types in ui/, daemon/ and app.rs.'
+note: 'queue/ and content/ hold the gpui-free view models the ui/ module renders; keep gpui types in ui/, daemon/ and app.rs. Content whose model is a gpui entity, such as a review patch shown through DiffState, becomes view state in ui/ (ShownContent).'
 files:
   - crates/obelus-app/src/queue/**/*.rs
   - crates/obelus-app/src/content/**/*.rs
