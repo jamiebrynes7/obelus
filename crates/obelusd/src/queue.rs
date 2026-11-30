@@ -5,7 +5,6 @@ use obelus_protocol::{Event, NewSession, Session, SessionId, SessionMetadata, Se
 use tokio::sync::broadcast;
 
 use crate::clock::Clock;
-use crate::notifier::Notifier;
 use crate::store::Store;
 
 const EVENT_BACKLOG: usize = 256;
@@ -22,37 +21,26 @@ pub struct Queue {
     store: Mutex<Store>,
     events: broadcast::Sender<Event>,
     clock: Arc<dyn Clock>,
-    notifier: Arc<dyn Notifier>,
 }
 
 impl Queue {
-    pub fn new(store: Store, clock: Arc<dyn Clock>, notifier: Arc<dyn Notifier>) -> Self {
+    pub fn new(store: Store, clock: Arc<dyn Clock>) -> Self {
         Self {
             store: Mutex::new(store),
             events: broadcast::Sender::new(EVENT_BACKLOG),
             clock,
-            notifier,
         }
     }
 
     pub fn create(&self, new_session: NewSession) -> Result<SessionMetadata, QueueError> {
-        let session = self.store_and_publish_while_locked(new_session)?;
-        self.notifier.session_created(&session);
-        Ok(session.metadata)
-    }
-
-    fn store_and_publish_while_locked(
-        &self,
-        new_session: NewSession,
-    ) -> Result<SessionSummary, QueueError> {
         let mut store = self.lock();
-        let session = SessionSummary {
-            metadata: store.create(new_session, self.clock.now())?,
-        };
+        let metadata = store.create(new_session, self.clock.now())?;
         let _undelivered_without_subscribers = self.events.send(Event::Created {
-            session: session.clone(),
+            session: SessionSummary {
+                metadata: metadata.clone(),
+            },
         });
-        Ok(session)
+        Ok(metadata)
     }
 
     pub fn get(&self, id: &SessionId) -> Result<Session, QueueError> {
@@ -68,6 +56,10 @@ impl Queue {
     pub fn subscribe(&self) -> (Vec<SessionSummary>, broadcast::Receiver<Event>) {
         let store = self.lock();
         (store.list(), self.events.subscribe())
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
     }
 
     fn lock(&self) -> MutexGuard<'_, Store> {
