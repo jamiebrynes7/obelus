@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{
-    DaemonHello, Event, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response, SessionId,
-    VersionMismatch,
+    DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
+    SessionId, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
@@ -92,10 +92,17 @@ fn start_on(home: &Home) -> Result<Daemon, StartError> {
     )
 }
 
-fn error_message(response: Response) -> String {
+fn expect_error(response: Response) -> (ErrorCode, String) {
     match response {
-        Response::Error { message } => message,
+        Response::Error { code, message } => (code, message),
         other => panic!("expected an error, got {other:?}"),
+    }
+}
+
+fn expect_hello_error(reply: DaemonHello) -> (ErrorCode, String) {
+    match reply {
+        DaemonHello::Error { code, message } => (code, message),
+        other => panic!("expected a hello error, got {other:?}"),
     }
 }
 
@@ -128,12 +135,10 @@ fn an_oversized_hello_is_rejected_and_closed() {
     let daemon = TestDaemon::start();
     let mut connection = connect(&daemon);
 
-    let reply: DaemonHello = connection.exchange(&"a".repeat(4096));
+    let (code, message) = expect_hello_error(connection.exchange(&"a".repeat(4096)));
 
-    assert!(
-        matches!(&reply, DaemonHello::Error { message } if message.starts_with("hello exceeds")),
-        "{reply:?}"
-    );
+    assert_eq!(code, ErrorCode::RequestTooLarge);
+    assert!(message.starts_with("hello exceeds"), "{message}");
     assert!(connection.is_closed());
 }
 
@@ -142,12 +147,10 @@ fn a_request_before_hello_is_rejected_and_closed() {
     let daemon = TestDaemon::start();
     let mut connection = connect(&daemon);
 
-    let reply: DaemonHello = connection.exchange(r#"{"type":"list"}"#);
+    let (code, message) = expect_hello_error(connection.exchange(r#"{"type":"list"}"#));
 
-    assert!(
-        matches!(&reply, DaemonHello::Error { message } if message.starts_with("expected hello")),
-        "{reply:?}"
-    );
+    assert_eq!(code, ErrorCode::MalformedRequest);
+    assert!(message.starts_with("expected hello"), "{message}");
     assert!(connection.is_closed());
 }
 
@@ -157,8 +160,9 @@ fn get_of_an_unknown_session_is_an_error() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let message = error_message(connection.exchange(r#"{"type":"get","id":"ob-zzzzzz"}"#));
+    let (code, message) = expect_error(connection.exchange(r#"{"type":"get","id":"ob-zzzzzz"}"#));
 
+    assert_eq!(code, ErrorCode::UnknownSession);
     assert_eq!(message, "unknown session ob-zzzzzz");
 }
 
@@ -168,9 +172,10 @@ fn a_malformed_request_is_answered_and_the_connection_stays_usable() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let message = error_message(connection.exchange(r#"{"type":"get","id":"../../etc"}"#));
+    let (code, message) = expect_error(connection.exchange(r#"{"type":"get","id":"../../etc"}"#));
     let list: Response = connection.exchange(r#"{"type":"list"}"#);
 
+    assert_eq!(code, ErrorCode::MalformedRequest);
     assert!(message.starts_with("malformed request"), "{message}");
     assert_eq!(list, Response::Sessions { sessions: vec![] });
 }
@@ -181,8 +186,9 @@ fn a_request_over_the_size_limit_is_rejected_and_closed() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let message = error_message(connection.send_bytes(&vec![b'a'; MAX_REQUEST_BYTES + 1]));
+    let (code, message) = expect_error(connection.send_bytes(&vec![b'a'; MAX_REQUEST_BYTES + 1]));
 
+    assert_eq!(code, ErrorCode::RequestTooLarge);
     assert_eq!(
         message,
         format!("request exceeds the {MAX_REQUEST_BYTES} byte limit")
@@ -196,9 +202,10 @@ fn a_non_utf8_request_is_answered_and_the_connection_stays_usable() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let message = error_message(connection.send_bytes(b"\xff\xfe\n"));
+    let (code, message) = expect_error(connection.send_bytes(b"\xff\xfe\n"));
     let list: Response = connection.exchange(r#"{"type":"list"}"#);
 
+    assert_eq!(code, ErrorCode::MalformedRequest);
     assert_eq!(message, "malformed request: message is not valid UTF-8");
     assert_eq!(list, Response::Sessions { sessions: vec![] });
 }

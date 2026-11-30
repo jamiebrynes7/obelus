@@ -5,8 +5,8 @@ use std::io;
 use std::sync::Arc;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
-    VersionMismatch,
+    ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
+    Response, VersionMismatch,
 };
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -29,9 +29,11 @@ pub async fn serve(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
         Incoming::Closed => return Ok(()),
         Incoming::Message(hello) => reply_to_hello(&hello),
         Incoming::NotUtf8 => DaemonHello::Error {
+            code: ErrorCode::MalformedRequest,
             message: format!("expected hello: {NOT_UTF8}"),
         },
         Incoming::TooLarge => DaemonHello::Error {
+            code: ErrorCode::RequestTooLarge,
             message: format!("hello exceeds the {MAX_HELLO_BYTES} byte limit"),
         },
     };
@@ -48,12 +50,14 @@ pub async fn serve(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
                 return send(
                     &mut writer,
                     &Response::Error {
+                        code: ErrorCode::RequestTooLarge,
                         message: too_large(),
                     },
                 )
                 .await;
             }
             Incoming::NotUtf8 => Response::Error {
+                code: ErrorCode::MalformedRequest,
                 message: format!("malformed request: {NOT_UTF8}"),
             },
             Incoming::Message(line) => match serde_json::from_str::<Request>(&line) {
@@ -65,6 +69,7 @@ pub async fn serve(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
                     }
                 },
                 Err(error) => Response::Error {
+                    code: ErrorCode::MalformedRequest,
                     message: format!("malformed request: {error}"),
                 },
             },
@@ -83,6 +88,7 @@ fn reply_to_hello(hello: &str) -> DaemonHello {
             daemon: PROTOCOL_VERSION,
         }),
         Err(error) => DaemonHello::Error {
+            code: ErrorCode::MalformedRequest,
             message: format!("expected hello: {error}"),
         },
     }

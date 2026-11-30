@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, Event, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
-    Response, Session, SessionId, SessionSummary, VersionMismatch,
+    ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION,
+    Request, Response, Session, SessionId, SessionSummary, VersionMismatch,
 };
 use serde::de::DeserializeOwned;
 
@@ -35,7 +35,7 @@ pub enum ClientError {
     #[error("{0}")]
     VersionMismatch(#[source] VersionMismatch),
     #[error("obelusd: {message}")]
-    Rejected { message: String },
+    Rejected { code: ErrorCode, message: String },
     #[error("lost connection to obelusd: {0}")]
     Connection(#[source] io::Error),
     #[error("obelusd did not reply within {after:?}")]
@@ -82,7 +82,7 @@ impl Client {
                 daemon: version,
             })),
             DaemonHello::VersionMismatch(mismatch) => Err(ClientError::VersionMismatch(mismatch)),
-            DaemonHello::Error { message } => Err(ClientError::Rejected { message }),
+            DaemonHello::Error { code, message } => Err(ClientError::Rejected { code, message }),
         }
     }
 
@@ -127,7 +127,7 @@ impl Client {
         timeout: ReplyTimeout,
     ) -> Result<Response, ClientError> {
         match self.exchange(request, timeout)? {
-            Response::Error { message } => Err(ClientError::Rejected { message }),
+            Response::Error { code, message } => Err(ClientError::Rejected { code, message }),
             response => Ok(response),
         }
     }
@@ -211,7 +211,7 @@ mod tests {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    use obelus_protocol::{DaemonHello, PROTOCOL_VERSION, Request, Response};
+    use obelus_protocol::{DaemonHello, ErrorCode, PROTOCOL_VERSION, Request, Response};
 
     use super::{Client, ClientError, ReplyTimeout};
 
@@ -296,6 +296,31 @@ mod tests {
             client.request_within(&Request::List, ReplyTimeout::After(SLOW_REPLY_DELAY * 10));
 
         assert!(matches!(reply, Ok(Response::Sessions { sessions }) if sessions.is_empty()));
+        daemon.join().unwrap();
+    }
+
+    #[test]
+    fn an_error_response_is_rejected_with_its_code() {
+        let (mut client, daemon) = client_of_daemon_answering(|writer| {
+            reply(
+                writer,
+                &Response::Error {
+                    code: ErrorCode::Storage,
+                    message: "failed to store session: disk full".to_owned(),
+                },
+            );
+        });
+
+        let outcome = client.list();
+
+        assert!(
+            matches!(
+                &outcome,
+                Err(ClientError::Rejected { code: ErrorCode::Storage, message })
+                    if message == "failed to store session: disk full"
+            ),
+            "{outcome:?}"
+        );
         daemon.join().unwrap();
     }
 

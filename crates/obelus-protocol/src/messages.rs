@@ -19,12 +19,22 @@ pub struct VersionMismatch {
     pub daemon: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    UnknownSession,
+    AlreadyDecided,
+    MalformedRequest,
+    RequestTooLarge,
+    Storage,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DaemonHello {
     Hello { version: u32 },
     VersionMismatch(VersionMismatch),
-    Error { message: String },
+    Error { code: ErrorCode, message: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +53,7 @@ pub enum Response {
     Session { session: Session },
     Sessions { sessions: Vec<SessionSummary> },
     Subscribed { sessions: Vec<SessionSummary> },
-    Error { message: String },
+    Error { code: ErrorCode, message: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +93,67 @@ mod tests {
             mismatch.to_string(),
             "protocol version mismatch: client 1, daemon 2"
         );
+    }
+
+    #[test]
+    fn error_response_has_its_wire_shape() {
+        let error = Response::Error {
+            code: ErrorCode::UnknownSession,
+            message: "unknown session ob-abc123".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            json!({
+                "type": "error",
+                "code": "unknown_session",
+                "message": "unknown session ob-abc123",
+            })
+        );
+    }
+
+    #[test]
+    fn daemon_hello_error_has_the_same_wire_shape_as_a_response_error() {
+        let error = DaemonHello::Error {
+            code: ErrorCode::MalformedRequest,
+            message: "expected hello".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(error).unwrap(),
+            json!({
+                "type": "error",
+                "code": "malformed_request",
+                "message": "expected hello",
+            })
+        );
+    }
+
+    fn wire_name_that_bumps_the_protocol_version_when_added(code: ErrorCode) -> &'static str {
+        match code {
+            ErrorCode::UnknownSession => "unknown_session",
+            ErrorCode::AlreadyDecided => "already_decided",
+            ErrorCode::MalformedRequest => "malformed_request",
+            ErrorCode::RequestTooLarge => "request_too_large",
+            ErrorCode::Storage => "storage",
+        }
+    }
+
+    #[test]
+    fn every_error_code_has_its_wire_name() {
+        let codes = [
+            ErrorCode::UnknownSession,
+            ErrorCode::AlreadyDecided,
+            ErrorCode::MalformedRequest,
+            ErrorCode::RequestTooLarge,
+            ErrorCode::Storage,
+        ];
+        for code in codes {
+            let wire = wire_name_that_bumps_the_protocol_version_when_added(code);
+            assert_eq!(serde_json::to_value(code).unwrap(), json!(wire));
+            assert_eq!(
+                serde_json::from_value::<ErrorCode>(json!(wire)).unwrap(),
+                code
+            );
+        }
     }
 
     #[test]
@@ -140,7 +211,8 @@ mod tests {
                 sessions: vec![filed],
             },
             Response::Error {
-                message: "unknown session".to_owned(),
+                code: ErrorCode::UnknownSession,
+                message: "unknown session ob-abc123".to_owned(),
             },
         ];
         for response in responses {

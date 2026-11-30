@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use obelus_protocol::{Event, Request, Response, SessionSummary};
+use obelus_protocol::{ErrorCode, Event, Request, Response, SessionSummary};
 use tokio::sync::broadcast;
 use tokio::task::JoinError;
 
@@ -54,13 +54,41 @@ async fn off_the_runtime<T: Send + 'static>(
 fn failure(context: &str, error: QueueError) -> Response {
     match error {
         QueueError::UnknownSession(_) => Response::Error {
+            code: ErrorCode::UnknownSession,
             message: error.to_string(),
         },
         QueueError::Storage(source) => {
             tracing::error!(context, error = %source, "storage failure");
             Response::Error {
+                code: ErrorCode::Storage,
                 message: format!("{context}: {source}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use obelus_protocol::{ErrorCode, Response};
+
+    use super::failure;
+    use crate::queue::QueueError;
+
+    #[test]
+    fn a_storage_failure_is_coded_storage_and_keeps_its_context() {
+        let response = failure(
+            "failed to store session",
+            QueueError::Storage(io::Error::other("disk full")),
+        );
+
+        assert_eq!(
+            response,
+            Response::Error {
+                code: ErrorCode::Storage,
+                message: "failed to store session: disk full".to_owned(),
+            }
+        );
     }
 }
