@@ -51,7 +51,7 @@ fn main() -> ExitCode {
     match outcome {
         Ok(output) => {
             println!("{}", output.render());
-            ExitCode::SUCCESS
+            output.exit_code()
         }
         Err(failure) => report(&failure),
     }
