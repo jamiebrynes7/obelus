@@ -3,12 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use obelus_client::Client;
-use obelus_protocol::{Filing, Home, NewSession, SessionId, Subject, Title};
+use obelus_protocol::{Filing, Home, NewSession, Subject, Title};
 
 use crate::failure::Failure;
-use crate::group::resolve_group;
+use crate::git::resolve_group;
+use crate::output::Filed;
 
-pub fn annotate(title: String, file: &Path) -> Result<SessionId, Failure> {
+pub fn annotate(title: String, file: &Path) -> Result<Filed, Failure> {
     let title =
         Title::try_from(title).map_err(|error| Failure::Usage(format!("--title: {error}")))?;
     let unreadable = |error: std::io::Error| {
@@ -23,14 +24,15 @@ pub fn annotate(title: String, file: &Path) -> Result<SessionId, Failure> {
     let home = Home::from_env().map_err(|error| Failure::Usage(error.to_string()))?;
 
     let mut client = Client::connect(&home.socket())?;
-    Ok(client.create(NewSession {
+    let id = client.create(NewSession {
         filing: Filing {
             title,
             group,
             subject: Subject::Annotate { path },
         },
         snapshot,
-    })?)
+    })?;
+    Ok(Filed::from(id))
 }
 
 fn require_utf8(path: PathBuf) -> Result<PathBuf, Failure> {
