@@ -2,13 +2,14 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use obelus_protocol::{
     DaemonHello, Event, Filing, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
     Response, SessionId, Subject, Title, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
-use obelusd::{Daemon, StartError};
+use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
 use serde::de::DeserializeOwned;
 use tokio::runtime::Runtime;
 
@@ -92,6 +93,14 @@ impl RawConnection {
         let mut rest = String::new();
         self.reader.read_line(&mut rest).unwrap() == 0
     }
+}
+
+fn start_on(home: &Home) -> Result<Daemon, StartError> {
+    Daemon::start(
+        &Config::new(home.clone()),
+        Arc::new(SystemClock),
+        Arc::new(SilentNotifier),
+    )
 }
 
 fn error_message(response: Response) -> String {
@@ -211,7 +220,7 @@ fn a_second_daemon_on_the_same_home_refuses_to_start() {
     let runtime = Runtime::new().unwrap();
     let _context = runtime.enter();
 
-    let second = Daemon::start(&daemon.home());
+    let second = start_on(&daemon.home());
 
     assert!(matches!(second, Err(StartError::AlreadyRunning { .. })));
     connect(&daemon).handshake();
@@ -226,7 +235,7 @@ fn a_stale_socket_from_a_dead_daemon_is_replaced() {
     let runtime = Runtime::new().unwrap();
     let _context = runtime.enter();
 
-    assert!(Daemon::start(&home).is_ok());
+    assert!(start_on(&home).is_ok());
 }
 
 fn subscribed_sessions(response: Response) -> Vec<SessionId> {
@@ -296,4 +305,38 @@ fn a_request_after_subscribing_closes_the_connection() {
     writeln!(subscriber.writer, r#"{{"type":"list"}}"#).unwrap();
 
     assert!(subscriber.is_closed());
+}
+
+#[test]
+fn a_created_session_is_stamped_with_the_daemon_clock() {
+    let daemon = TestDaemon::start();
+    let filed_at: jiff::Timestamp = "2027-03-04T05:06:07Z".parse().unwrap();
+    daemon.clock().set(filed_at);
+    let mut connection = connect(&daemon);
+    connection.handshake();
+
+    let id = connection.file("Spec");
+    let response = connection.request(&Request::Get { id });
+
+    match response {
+        Response::Session { session } => assert_eq!(session.summary.metadata.created_at, filed_at),
+        other => panic!("expected a session, got {other:?}"),
+    }
+}
+
+#[test]
+fn creating_a_session_notifies_the_reviewer() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+
+    let id = connection.file("Spec");
+
+    let notified: Vec<_> = daemon
+        .notifier()
+        .created()
+        .into_iter()
+        .map(|session| session.metadata.id)
+        .collect();
+    assert_eq!(notified, [id]);
 }

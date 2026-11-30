@@ -1,25 +1,33 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use obelus_protocol::{Home, SessionId};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 
-use crate::Daemon;
+use super::{RecordingNotifier, TestClock};
 use crate::store::{session_dir, sessions_dir};
+use crate::{Config, Daemon};
 
 pub struct TestDaemon {
     running_dropped_before_root: Option<Runtime>,
     root: TempDir,
+    clock: Arc<TestClock>,
+    notifier: Arc<RecordingNotifier>,
 }
 
 impl TestDaemon {
     pub fn start() -> Self {
         let root = tempfile::tempdir().expect("create a temporary obelus home");
-        Self {
-            running_dropped_before_root: Some(serve(root.path())),
+        let mut daemon = Self {
+            running_dropped_before_root: None,
             root,
-        }
+            clock: Arc::new(TestClock::new()),
+            notifier: Arc::new(RecordingNotifier::default()),
+        };
+        daemon.restart();
+        daemon
     }
 
     pub fn stop(&mut self) {
@@ -28,7 +36,15 @@ impl TestDaemon {
 
     pub fn restart(&mut self) {
         self.stop();
-        self.running_dropped_before_root = Some(serve(self.root.path()));
+        self.running_dropped_before_root = Some(self.serve());
+    }
+
+    pub fn clock(&self) -> &TestClock {
+        &self.clock
+    }
+
+    pub fn notifier(&self) -> &RecordingNotifier {
+        &self.notifier
     }
 
     pub fn root(&self) -> &Path {
@@ -55,14 +71,19 @@ impl TestDaemon {
             })
             .collect()
     }
-}
 
-fn serve(root: &Path) -> Runtime {
-    let runtime = Runtime::new().expect("build a tokio runtime");
-    let daemon = {
-        let _context = runtime.enter();
-        Daemon::start(&Home::new(root)).expect("start obelusd")
-    };
-    runtime.spawn(daemon.serve());
-    runtime
+    fn serve(&self) -> Runtime {
+        let runtime = Runtime::new().expect("build a tokio runtime");
+        let daemon = {
+            let _context = runtime.enter();
+            Daemon::start(
+                &Config::new(self.home()),
+                Arc::clone(&self.clock) as _,
+                Arc::clone(&self.notifier) as _,
+            )
+            .expect("start obelusd")
+        };
+        runtime.spawn(daemon.serve());
+        runtime
+    }
 }
