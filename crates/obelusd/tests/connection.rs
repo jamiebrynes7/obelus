@@ -330,7 +330,7 @@ fn creating_a_session_notifies_the_reviewer() {
 
     let notified: Vec<_> = daemon
         .notifier()
-        .created()
+        .wait_for_created(1)
         .into_iter()
         .map(|session| session.metadata.id)
         .collect();

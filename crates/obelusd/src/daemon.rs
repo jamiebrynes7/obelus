@@ -74,11 +74,13 @@ impl Daemon {
             root: home.root().to_path_buf(),
             source,
         })?;
+        let queue = Arc::new(Queue::new(store, clock));
+        notifier.subscribe_to(queue.events());
         let listener = replace_stale_socket_and_bind(&instance, home.socket())?;
         Ok(Self {
             _instance: instance,
             listener,
-            queue: Arc::new(Queue::new(store, clock, notifier)),
+            queue,
         })
     }
 
