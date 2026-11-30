@@ -28,11 +28,13 @@ impl From<SessionId> for Filed {
 
 #[cfg(test)]
 mod tests {
+    use obelus_protocol::test_support::session_id;
+
     use super::*;
 
     #[test]
     fn filed_renders_as_an_object_holding_only_the_id() {
-        let id = SessionId::try_from("ob-abc123".to_owned()).unwrap();
+        let id = session_id("ob-abc123");
 
         assert_eq!(
             Output::Filed(Filed::from(id)).render(),

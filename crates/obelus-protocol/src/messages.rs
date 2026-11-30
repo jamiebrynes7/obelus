@@ -54,29 +54,12 @@ pub enum Event {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use serde_json::json;
 
     use super::*;
-    use crate::session::{Filing, SessionMetadata, Subject, Title};
-
-    fn annotate_filing() -> Filing {
-        Filing {
-            title: Title::try_from("Spec".to_owned()).unwrap(),
-            group: PathBuf::from("/repo"),
-            subject: Subject::Annotate {
-                path: PathBuf::from("/repo/doc.md"),
-            },
-        }
-    }
-
-    fn annotate_session() -> NewSession {
-        NewSession {
-            filing: annotate_filing(),
-            snapshot: "# Doc\n".to_owned(),
-        }
-    }
+    use crate::test_support::{
+        MARKDOWN_SNAPSHOT, annotate_filing, annotate_session, session_id, summary,
+    };
 
     #[test]
     fn hello_has_its_wire_shape() {
@@ -105,7 +88,7 @@ mod tests {
     #[test]
     fn create_has_its_wire_shape() {
         assert_eq!(
-            serde_json::to_value(Request::Create(annotate_session())).unwrap(),
+            serde_json::to_value(Request::Create(annotate_session("Spec", "/repo"))).unwrap(),
             json!({
                 "type": "create",
                 "title": "Spec",
@@ -120,9 +103,9 @@ mod tests {
     #[test]
     fn requests_roundtrip() {
         let requests = [
-            Request::Create(annotate_session()),
+            Request::Create(annotate_session("Spec", "/repo")),
             Request::Get {
-                id: SessionId::try_from("ob-abc123".to_owned()).unwrap(),
+                id: session_id("ob-abc123"),
             },
             Request::List,
             Request::Subscribe,
@@ -135,27 +118,26 @@ mod tests {
 
     #[test]
     fn responses_roundtrip() {
-        let id = SessionId::try_from("ob-abc123".to_owned()).unwrap();
-        let summary = SessionSummary {
-            metadata: SessionMetadata {
-                id: id.clone(),
-                created_at: "2026-11-29T10:00:00Z".parse().unwrap(),
-                filing: annotate_filing(),
-            },
-        };
+        let filed = summary(
+            "ob-abc123",
+            "2026-11-29T10:00:00Z",
+            annotate_filing("Spec", "/repo"),
+        );
         let responses = [
-            Response::Created { id },
+            Response::Created {
+                id: session_id("ob-abc123"),
+            },
             Response::Session {
                 session: Session {
-                    summary: summary.clone(),
-                    snapshot: "# Doc\n".to_owned(),
+                    summary: filed.clone(),
+                    snapshot: MARKDOWN_SNAPSHOT.to_owned(),
                 },
             },
             Response::Sessions {
-                sessions: vec![summary.clone()],
+                sessions: vec![filed.clone()],
             },
             Response::Subscribed {
-                sessions: vec![summary],
+                sessions: vec![filed],
             },
             Response::Error {
                 message: "unknown session".to_owned(),
@@ -169,13 +151,11 @@ mod tests {
 
     #[test]
     fn created_event_has_its_wire_shape() {
-        let session = SessionSummary {
-            metadata: SessionMetadata {
-                id: SessionId::try_from("ob-abc123".to_owned()).unwrap(),
-                created_at: "2026-11-29T10:00:00Z".parse().unwrap(),
-                filing: annotate_filing(),
-            },
-        };
+        let session = summary(
+            "ob-abc123",
+            "2026-11-29T10:00:00Z",
+            annotate_filing("Spec", "/repo"),
+        );
         let event = Event::Created { session };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(

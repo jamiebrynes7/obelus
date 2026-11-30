@@ -143,6 +143,7 @@ pub struct Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{annotate_filing, summary};
 
     #[test]
     fn session_id_accepts_prefix_and_six_lowercase_alphanumerics() {
@@ -189,20 +190,12 @@ mod tests {
 
     #[test]
     fn summary_serializes_filing_and_subject_fields_alongside_metadata() {
-        let summary = SessionSummary {
-            metadata: SessionMetadata {
-                id: SessionId::try_from("ob-k3f9q2".to_owned()).unwrap(),
-                created_at: "2026-11-29T10:00:00Z".parse().unwrap(),
-                filing: Filing {
-                    title: Title::try_from("Spec".to_owned()).unwrap(),
-                    group: PathBuf::from("/repo"),
-                    subject: Subject::Annotate {
-                        path: PathBuf::from("/repo/doc.md"),
-                    },
-                },
-            },
-        };
-        let json = serde_json::to_value(&summary).unwrap();
+        let filed = summary(
+            "ob-k3f9q2",
+            "2026-11-29T10:00:00Z",
+            annotate_filing("Spec", "/repo"),
+        );
+        let json = serde_json::to_value(&filed).unwrap();
         assert_eq!(
             json,
             serde_json::json!({
@@ -216,7 +209,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_value::<SessionSummary>(json).unwrap(),
-            summary
+            filed
         );
     }
 }

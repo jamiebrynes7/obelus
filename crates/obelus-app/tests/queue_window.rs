@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window};
 use obelus_client::Client;
-use obelus_protocol::{Filing, NewSession, Subject, Title};
+use obelus_protocol::test_support::annotate_session;
 use obelusd::test_support::TestDaemon;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -17,16 +17,7 @@ const UI_POLL: Duration = Duration::from_millis(10);
 fn file(daemon: &TestDaemon, group: &str, title: &str) {
     Client::connect(&daemon.home().socket())
         .unwrap()
-        .create(NewSession {
-            filing: Filing {
-                title: Title::try_from(title.to_owned()).unwrap(),
-                group: PathBuf::from(group),
-                subject: Subject::Annotate {
-                    path: PathBuf::from(group).join("doc.md"),
-                },
-            },
-            snapshot: "# Doc\n".to_owned(),
-        })
+        .create(annotate_session(title, group))
         .unwrap();
 }
 
