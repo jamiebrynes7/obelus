@@ -4,22 +4,25 @@ use std::sync::Arc;
 use obelus_protocol::Home;
 use obelusd::{Config, Daemon, SilentNotifier, SystemClock};
 
+mod logging;
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    logging::install_logger();
     let config = match Home::from_env() {
         Ok(home) => Config::new(home),
         Err(error) => {
-            eprintln!("obelusd: {error}");
+            tracing::error!(%error, "cannot start obelusd");
             return ExitCode::FAILURE;
         }
     };
     let daemon = match Daemon::start(&config, Arc::new(SystemClock), Arc::new(SilentNotifier)) {
         Ok(daemon) => daemon,
         Err(error) => {
-            eprintln!("obelusd: {error}");
+            tracing::error!(%error, "cannot start obelusd");
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("obelusd: listening on {}", config.home.socket().display());
+    tracing::info!(socket = %config.home.socket().display(), "listening");
     match daemon.serve().await {}
 }

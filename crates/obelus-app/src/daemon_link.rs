@@ -71,6 +71,7 @@ impl LinkState {
     fn apply(&mut self, update: LinkUpdate) -> bool {
         match update {
             LinkUpdate::Subscribed(sessions) => {
+                tracing::info!(pending = sessions.len(), "subscribed to obelusd");
                 *self = Self::Connected(PendingSessions::new(sessions));
                 true
             }
@@ -86,6 +87,7 @@ impl LinkState {
                 if matches!(self, Self::Disconnected { reason: shown } if *shown == reason) {
                     return false;
                 }
+                tracing::warn!(%reason, "lost the connection to obelusd");
                 *self = Self::Disconnected { reason };
                 true
             }

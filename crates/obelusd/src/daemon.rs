@@ -89,12 +89,12 @@ impl Daemon {
                     let queue = Arc::clone(&self.queue);
                     tokio::spawn(async move {
                         if let Err(error) = connection::serve(stream, queue).await {
-                            eprintln!("connection failed: {error}");
+                            tracing::warn!(%error, "connection failed");
                         }
                     });
                 }
                 Err(error) => {
-                    eprintln!("failed to accept a connection: {error}");
+                    tracing::error!(%error, "failed to accept a connection");
                     tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
                 }
             }

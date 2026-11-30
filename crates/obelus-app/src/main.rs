@@ -1,3 +1,5 @@
+mod logging;
+
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -9,19 +11,21 @@ fn main() -> ExitCode {
     let home = match Home::from_env() {
         Ok(home) => home,
         Err(error) => {
-            eprintln!("obelus-app: {error}");
+            logging::install_stderr_logger();
+            tracing::error!(%error, "cannot start obelus-app");
             return ExitCode::FAILURE;
         }
     };
+    logging::install_logger(home.logs());
     let application = gpui_kit::application();
     application.on_reopen(|cx| {
         if let Err(error) = obelus_app::show_queue_window(cx) {
-            eprintln!("obelus-app: failed to reopen the queue window: {error}");
+            tracing::error!(%error, "failed to reopen the queue window");
         }
     });
     application.run(move |cx| {
         if let Err(error) = obelus_app::start(home.socket(), RECONNECT_INTERVAL, cx) {
-            eprintln!("obelus-app: failed to open the queue window: {error}");
+            tracing::error!(%error, "failed to open the queue window");
             cx.quit();
         }
     });

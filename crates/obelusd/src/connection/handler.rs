@@ -57,9 +57,10 @@ fn failure(context: &str, error: QueueError) -> Response {
             message: error.to_string(),
         },
         QueueError::Storage(source) => {
-            let message = format!("{context}: {source}");
-            eprintln!("{message}");
-            Response::Error { message }
+            tracing::error!(context, error = %source, "storage failure");
+            Response::Error {
+                message: format!("{context}: {source}"),
+            }
         }
     }
 }

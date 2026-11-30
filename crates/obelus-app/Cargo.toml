@@ -11,6 +11,8 @@ gpui-platform.workspace = true
 jiff.workspace = true
 obelus-client.workspace = true
 obelus-protocol.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
