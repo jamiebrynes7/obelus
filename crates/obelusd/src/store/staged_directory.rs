@@ -55,10 +55,11 @@ fn sync_parent_after_commit(target: &Path) {
         return;
     };
     if let Err(error) = File::open(parent).and_then(|parent| parent.sync_all()) {
-        eprintln!(
-            "committed {} but failed to sync {}: {error}",
-            target.display(),
-            parent.display()
+        tracing::warn!(
+            target = %target.display(),
+            parent = %parent.display(),
+            %error,
+            "committed but failed to sync the parent directory"
         );
     }
 }
@@ -68,9 +69,10 @@ fn discard_staging(staging: &Path) {
         return;
     }
     if let Err(error) = fs::remove_dir_all(staging) {
-        eprintln!(
-            "failed to remove staging directory {}: {error}",
-            staging.display()
+        tracing::warn!(
+            staging = %staging.display(),
+            %error,
+            "failed to remove the staging directory"
         );
     }
 }

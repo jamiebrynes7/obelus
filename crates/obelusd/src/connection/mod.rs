@@ -103,14 +103,14 @@ async fn stream_events(
             event = events.recv() => match event {
                 Ok(event) => send(&mut writer, &event).await?,
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
-                    eprintln!("closing a subscriber that fell {missed} events behind");
+                    tracing::warn!(missed, "closing a subscriber that fell behind the event stream");
                     return Ok(());
                 }
                 Err(broadcast::error::RecvError::Closed) => return Ok(()),
             },
             read = reader.read(&mut unexpected_input) => {
                 if read? > 0 {
-                    eprintln!("closing a subscriber that sent a request after subscribing");
+                    tracing::warn!("closing a subscriber that sent a request after subscribing");
                 }
                 return Ok(());
             }
