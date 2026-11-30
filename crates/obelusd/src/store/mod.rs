@@ -6,11 +6,15 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use obelus_protocol::{NewSession, Session, SessionId, SessionMetadata, SessionSummary, Subject};
 
+mod records;
+mod staged_directory;
+
 use crate::owner_only_dir::create_owner_only_dir;
-use crate::staged_directory::{StagedFile, write_directory_atomically};
+use records::SessionRecord;
+use staged_directory::{StagedFile, write_directory_atomically};
 
 const SESSIONS_DIR_NAME: &str = "sessions";
-const METADATA_FILE_NAME: &str = "session.json";
+const RECORD_FILE_NAME: &str = "session.json";
 
 fn snapshot_file_name(subject: &Subject) -> &'static str {
     match subject {
@@ -24,6 +28,15 @@ pub fn sessions_dir(root: &Path) -> PathBuf {
 
 pub fn session_dir(root: &Path, id: &SessionId) -> PathBuf {
     sessions_dir(root).join(id.as_str())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_stored_session_metadata(root: &Path, id: &SessionId) -> io::Result<SessionMetadata> {
+    let json = fs::read(session_dir(root, id).join(RECORD_FILE_NAME))?;
+    let record = SessionRecord::try_from(json.as_slice())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    SessionMetadata::try_from(record)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 pub struct Store {
@@ -50,7 +63,9 @@ impl Store {
             created_at,
             filing: new_session.filing,
         };
-        let metadata_json = serde_json::to_vec_pretty(&metadata).map_err(io::Error::other)?;
+        let record_json = SessionRecord::from(&metadata)
+            .to_json()
+            .map_err(io::Error::other)?;
         write_directory_atomically(
             &self.session_dir(&metadata.id),
             &[
@@ -59,8 +74,8 @@ impl Store {
                     contents: new_session.snapshot.as_bytes(),
                 },
                 StagedFile {
-                    name: METADATA_FILE_NAME,
-                    contents: &metadata_json,
+                    name: RECORD_FILE_NAME,
+                    contents: &record_json,
                 },
             ],
         )?;
@@ -148,8 +163,10 @@ mod tests {
             .unwrap();
 
         let dir = root.path().join("sessions").join(metadata.id.as_str());
-        let on_disk: SessionMetadata =
-            serde_json::from_slice(&fs::read(dir.join("session.json")).unwrap()).unwrap();
+        let record =
+            SessionRecord::try_from(fs::read(dir.join("session.json")).unwrap().as_slice())
+                .unwrap();
+        let on_disk = SessionMetadata::try_from(record).unwrap();
         assert_eq!(on_disk, metadata);
         assert_eq!(
             fs::read_to_string(dir.join("content.md")).unwrap(),

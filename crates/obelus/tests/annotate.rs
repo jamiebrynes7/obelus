@@ -3,9 +3,7 @@ mod support;
 use std::fs;
 use std::process::Command;
 
-use obelus_protocol::{
-    Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, SessionMetadata, Subject,
-};
+use obelus_protocol::{Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, Subject};
 
 use support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
 
@@ -43,8 +41,7 @@ fn files_the_document_and_prints_its_id() {
     let expected_path = workdir.join("doc.md");
 
     let session_dir = daemon.session_dir(&id);
-    let stored: SessionMetadata =
-        serde_json::from_slice(&fs::read(session_dir.join("session.json")).unwrap()).unwrap();
+    let stored = daemon.stored_session_metadata(&id);
     assert_eq!(stored.id, id);
     assert_eq!(stored.filing.title.as_str(), "Design review");
     assert_eq!(stored.filing.group, workdir);
