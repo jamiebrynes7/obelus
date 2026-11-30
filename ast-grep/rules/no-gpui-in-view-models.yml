@@ -1,0 +1,14 @@
+id: no-gpui-in-view-models
+language: rust
+severity: error
+message: view models must not depend on gpui
+note: 'queue/ and content/ hold the gpui-free view models the ui/ module renders; keep gpui types in ui/, daemon/ and app.rs.'
+files:
+  - crates/obelus-app/src/queue/**/*.rs
+  - crates/obelus-app/src/content/**/*.rs
+rule:
+  any:
+    - kind: identifier
+      regex: ^gpui(_kit|_platform)?$
+    - kind: scoped_identifier
+      regex: ^crate::(ui|daemon|app)(::|$)

@@ -1,0 +1,19 @@
+id: no-gpui-in-view-models
+valid:
+  - 'use obelus_protocol::SessionSummary;'
+  - 'use std::collections::BTreeMap;'
+  - 'const NAME: &str = "gpui_kit";'
+  - 'fn gpui_free() {}'
+  - 'use crate::queue::SessionQueue;'
+  - 'use crate::uikit::Thing;'
+invalid:
+  - 'use gpui_kit::App;'
+  - 'use gpui_kit::{App, Entity};'
+  - 'use gpui::Context;'
+  - 'use gpui_platform::current;'
+  - 'fn f() { gpui_kit::init(cx); }'
+  - 'fn f(cx: &mut gpui_kit::App) {}'
+  - 'extern crate gpui_kit;'
+  - 'use crate::ui::QueueWindow;'
+  - 'use crate::daemon::Link;'
+  - 'use crate::app::start;'
