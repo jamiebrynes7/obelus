@@ -112,6 +112,8 @@ impl From<SubjectRecord> for Subject {
 
 #[cfg(test)]
 mod tests {
+    use obelus_protocol::test_support;
+
     use super::*;
 
     const GOLDEN_RECORD: &str = r#"{
@@ -127,17 +129,11 @@ mod tests {
 }"#;
 
     fn metadata() -> SessionMetadata {
-        SessionMetadata {
-            id: SessionId::try_from("ob-abc123".to_owned()).unwrap(),
-            created_at: "2026-11-29T10:00:00.123456789Z".parse().unwrap(),
-            filing: Filing {
-                title: Title::try_from("Spec".to_owned()).unwrap(),
-                group: PathBuf::from("/repo"),
-                subject: Subject::Annotate {
-                    path: PathBuf::from("/repo/doc.md"),
-                },
-            },
-        }
+        test_support::metadata(
+            "ob-abc123",
+            "2026-11-29T10:00:00.123456789Z",
+            test_support::annotate_filing("Spec", "/repo"),
+        )
     }
 
     fn golden_with(field: &str, value: &str) -> String {

@@ -132,22 +132,9 @@ fn summarize(metadata: &SessionMetadata) -> SessionSummary {
 
 #[cfg(test)]
 mod tests {
-    use obelus_protocol::{Filing, Title};
+    use obelus_protocol::test_support::{MARKDOWN_SNAPSHOT, annotate_session, session_id};
 
     use super::*;
-
-    fn new_session(title: &str, snapshot: &str) -> NewSession {
-        NewSession {
-            filing: Filing {
-                title: Title::try_from(title.to_owned()).unwrap(),
-                group: PathBuf::from("/repo"),
-                subject: Subject::Annotate {
-                    path: PathBuf::from("/repo/doc.md"),
-                },
-            },
-            snapshot: snapshot.to_owned(),
-        }
-    }
 
     fn at(timestamp: &str) -> Timestamp {
         timestamp.parse().unwrap()
@@ -159,7 +146,10 @@ mod tests {
         let mut store = Store::open(root.path()).unwrap();
 
         let metadata = store
-            .create(new_session("Spec", "# Doc\n"), at("2026-11-29T10:00:00Z"))
+            .create(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
             .unwrap();
 
         let dir = root.path().join("sessions").join(metadata.id.as_str());
@@ -170,7 +160,7 @@ mod tests {
         assert_eq!(on_disk, metadata);
         assert_eq!(
             fs::read_to_string(dir.join("content.md")).unwrap(),
-            "# Doc\n"
+            MARKDOWN_SNAPSHOT
         );
     }
 
@@ -179,20 +169,23 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = Store::open(root.path()).unwrap();
         let metadata = store
-            .create(new_session("Spec", "# Doc\n"), at("2026-11-29T10:00:00Z"))
+            .create(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
             .unwrap();
 
         let session = store.get(&metadata.id).unwrap().unwrap();
 
         assert_eq!(session.summary.metadata, metadata);
-        assert_eq!(session.snapshot, "# Doc\n");
+        assert_eq!(session.snapshot, MARKDOWN_SNAPSHOT);
     }
 
     #[test]
     fn get_of_an_unknown_id_is_none() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
-        let unknown = SessionId::try_from("ob-zzzzzz".to_owned()).unwrap();
+        let unknown = session_id("ob-zzzzzz");
 
         assert_eq!(store.get(&unknown).unwrap(), None);
     }
@@ -202,10 +195,16 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = Store::open(root.path()).unwrap();
         let older = store
-            .create(new_session("Older", ""), at("2026-11-29T10:00:00Z"))
+            .create(
+                annotate_session("Older", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
             .unwrap();
         let newer = store
-            .create(new_session("Newer", ""), at("2026-11-29T11:00:00Z"))
+            .create(
+                annotate_session("Newer", "/repo"),
+                at("2026-11-29T11:00:00Z"),
+            )
             .unwrap();
 
         assert_ne!(older.id, newer.id);

@@ -1,12 +1,11 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-
-use std::path::PathBuf;
 use std::sync::Arc;
 
+use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{
-    DaemonHello, Event, Filing, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
-    Response, SessionId, Subject, Title, VersionMismatch,
+    DaemonHello, Event, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response, SessionId,
+    VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
@@ -55,17 +54,7 @@ impl RawConnection {
     }
 
     fn file(&mut self, title: &str) -> SessionId {
-        let new_session = NewSession {
-            filing: Filing {
-                title: Title::try_from(title.to_owned()).unwrap(),
-                group: PathBuf::from("/repo"),
-                subject: Subject::Annotate {
-                    path: PathBuf::from("/repo/doc.md"),
-                },
-            },
-            snapshot: "# Doc\n".to_owned(),
-        };
-        match self.request(&Request::Create(new_session)) {
+        match self.request(&Request::Create(annotate_session(title, "/repo"))) {
             Response::Created { id } => id,
             other => panic!("expected created, got {other:?}"),
         }

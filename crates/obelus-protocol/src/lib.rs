@@ -1,6 +1,8 @@
 mod home;
 mod messages;
 mod session;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 pub use home::{Home, HomeError};
 pub use messages::{

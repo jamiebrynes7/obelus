@@ -4633,6 +4633,7 @@ name = "obelus-protocol"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "obelus-protocol",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

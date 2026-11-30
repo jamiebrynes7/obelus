@@ -3,10 +3,14 @@ name = "obelus-protocol"
 version.workspace = true
 edition.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 jiff.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+obelus-protocol = { path = ".", features = ["test-support"] }
 serde_json.workspace = true

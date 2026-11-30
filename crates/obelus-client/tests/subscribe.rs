@@ -1,10 +1,10 @@
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use obelus_client::{Client, ClientError, Events};
-use obelus_protocol::{Event, Filing, NewSession, SessionId, Subject, Title};
+use obelus_protocol::test_support::annotate_session;
+use obelus_protocol::{Event, SessionId};
 use obelusd::test_support::TestDaemon;
 
 fn connect(daemon: &TestDaemon) -> Client {
@@ -23,16 +23,7 @@ fn receive_within_deadline(mut events: Events) -> Result<Event, ClientError> {
 
 fn file(daemon: &TestDaemon, title: &str) -> SessionId {
     connect(daemon)
-        .create(NewSession {
-            filing: Filing {
-                title: Title::try_from(title.to_owned()).unwrap(),
-                group: PathBuf::from("/repo"),
-                subject: Subject::Annotate {
-                    path: PathBuf::from("/repo/doc.md"),
-                },
-            },
-            snapshot: "# Doc\n".to_owned(),
-        })
+        .create(annotate_session(title, "/repo"))
         .unwrap()
 }
 

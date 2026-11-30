@@ -17,5 +17,6 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+obelus-protocol = { workspace = true, features = ["test-support"] }
 obelusd = { path = ".", features = ["test-support"] }
 tempfile.workspace = true

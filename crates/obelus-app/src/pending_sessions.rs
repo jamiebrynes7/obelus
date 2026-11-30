@@ -71,26 +71,16 @@ fn newest_first(session: &SessionSummary) -> (Reverse<jiff::Timestamp>, &Session
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
-    use obelus_protocol::{Filing, SessionMetadata, Subject, Title};
+    use obelus_protocol::test_support::{annotate_filing, summary};
 
     use super::*;
 
     fn session(id: &str, group: &str, created_at: &str) -> SessionSummary {
-        SessionSummary {
-            metadata: SessionMetadata {
-                id: SessionId::try_from(id.to_owned()).unwrap(),
-                created_at: created_at.parse().unwrap(),
-                filing: Filing {
-                    title: Title::try_from(format!("Title of {id}")).unwrap(),
-                    group: PathBuf::from(group),
-                    subject: Subject::Annotate {
-                        path: PathBuf::from(group).join("doc.md"),
-                    },
-                },
-            },
-        }
+        summary(
+            id,
+            created_at,
+            annotate_filing(&format!("Title of {id}"), group),
+        )
     }
 
     fn layout(pending: &PendingSessions) -> Vec<(&str, Vec<&str>)> {

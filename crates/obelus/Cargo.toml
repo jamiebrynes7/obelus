@@ -12,6 +12,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+obelus-protocol = { workspace = true, features = ["test-support"] }
 obelusd = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio.workspace = true
