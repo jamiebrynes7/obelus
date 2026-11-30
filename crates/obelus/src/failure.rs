@@ -1,6 +1,6 @@
-use std::process::ExitCode;
-
 use obelus_client::ClientError;
+
+use crate::exit::Exit;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Failure {
@@ -20,10 +20,10 @@ impl From<ClientError> for Failure {
 }
 
 impl Failure {
-    pub fn exit_code(&self) -> ExitCode {
+    pub fn exit_code(&self) -> Exit {
         match self {
-            Self::Usage(_) => ExitCode::from(1),
-            Self::Daemon(_) => ExitCode::from(2),
+            Self::Usage(_) => Exit::Usage,
+            Self::Daemon(_) => Exit::Daemon,
         }
     }
 }
