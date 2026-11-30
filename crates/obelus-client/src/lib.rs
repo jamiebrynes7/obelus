@@ -9,11 +9,19 @@ use obelus_protocol::{
 };
 use serde::de::DeserializeOwned;
 
-const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplyTimeout {
+    After(Duration),
+    Never,
+}
 
 pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
+    default_reply_timeout: Duration,
+    reply_timeout: ReplyTimeout,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -30,8 +38,8 @@ pub enum ClientError {
     Rejected { message: String },
     #[error("lost connection to obelusd: {0}")]
     Connection(#[source] io::Error),
-    #[error("obelusd did not reply within {} seconds", REPLY_TIMEOUT.as_secs())]
-    TimedOut,
+    #[error("obelusd did not reply within {after:?}")]
+    TimedOut { after: Duration },
     #[error("obelusd closed the connection")]
     Disconnected,
     #[error(
@@ -49,19 +57,25 @@ pub enum ClientError {
 
 impl Client {
     pub fn connect(socket: &Path) -> Result<Self, ClientError> {
-        let writer = UnixStream::connect(socket).map_err(|source| ClientError::Unreachable {
+        let stream = UnixStream::connect(socket).map_err(|source| ClientError::Unreachable {
             socket: socket.to_path_buf(),
             source,
         })?;
-        writer
-            .set_read_timeout(Some(REPLY_TIMEOUT))
-            .map_err(ClientError::Connection)?;
-        let reader = BufReader::new(writer.try_clone().map_err(ClientError::Connection)?);
-        let mut client = Self { reader, writer };
-        client.send(&ClientHello::Hello {
+        Self::handshake(stream, DEFAULT_REPLY_TIMEOUT)
+    }
+
+    fn handshake(stream: UnixStream, default_reply_timeout: Duration) -> Result<Self, ClientError> {
+        let reader = BufReader::new(stream.try_clone().map_err(ClientError::Connection)?);
+        let mut client = Self {
+            reader,
+            writer: stream,
+            default_reply_timeout,
+            reply_timeout: ReplyTimeout::Never,
+        };
+        let hello = ClientHello::Hello {
             version: PROTOCOL_VERSION,
-        })?;
-        match client.receive_line()? {
+        };
+        match client.exchange(&hello, client.default_timeout())? {
             DaemonHello::Hello { version } if version == PROTOCOL_VERSION => Ok(client),
             DaemonHello::Hello { version } => Err(ClientError::VersionMismatch(VersionMismatch {
                 client: PROTOCOL_VERSION,
@@ -96,9 +110,7 @@ impl Client {
     pub fn subscribe(mut self) -> Result<(Vec<SessionSummary>, Events), ClientError> {
         match self.request(&Request::Subscribe)? {
             Response::Subscribed { sessions } => {
-                self.writer
-                    .set_read_timeout(None)
-                    .map_err(ClientError::Connection)?;
+                self.apply_read_timeout(ReplyTimeout::Never)?;
                 Ok((sessions, Events { client: self }))
             }
             other => Err(unexpected(other)),
@@ -106,8 +118,44 @@ impl Client {
     }
 
     fn request(&mut self, request: &Request) -> Result<Response, ClientError> {
-        self.send(request)?;
-        self.receive()
+        self.request_within(request, self.default_timeout())
+    }
+
+    fn request_within(
+        &mut self,
+        request: &Request,
+        timeout: ReplyTimeout,
+    ) -> Result<Response, ClientError> {
+        match self.exchange(request, timeout)? {
+            Response::Error { message } => Err(ClientError::Rejected { message }),
+            response => Ok(response),
+        }
+    }
+
+    fn exchange<T: DeserializeOwned>(
+        &mut self,
+        message: &impl serde::Serialize,
+        timeout: ReplyTimeout,
+    ) -> Result<T, ClientError> {
+        self.apply_read_timeout(timeout)?;
+        self.send(message)?;
+        self.receive_line()
+    }
+
+    fn apply_read_timeout(&mut self, timeout: ReplyTimeout) -> Result<(), ClientError> {
+        let read_timeout = match timeout {
+            ReplyTimeout::After(after) => Some(after),
+            ReplyTimeout::Never => None,
+        };
+        self.writer
+            .set_read_timeout(read_timeout)
+            .map_err(ClientError::Connection)?;
+        self.reply_timeout = timeout;
+        Ok(())
+    }
+
+    fn default_timeout(&self) -> ReplyTimeout {
+        ReplyTimeout::After(self.default_reply_timeout)
     }
 
     fn send(&mut self, message: &impl serde::Serialize) -> Result<(), ClientError> {
@@ -121,21 +169,16 @@ impl Client {
             .map_err(ClientError::Connection)
     }
 
-    fn receive(&mut self) -> Result<Response, ClientError> {
-        match self.receive_line()? {
-            Response::Error { message } => Err(ClientError::Rejected { message }),
-            response => Ok(response),
-        }
-    }
-
     fn receive_line<T: DeserializeOwned>(&mut self) -> Result<T, ClientError> {
+        let timeout = self.reply_timeout;
         let mut line = String::new();
         let read = self.reader.read_line(&mut line).map_err(|error| {
-            if matches!(
-                error.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-            ) {
-                ClientError::TimedOut
+            if let (
+                ReplyTimeout::After(after),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut,
+            ) = (timeout, error.kind())
+            {
+                ClientError::TimedOut { after }
             } else {
                 ClientError::Connection(error)
             }
@@ -159,4 +202,113 @@ impl Events {
 
 fn unexpected(response: Response) -> ClientError {
     ClientError::UnexpectedResponse(Box::new(response))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+
+    use obelus_protocol::{DaemonHello, PROTOCOL_VERSION, Request, Response};
+
+    use super::{Client, ClientError, ReplyTimeout};
+
+    const SHORT_DEFAULT: Duration = Duration::from_millis(50);
+    const SLOW_REPLY_DELAY: Duration = Duration::from_millis(500);
+
+    fn fake_daemon(
+        stream: UnixStream,
+        answer: impl FnOnce(&mut UnixStream) + Send + 'static,
+    ) -> JoinHandle<()> {
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            writeln!(
+                writer,
+                "{}",
+                serde_json::to_string(&DaemonHello::Hello {
+                    version: PROTOCOL_VERSION
+                })
+                .unwrap()
+            )
+            .unwrap();
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            answer(&mut writer);
+        })
+    }
+
+    fn reply(writer: &mut UnixStream, response: &Response) {
+        let _ = writeln!(writer, "{}", serde_json::to_string(response).unwrap());
+    }
+
+    fn client_of_slow_daemon() -> (Client, JoinHandle<()>) {
+        client_of_daemon_answering(|writer| {
+            thread::sleep(SLOW_REPLY_DELAY);
+            reply(writer, &Response::Sessions { sessions: vec![] });
+        })
+    }
+
+    fn client_of_daemon_answering(
+        answer: impl FnOnce(&mut UnixStream) + Send + 'static,
+    ) -> (Client, JoinHandle<()>) {
+        let (client_end, daemon_end) = UnixStream::pair().unwrap();
+        let daemon = fake_daemon(daemon_end, answer);
+        (
+            Client::handshake(client_end, SHORT_DEFAULT).unwrap(),
+            daemon,
+        )
+    }
+
+    #[test]
+    fn an_ordinary_request_times_out_after_the_default() {
+        let (mut client, daemon) = client_of_slow_daemon();
+
+        let outcome = client.list();
+
+        assert!(matches!(
+            outcome,
+            Err(ClientError::TimedOut { after }) if after == SHORT_DEFAULT
+        ));
+        drop(client);
+        daemon.join().unwrap();
+    }
+
+    #[test]
+    fn a_request_that_opts_out_of_the_timeout_receives_a_slow_reply() {
+        let (mut client, daemon) = client_of_slow_daemon();
+
+        let reply = client.request_within(&Request::List, ReplyTimeout::Never);
+
+        assert!(matches!(reply, Ok(Response::Sessions { sessions }) if sessions.is_empty()));
+        daemon.join().unwrap();
+    }
+
+    #[test]
+    fn a_request_with_a_caller_chosen_timeout_longer_than_the_reply_receives_it() {
+        let (mut client, daemon) = client_of_slow_daemon();
+
+        let reply =
+            client.request_within(&Request::List, ReplyTimeout::After(SLOW_REPLY_DELAY * 10));
+
+        assert!(matches!(reply, Ok(Response::Sessions { sessions }) if sessions.is_empty()));
+        daemon.join().unwrap();
+    }
+
+    #[test]
+    fn an_event_stream_stays_open_past_the_default_timeout() {
+        let (client, daemon) = client_of_daemon_answering(|writer| {
+            reply(writer, &Response::Subscribed { sessions: vec![] });
+            thread::sleep(SLOW_REPLY_DELAY);
+        });
+
+        let (_, mut events) = client.subscribe().unwrap();
+
+        assert!(matches!(events.receive(), Err(ClientError::Disconnected)));
+        daemon.join().unwrap();
+    }
 }
