@@ -5,10 +5,11 @@ status: todo
 type: feature
 priority: normal
 created_at: 2026-11-28T16:51:58Z
-updated_at: 2026-11-28T16:51:58Z
+updated_at: 2026-11-30T15:05:41Z
 parent: obelus-255b
 blocked_by:
     - obelus-c3u2
+    - obelus-pnq4
 ---
 
 **Spec:** `docs/specs/2026-11-28-obelus.md` — Store, Error handling (corrupt directory, mid-write crash)
