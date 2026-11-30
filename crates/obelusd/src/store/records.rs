@@ -43,6 +43,7 @@ pub struct SessionRecord {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum SubjectRecord {
     Annotate { path: PathBuf },
+    Review,
 }
 
 impl SessionRecord {
@@ -98,6 +99,7 @@ impl From<&Subject> for SubjectRecord {
     fn from(subject: &Subject) -> Self {
         match subject {
             Subject::Annotate { path } => Self::Annotate { path: path.clone() },
+            Subject::Review => Self::Review,
         }
     }
 }
@@ -106,6 +108,7 @@ impl From<SubjectRecord> for Subject {
     fn from(record: SubjectRecord) -> Self {
         match record {
             SubjectRecord::Annotate { path } => Self::Annotate { path },
+            SubjectRecord::Review => Self::Review,
         }
     }
 }
@@ -219,5 +222,20 @@ mod tests {
             matches!(error, InvalidSessionRecord::InvalidTitle(_)),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn a_review_record_round_trips_with_a_bare_kind() {
+        let review = test_support::metadata(
+            "ob-abc123",
+            "2026-11-29T10:00:00Z",
+            test_support::review_filing("Diff", "/repo"),
+        );
+        let encoded = SessionRecord::from(&review).to_json().unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+
+        assert_eq!(json["subject"], serde_json::json!({ "kind": "review" }));
+        let decoded = SessionRecord::try_from(encoded.as_slice()).unwrap();
+        assert_eq!(SessionMetadata::try_from(decoded).unwrap(), review);
     }
 }

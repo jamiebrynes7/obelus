@@ -19,6 +19,7 @@ const RECORD_FILE_NAME: &str = "session.json";
 fn snapshot_file_name(subject: &Subject) -> &'static str {
     match subject {
         Subject::Annotate { .. } => "content.md",
+        Subject::Review => "snapshot.patch",
     }
 }
 
@@ -132,7 +133,9 @@ fn summarize(metadata: &SessionMetadata) -> SessionSummary {
 
 #[cfg(test)]
 mod tests {
-    use obelus_protocol::test_support::{MARKDOWN_SNAPSHOT, annotate_session, session_id};
+    use obelus_protocol::test_support::{
+        MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_session, review_session, session_id,
+    };
 
     use super::*;
 
@@ -161,6 +164,27 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("content.md")).unwrap(),
             MARKDOWN_SNAPSHOT
+        );
+    }
+
+    #[test]
+    fn create_writes_a_review_snapshot_as_a_patch() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+
+        let metadata = store
+            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .unwrap();
+
+        let dir = root.path().join("sessions").join(metadata.id.as_str());
+        assert_eq!(
+            fs::read_to_string(dir.join("snapshot.patch")).unwrap(),
+            PATCH_SNAPSHOT
+        );
+        assert!(!dir.join("content.md").exists());
+        assert_eq!(
+            store.get(&metadata.id).unwrap().unwrap().snapshot,
+            PATCH_SNAPSHOT
         );
     }
 
