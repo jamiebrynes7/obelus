@@ -8,12 +8,13 @@ use obelus_protocol::SessionId;
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::SessionQueue;
+use crate::ui::shown_content::ShownContent;
 use crate::ui::{content, sidebar};
 
 pub struct QueueWindow {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
-    open_session: OpenSession,
+    open_session: OpenSession<ShownContent>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
 }
@@ -53,7 +54,11 @@ impl QueueWindow {
                 }
             };
             this.update(cx, |this, cx| {
-                this.open_session.resolve(&id, loaded);
+                if !this.open_session.is_loading(&id) {
+                    return;
+                }
+                let shown = loaded.map(|content| ShownContent::show(content, cx));
+                this.open_session.resolve(&id, shown);
                 cx.notify();
             })
         })
@@ -123,7 +128,7 @@ mod tests {
         cx: &mut TestAppContext,
         window: WindowHandle<QueueWindow>,
         what: &str,
-        condition: impl Fn(&OpenSession) -> bool,
+        condition: impl Fn(&OpenSession<ShownContent>) -> bool,
     ) {
         let give_up_at = Instant::now() + DEADLINE;
         loop {

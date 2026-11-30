@@ -1,0 +1,18 @@
+diff --git a/src/queue.rs b/src/queue.rs
+index 3b18e51..a0b1c2d 100644
+--- a/src/queue.rs
++++ b/src/queue.rs
+@@ -1,4 +1,4 @@
+ fn pending() -> usize {
+-    0
++    1
+ }
+ 
+diff --git a/notes.txt b/notes.txt
+new file mode 100644
+index 0000000..e69de29
+--- /dev/null
++++ b/notes.txt
+@@ -0,0 +1,2 @@
++first note
++second note

@@ -1,0 +1,6 @@
+diff --git a/src/queue.rs b/src/queue.rs
+--- a/src/queue.rs
++++ b/src/queue.rs
+@@ this is not a hunk header @@
+-    0
++    1

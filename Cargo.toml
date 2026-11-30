@@ -11,7 +11,7 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 futures = "0.3.34"
 getrandom = "0.4.3"
-gpui-kit = { version = "0.11.0", default-features = false, features = ["component"] }
+gpui-kit = { version = "0.11.0", default-features = false, features = ["component", "syntect"] }
 gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["runtime_shaders"] }
 jiff = { version = "1.0.3", features = ["serde"] }
 markdown = "1.0.0"

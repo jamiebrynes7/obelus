@@ -9,7 +9,7 @@ pub enum SessionContent {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub enum OpenSession {
+pub enum OpenSession<Content> {
     #[default]
     Nothing,
     Loading {
@@ -17,7 +17,7 @@ pub enum OpenSession {
     },
     Showing {
         id: SessionId,
-        content: SessionContent,
+        content: Content,
     },
     Unavailable {
         id: SessionId,
@@ -36,7 +36,7 @@ impl SessionContent {
     }
 }
 
-impl OpenSession {
+impl<Content> OpenSession<Content> {
     pub fn open_id(&self) -> Option<&SessionId> {
         match self {
             Self::Nothing => None,
@@ -44,6 +44,10 @@ impl OpenSession {
                 Some(id)
             }
         }
+    }
+
+    pub fn is_loading(&self, id: &SessionId) -> bool {
+        matches!(self, Self::Loading { id: current } if current == id)
     }
 
     #[must_use = "an opened session that needs loading has to be fetched"]
@@ -59,8 +63,8 @@ impl OpenSession {
         true
     }
 
-    pub fn resolve(&mut self, id: &SessionId, loaded: Result<SessionContent, String>) {
-        if !matches!(self, Self::Loading { id: current } if current == id) {
+    pub fn resolve(&mut self, id: &SessionId, loaded: Result<Content, String>) {
+        if !self.is_loading(id) {
             return;
         }
         let id = id.clone();
@@ -83,7 +87,7 @@ mod tests {
         SessionContent::Annotate(MarkdownDoc::parse(source))
     }
 
-    fn showing(id: &str, source: &str) -> OpenSession {
+    fn showing(id: &str, source: &str) -> OpenSession<SessionContent> {
         OpenSession::Showing {
             id: session_id(id),
             content: doc(source),
@@ -118,7 +122,7 @@ mod tests {
 
     #[test]
     fn opening_a_new_session_starts_loading_it() {
-        let mut open_session = OpenSession::default();
+        let mut open_session: OpenSession<SessionContent> = OpenSession::default();
 
         assert!(open_session.open(session_id("ob-aaaaa1")));
         assert_eq!(
@@ -131,8 +135,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_session_being_opened_is_loading() {
+        let mut open_session: OpenSession<SessionContent> = OpenSession::default();
+        assert!(!open_session.is_loading(&session_id("ob-aaaaa1")));
+
+        let _ = open_session.open(session_id("ob-aaaaa1"));
+        assert!(open_session.is_loading(&session_id("ob-aaaaa1")));
+        assert!(!open_session.is_loading(&session_id("ob-bbbbb1")));
+
+        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")));
+        assert!(!open_session.is_loading(&session_id("ob-aaaaa1")));
+    }
+
+    #[test]
     fn a_loaded_session_is_shown() {
-        let mut open_session = OpenSession::default();
+        let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
 
         open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")));
@@ -142,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_failed_load_says_why() {
-        let mut open_session = OpenSession::default();
+        let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
 
         open_session.resolve(&session_id("ob-aaaaa1"), Err("obelusd is gone".to_owned()));
@@ -158,7 +175,7 @@ mod tests {
 
     #[test]
     fn a_load_that_lands_after_another_session_was_opened_is_dropped() {
-        let mut open_session = OpenSession::default();
+        let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
         let _ = open_session.open(session_id("ob-bbbbb1"));
 
@@ -187,14 +204,14 @@ mod tests {
         assert!(!shown.open(session_id("ob-aaaaa1")));
         assert_eq!(shown, showing("ob-aaaaa1", "# A\n"));
 
-        let mut loading = OpenSession::default();
+        let mut loading: OpenSession<SessionContent> = OpenSession::default();
         let _ = loading.open(session_id("ob-aaaaa1"));
         assert!(!loading.open(session_id("ob-aaaaa1")));
     }
 
     #[test]
     fn reopening_an_unavailable_session_retries_it() {
-        let mut open_session = OpenSession::Unavailable {
+        let mut open_session: OpenSession<SessionContent> = OpenSession::Unavailable {
             id: session_id("ob-aaaaa1"),
             reason: "obelusd is gone".to_owned(),
         };

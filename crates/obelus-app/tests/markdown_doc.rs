@@ -6,7 +6,7 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
 use obelus_client::Client;
-use obelus_protocol::test_support::{annotate_filing, review_session};
+use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
 
@@ -162,29 +162,6 @@ fn nothing_is_shown_until_a_session_is_opened(cx: &mut TestAppContext) {
 
     cx.update_window(window, |_, window, _| {
         assert!(window.try_find("no-open-session").is_some());
-        assert!(rendered_blocks(window).is_empty());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-fn opening_a_review_session_shows_its_patch_as_raw_text(cx: &mut TestAppContext) {
-    let daemon = TestDaemon::start();
-    let id = Client::connect(&daemon.home().socket())
-        .unwrap()
-        .create(review_session("A change", "/repos/alpha"))
-        .unwrap();
-    let window = start_app(&daemon, cx);
-    wait_until(cx, window, "the session is listed", |window, _| {
-        window.try_find_by_label("A change").is_some()
-    });
-
-    click(cx, window, &id);
-
-    wait_until(cx, window, "the patch is shown", |window, _| {
-        window.try_find("raw-patch").is_some()
-    });
-    cx.update_window(window, |_, window, _| {
         assert!(rendered_blocks(window).is_empty());
     })
     .unwrap();
