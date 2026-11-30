@@ -5,7 +5,7 @@ use std::path::Path;
 use obelus_protocol::{Event, SessionId, SessionSummary};
 
 #[derive(Debug, Default)]
-pub struct PendingSessions {
+pub struct SessionQueue {
     by_id: BTreeMap<SessionId, SessionSummary>,
 }
 
@@ -15,13 +15,12 @@ pub struct SessionGroup<'a> {
     pub newest_first: Vec<&'a SessionSummary>,
 }
 
-impl PendingSessions {
-    pub fn new(sessions: impl IntoIterator<Item = SessionSummary>) -> Self {
-        let mut pending = Self::default();
-        for session in sessions {
-            pending.insert(session);
-        }
-        pending
+impl SessionQueue {
+    pub fn replace(&mut self, sessions: impl IntoIterator<Item = SessionSummary>) {
+        self.by_id = sessions
+            .into_iter()
+            .map(|session| (session.metadata.id.clone(), session))
+            .collect();
     }
 
     pub fn record(&mut self, event: Event) {
@@ -30,13 +29,13 @@ impl PendingSessions {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.by_id.is_empty()
+    pub fn has_pending(&self) -> bool {
+        self.pending().next().is_some()
     }
 
-    pub fn groups(&self) -> Vec<SessionGroup<'_>> {
+    pub fn pending_groups(&self) -> Vec<SessionGroup<'_>> {
         let mut by_group: BTreeMap<&Path, Vec<&SessionSummary>> = BTreeMap::new();
-        for session in self.by_id.values() {
+        for session in self.pending() {
             by_group
                 .entry(session.metadata.filing.group.as_path())
                 .or_default()
@@ -58,6 +57,10 @@ impl PendingSessions {
             .collect();
         groups.sort_by_key(|(order, _)| *order);
         groups.into_iter().map(|(_, group)| group).collect()
+    }
+
+    fn pending(&self) -> impl Iterator<Item = &SessionSummary> {
+        self.by_id.values()
     }
 
     fn insert(&mut self, session: SessionSummary) {
@@ -83,9 +86,15 @@ mod tests {
         )
     }
 
-    fn layout(pending: &PendingSessions) -> Vec<(&str, Vec<&str>)> {
-        pending
-            .groups()
+    fn queue_of(sessions: impl IntoIterator<Item = SessionSummary>) -> SessionQueue {
+        let mut queue = SessionQueue::default();
+        queue.replace(sessions);
+        queue
+    }
+
+    fn layout(queue: &SessionQueue) -> Vec<(&str, Vec<&str>)> {
+        queue
+            .pending_groups()
             .into_iter()
             .map(|group| {
                 (
@@ -102,14 +111,14 @@ mod tests {
 
     #[test]
     fn groups_sessions_newest_first_and_orders_groups_by_their_newest_session() {
-        let pending = PendingSessions::new([
+        let queue = queue_of([
             session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
             session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z"),
             session("ob-aaaaa2", "/a", "2026-11-29T12:00:00Z"),
         ]);
 
         assert_eq!(
-            layout(&pending),
+            layout(&queue),
             [
                 ("/a", vec!["ob-aaaaa2", "ob-aaaaa1"]),
                 ("/b", vec!["ob-bbbbb1"]),
@@ -119,14 +128,14 @@ mod tests {
 
     #[test]
     fn ties_break_by_id_within_a_group_and_by_path_across_groups() {
-        let pending = PendingSessions::new([
+        let queue = queue_of([
             session("ob-zzzzzz", "/b", "2026-11-29T10:00:00Z"),
             session("ob-yyyyyy", "/b", "2026-11-29T10:00:00Z"),
             session("ob-xxxxxx", "/a", "2026-11-29T10:00:00Z"),
         ]);
 
         assert_eq!(
-            layout(&pending),
+            layout(&queue),
             [
                 ("/a", vec!["ob-xxxxxx"]),
                 ("/b", vec!["ob-yyyyyy", "ob-zzzzzz"]),
@@ -136,17 +145,17 @@ mod tests {
 
     #[test]
     fn a_created_session_joins_its_group_and_can_reorder_the_groups() {
-        let mut pending = PendingSessions::new([
+        let mut queue = queue_of([
             session("ob-aaaaa1", "/a", "2026-11-29T11:00:00Z"),
             session("ob-bbbbb1", "/b", "2026-11-29T10:00:00Z"),
         ]);
 
-        pending.record(Event::Created {
+        queue.record(Event::Created {
             session: session("ob-bbbbb2", "/b", "2026-11-29T12:00:00Z"),
         });
 
         assert_eq!(
-            layout(&pending),
+            layout(&queue),
             [
                 ("/b", vec!["ob-bbbbb2", "ob-bbbbb1"]),
                 ("/a", vec!["ob-aaaaa1"]),
@@ -157,18 +166,30 @@ mod tests {
     #[test]
     fn recording_a_session_already_listed_does_not_duplicate_it() {
         let filed = session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z");
-        let mut pending = PendingSessions::new([filed.clone()]);
+        let mut queue = queue_of([filed.clone()]);
 
-        pending.record(Event::Created { session: filed });
+        queue.record(Event::Created { session: filed });
 
-        assert_eq!(layout(&pending), [("/a", vec!["ob-aaaaa1"])]);
+        assert_eq!(layout(&queue), [("/a", vec!["ob-aaaaa1"])]);
     }
 
     #[test]
     fn no_sessions_means_no_groups() {
-        let pending = PendingSessions::new([]);
+        let queue = queue_of([]);
 
-        assert!(pending.is_empty());
-        assert_eq!(pending.groups(), []);
+        assert!(!queue.has_pending());
+        assert_eq!(queue.pending_groups(), []);
+    }
+
+    #[test]
+    fn replacing_the_sessions_drops_those_not_in_the_new_snapshot() {
+        let mut queue = queue_of([
+            session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
+            session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z"),
+        ]);
+
+        queue.replace([session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z")]);
+
+        assert_eq!(layout(&queue), [("/b", vec!["ob-bbbbb1"])]);
     }
 }

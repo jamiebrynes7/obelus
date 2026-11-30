@@ -1,6 +1,8 @@
-mod daemon_link;
-mod pending_sessions;
-mod queue_app;
-mod queue_window;
+mod app;
+mod config;
+mod daemon;
+mod queue;
+mod ui;
 
-pub use queue_app::{show_queue_window, start};
+pub use app::{show_queue_window, start};
+pub use config::Config;

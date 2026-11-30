@@ -1,34 +1,45 @@
-use std::path::PathBuf;
-use std::time::Duration;
-
 use anyhow::anyhow;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, WindowBounds, WindowOptions,
     px, size,
 };
 
-use crate::daemon_link::DaemonLink;
-use crate::queue_window::QueueWindow;
+use crate::config::Config;
+use crate::daemon::Link;
+use crate::queue::SessionQueue;
+use crate::ui::QueueWindow;
 
-struct QueueApp {
-    link: Entity<DaemonLink>,
+struct ObelusApp {
+    link: Entity<Link>,
+    queue: Entity<SessionQueue>,
     window: Option<AnyWindowHandle>,
 }
 
-impl Global for QueueApp {}
+impl Global for ObelusApp {}
 
-pub fn start(socket: PathBuf, retry_after: Duration, cx: &mut App) -> Result<AnyWindowHandle> {
+pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
-    let link = DaemonLink::follow(socket, retry_after, cx)?;
-    cx.set_global(QueueApp { link, window: None });
+    let queue = cx.new(|_| SessionQueue::default());
+    let link = Link::follow(
+        config.home.socket(),
+        config.reconnect_interval,
+        queue.clone(),
+        cx,
+    )?;
+    cx.set_global(ObelusApp {
+        link,
+        queue,
+        window: None,
+    });
     show_queue_window(cx)
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
     let app = cx
-        .try_global::<QueueApp>()
+        .try_global::<ObelusApp>()
         .ok_or_else(|| anyhow!("the queue window was requested before the app started"))?;
     let link = app.link.clone();
+    let queue = app.queue.clone();
     if let Some(open) = app.window.filter(|window| cx.windows().contains(window)) {
         open.update(cx, |_, window, _| window.activate_window())?;
         return Ok(open);
@@ -41,8 +52,9 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
         ))),
         ..WindowOptions::default()
     };
-    let (window, _) =
-        gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| QueueWindow::new(link, cx)))?;
-    cx.global_mut::<QueueApp>().window = Some(window);
+    let (window, _) = gpui_kit::open_window(options, cx, |_, cx| {
+        cx.new(|cx| QueueWindow::new(link, queue, cx))
+    })?;
+    cx.global_mut::<ObelusApp>().window = Some(window);
     Ok(window)
 }

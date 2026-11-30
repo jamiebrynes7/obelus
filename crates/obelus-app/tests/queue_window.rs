@@ -1,12 +1,13 @@
 use std::cell::Cell;
-use std::path::Path;
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window};
+use obelus_app::Config;
 use obelus_client::Client;
+use obelus_protocol::Home;
 use obelus_protocol::test_support::annotate_session;
 use obelusd::test_support::TestDaemon;
 
@@ -21,11 +22,13 @@ fn file(daemon: &TestDaemon, group: &str, title: &str) {
         .unwrap();
 }
 
-fn start_app(socket: &Path, cx: &mut TestAppContext) -> AnyWindowHandle {
+fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.executor().allow_parking();
-    let socket = socket.to_path_buf();
-    cx.update(|cx| obelus_app::start(socket, RECONNECT_INTERVAL, cx))
-        .unwrap()
+    let config = Config {
+        home,
+        reconnect_interval: RECONNECT_INTERVAL,
+    };
+    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
 }
 
 fn wait_until(
@@ -88,7 +91,7 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
     file(&daemon, "/repos/beta", "Beta first");
     file(&daemon, "/repos/alpha", "Alpha second");
 
-    let window = start_app(&daemon.home().socket(), cx);
+    let window = start_app(daemon.home(), cx);
 
     wait_until(cx, window, "the filed sessions are listed", |window, _| {
         sidebar(window)
@@ -113,7 +116,7 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
 fn an_empty_queue_says_nothing_is_waiting(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
 
-    let window = start_app(&daemon.home().socket(), cx);
+    let window = start_app(daemon.home(), cx);
 
     wait_until(cx, window, "the empty queue is shown", |window, _| {
         shown(window, "empty-queue")
@@ -123,7 +126,7 @@ fn an_empty_queue_says_nothing_is_waiting(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut TestAppContext) {
     let mut daemon = TestDaemon::start();
-    let window = start_app(&daemon.home().socket(), cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the app is connected", |window, _| {
         shown(window, "empty-queue")
     });
@@ -148,10 +151,11 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
 
 #[gpui_kit::test]
 fn never_starts_a_daemon_of_its_own(cx: &mut TestAppContext) {
-    let home = tempfile::tempdir().unwrap();
-    let socket = home.path().join("obelusd.sock");
+    let root = tempfile::tempdir().unwrap();
+    let home = Home::new(root.path());
+    let socket = home.socket();
 
-    let window = start_app(&socket, cx);
+    let window = start_app(home, cx);
     wait_until(
         cx,
         window,
@@ -172,7 +176,7 @@ fn never_starts_a_daemon_of_its_own(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn closing_the_window_keeps_the_app_and_its_queue_running(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    let window = start_app(&daemon.home().socket(), cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the app is connected", |window, _| {
         shown(window, "empty-queue")
     });
@@ -204,7 +208,7 @@ fn closing_the_window_keeps_the_app_and_its_queue_running(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn showing_the_queue_window_while_it_is_open_reuses_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    let window = start_app(&daemon.home().socket(), cx);
+    let window = start_app(daemon.home(), cx);
 
     let shown_again = cx.update(obelus_app::show_queue_window).unwrap();
 
