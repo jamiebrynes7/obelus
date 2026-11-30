@@ -3,15 +3,18 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
+use anyhow::anyhow;
 use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
 use obelus_client::{Client, ClientError, Events};
-use obelus_protocol::{Event, SessionSummary};
+use obelus_protocol::{Event, Session, SessionId, SessionSummary};
 
 use crate::queue::SessionQueue;
 
 pub struct Link {
+    socket: PathBuf,
     connection: Connection,
     queue: Entity<SessionQueue>,
     _relaying_updates: Task<()>,
@@ -40,10 +43,31 @@ impl Link {
         cx: &mut App,
     ) -> io::Result<Entity<Self>> {
         let (updates, received) = mpsc::unbounded();
+        let followed = socket.clone();
         thread::Builder::new()
             .name("obelusd-link".to_owned())
-            .spawn(move || follow_daemon(&socket, retry_after, &updates))?;
-        Ok(cx.new(|cx| Self::relay(received, queue, cx)))
+            .spawn(move || follow_daemon(&followed, retry_after, &updates))?;
+        Ok(cx.new(|cx| Self::relay(socket, received, queue, cx)))
+    }
+
+    pub fn fetch_session(
+        &self,
+        id: SessionId,
+    ) -> impl Future<Output = anyhow::Result<Session>> + use<> {
+        let (sender, receiver) = oneshot::channel();
+        let socket = self.socket.clone();
+        let spawned = thread::Builder::new()
+            .name("obelusd-fetch".to_owned())
+            .spawn(move || {
+                let fetched = Client::connect(&socket).and_then(|mut client| client.get(id));
+                let _ = sender.send(fetched);
+            });
+        async move {
+            spawned.map_err(|error| anyhow!("failed to start fetching the session: {error}"))?;
+            Ok(receiver
+                .await
+                .map_err(|_| anyhow!("the session fetch stopped before it replied"))??)
+        }
     }
 
     pub fn connection(&self) -> &Connection {
@@ -51,6 +75,7 @@ impl Link {
     }
 
     fn relay(
+        socket: PathBuf,
         mut received: UnboundedReceiver<LinkUpdate>,
         queue: Entity<SessionQueue>,
         cx: &mut Context<Self>,
@@ -63,6 +88,7 @@ impl Link {
             }
         });
         Self {
+            socket,
             connection: Connection::Connecting,
             queue,
             _relaying_updates: relaying_updates,
@@ -173,7 +199,7 @@ mod tests {
     fn a_resubscribe_replaces_the_state_of_the_queue_it_was_given(cx: &mut TestAppContext) {
         let queue = cx.new(|_| SessionQueue::default());
         let (updates, received) = mpsc::unbounded();
-        let link = cx.new(|cx| Link::relay(received, queue.clone(), cx));
+        let link = cx.new(|cx| Link::relay(PathBuf::new(), received, queue.clone(), cx));
 
         updates
             .unbounded_send(LinkUpdate::Subscribed(vec![session("ob-aaaaa1")]))
@@ -205,7 +231,7 @@ mod tests {
     fn events_received_while_disconnected_leave_the_queue_alone(cx: &mut TestAppContext) {
         let queue = cx.new(|_| SessionQueue::default());
         let (updates, received) = mpsc::unbounded();
-        let _link = cx.new(|cx| Link::relay(received, queue.clone(), cx));
+        let _link = cx.new(|cx| Link::relay(PathBuf::new(), received, queue.clone(), cx));
 
         updates
             .unbounded_send(LinkUpdate::Subscribed(vec![session("ob-aaaaa1")]))

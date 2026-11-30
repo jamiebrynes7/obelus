@@ -9,6 +9,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 gpui-platform.workspace = true
 jiff.workspace = true
+markdown.workspace = true
 obelus-client.workspace = true
 obelus-protocol.workspace = true
 tracing.workspace = true

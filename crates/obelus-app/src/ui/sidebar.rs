@@ -2,26 +2,27 @@ use std::path::Path;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, Role, SharedString, Styled, TestSupportExt, div,
-    prelude::*, px,
+    AnyElement, Context, IntoElement, ParentElement, Role, SharedString, Styled, TestSupportExt,
+    div, prelude::*, px,
 };
-use obelus_protocol::SessionSummary;
+use obelus_protocol::{SessionId, SessionSummary};
 
 use crate::daemon::Connection;
 use crate::queue::{SessionGroup, SessionQueue};
-use crate::ui::{notice, status};
+use crate::ui::{QueueWindow, notice, status};
 
 const SIDEBAR_WIDTH: f32 = 280.;
 
 pub fn sidebar(
     connection: &Connection,
     queue: &SessionQueue,
-    cx: &App,
+    open_id: Option<&SessionId>,
+    cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let contents = match connection {
         Connection::Connecting => status::connecting(cx),
         Connection::Disconnected { reason } => status::disconnected(reason, cx),
-        Connection::Connected => pending_sessions(queue, cx),
+        Connection::Connected => pending_sessions(queue, open_id, cx),
     };
     let theme = cx.theme();
     div()
@@ -38,7 +39,11 @@ pub fn sidebar(
         .child(contents)
 }
 
-fn pending_sessions(queue: &SessionQueue, cx: &App) -> AnyElement {
+fn pending_sessions(
+    queue: &SessionQueue,
+    open_id: Option<&SessionId>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
     if !queue.has_pending() {
         return notice::notice("empty-queue", "No sessions waiting", cx);
     }
@@ -51,12 +56,16 @@ fn pending_sessions(queue: &SessionQueue, cx: &App) -> AnyElement {
             queue
                 .pending_groups()
                 .into_iter()
-                .map(|group| session_group(&group, cx)),
+                .map(|group| session_group(&group, open_id, cx)),
         )
         .into_any_element()
 }
 
-fn session_group(group: &SessionGroup<'_>, cx: &App) -> impl IntoElement + use<> {
+fn session_group(
+    group: &SessionGroup<'_>,
+    open_id: Option<&SessionId>,
+    cx: &Context<QueueWindow>,
+) -> impl IntoElement + use<> {
     let path = SharedString::from(group.group.display().to_string());
     div()
         .id(SharedString::from(format!("group:{path}")))
@@ -77,14 +86,20 @@ fn session_group(group: &SessionGroup<'_>, cx: &App) -> impl IntoElement + use<>
             group
                 .newest_first
                 .iter()
-                .map(|session| session_row(session)),
+                .map(|session| session_row(session, open_id, cx)),
         )
 }
 
-fn session_row(session: &SessionSummary) -> impl IntoElement + use<> {
+fn session_row(
+    session: &SessionSummary,
+    open_id: Option<&SessionId>,
+    cx: &Context<QueueWindow>,
+) -> impl IntoElement + use<> {
+    let id = session.metadata.id.clone();
     let title = SharedString::from(session.metadata.filing.title.as_str().to_owned());
+    let theme = cx.theme();
     div()
-        .id(SharedString::from(session.metadata.id.as_str().to_owned()))
+        .id(SharedString::from(id.as_str().to_owned()))
         .role(Role::ListItem)
         .test_support()
         .aria_label(title.clone())
@@ -92,6 +107,13 @@ fn session_row(session: &SessionSummary) -> impl IntoElement + use<> {
         .py_1()
         .rounded_md()
         .text_sm()
+        .cursor_pointer()
+        .hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
+        .when(open_id == Some(&id), |row| {
+            row.bg(theme.sidebar_accent)
+                .text_color(theme.sidebar_accent_foreground)
+        })
+        .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)))
         .child(title)
 }
 
