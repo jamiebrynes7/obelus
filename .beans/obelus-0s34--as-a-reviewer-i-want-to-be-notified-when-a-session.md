@@ -5,10 +5,12 @@ status: todo
 type: feature
 priority: normal
 created_at: 2026-11-28T16:51:58Z
-updated_at: 2026-11-28T16:51:58Z
+updated_at: 2026-11-29T18:32:36Z
 parent: obelus-255b
 blocked_by:
     - obelus-j5fo
+    - obelus-b3a7
+    - obelus-asbj
 ---
 
 **Spec:** `docs/specs/2026-11-28-obelus.md` — Notifications
