@@ -1,14 +1,16 @@
-mod annotate;
+mod commands;
 mod failure;
-mod group;
+mod git;
+mod output;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::annotate::annotate;
+use crate::commands::annotate::annotate;
 use crate::failure::Failure;
+use crate::output::Output;
 
 #[derive(Parser)]
 #[command(
@@ -43,12 +45,12 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    let filed = match cli.command {
-        Command::Annotate { title, file } => annotate(title, &file),
+    let outcome = match cli.command {
+        Command::Annotate { title, file } => annotate(title, &file).map(Output::Filed),
     };
-    match filed {
-        Ok(id) => {
-            println!("{}", serde_json::json!({ "id": id }));
+    match outcome {
+        Ok(output) => {
+            println!("{}", output.render());
             ExitCode::SUCCESS
         }
         Err(failure) => report(&failure),

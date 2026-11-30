@@ -6,7 +6,6 @@ use std::process::Command;
 use obelus_protocol::{
     Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, SessionMetadata, Subject,
 };
-use serde_json::Value;
 
 use support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
 
@@ -18,11 +17,9 @@ fn workdir_with_doc() -> tempfile::TempDir {
     workdir
 }
 
-fn printed_id(stdout: &[u8]) -> SessionId {
-    let printed: Value = serde_json::from_slice(stdout).unwrap();
-    let object = printed.as_object().unwrap();
-    assert_eq!(object.len(), 1, "{printed}");
-    serde_json::from_value(object["id"].clone()).unwrap()
+fn only_filed_id(daemon: &TestDaemon) -> SessionId {
+    let [summary] = daemon.list().try_into().unwrap();
+    summary.metadata.id
 }
 
 #[test]
@@ -37,7 +34,11 @@ fn files_the_document_and_prints_its_id() {
     );
 
     assert!(output.status.success(), "{}", stderr(&output));
-    let id = printed_id(&output.stdout);
+    let id = only_filed_id(&daemon);
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{{\"id\":\"{}\"}}\n", id.as_str())
+    );
     let workdir = fs::canonicalize(workdir.path()).unwrap();
     let expected_path = workdir.join("doc.md");
 
