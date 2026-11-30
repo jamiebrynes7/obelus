@@ -26,6 +26,10 @@ A fresh worktree needs `direnv allow .` once before any of the above.
 A Cargo workspace (built with crane): every `crates/<name>/` with a `Cargo.toml` is a member.
 Shared dependencies go in the root `[workspace.dependencies]`; `Cargo.lock` is committed.
 
+`flake.nix` stays minimal and wires up what lives in `nix/`: `package.nix` assembles Obelus.app
+around the crane build, `home-manager.nix` is `homeModules.default`, and `checks/` holds the
+`bundle-layout` and `home-manager-module` checks (Python, for `plistlib`).
+
 ## Conventions
 
 ### No comments

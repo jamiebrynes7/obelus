@@ -8,6 +8,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    home-manager = {
+      url = "github:nix-community/home-manager/release-26.05";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -16,6 +20,7 @@
       nixpkgs,
       rust-overlay,
       crane,
+      home-manager,
     }:
     let
       system = "aarch64-darwin";
@@ -37,7 +42,7 @@
 
       commonArgs = {
         pname = "obelus";
-        version = "0.1.0";
+        version = (lib.importTOML ./Cargo.toml).workspace.package.version;
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.unions [
@@ -52,17 +57,20 @@
       };
       cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-      obelus = craneLib.buildPackage (
-        commonArgs
-        // {
-          inherit cargoArtifacts;
-          doCheck = false;
-          meta.mainProgram = "obelus";
-        }
-      );
+      obelus = import ./nix/package.nix {
+        inherit
+          pkgs
+          lib
+          craneLib
+          commonArgs
+          cargoArtifacts
+          ;
+      };
     in
     {
       packages.${system}.default = obelus;
+
+      homeModules.default = import ./nix/home-manager.nix self.packages;
 
       checks.${system} = {
         build = obelus;
@@ -81,8 +89,13 @@
             nativeBuildInputs = [ pkgs.git ];
           }
         );
+        bundle-layout = import ./nix/checks/bundle-layout.nix { inherit pkgs obelus; };
+        home-manager-module = import ./nix/checks/home-manager-module.nix {
+          inherit pkgs home-manager obelus;
+          homeModule = self.homeModules.default;
+        };
         nixfmt = pkgs.runCommandLocal "nixfmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
-          nixfmt --check ${./flake.nix}
+          nixfmt --check ${./flake.nix} ${./nix}
           touch $out
         '';
         ast-grep =
