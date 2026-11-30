@@ -1,7 +1,7 @@
-use std::process::ExitCode;
-
 use obelus_protocol::SessionId;
 use serde::Serialize;
+
+use crate::exit::Exit;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -14,9 +14,9 @@ impl Output {
         serde_json::to_string(self).expect("CLI output types serialize to JSON infallibly")
     }
 
-    pub fn exit_code(&self) -> ExitCode {
+    pub fn exit_code(&self) -> Exit {
         match self {
-            Self::Filed(_) => ExitCode::SUCCESS,
+            Self::Filed(_) => Exit::Success,
         }
     }
 }

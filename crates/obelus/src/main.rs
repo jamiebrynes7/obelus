@@ -1,14 +1,15 @@
 mod commands;
+mod exit;
 mod failure;
 mod git;
 mod output;
 
 use std::path::PathBuf;
-use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
 use crate::commands::annotate::annotate;
+use crate::exit::Exit;
 use crate::failure::Failure;
 use crate::output::Output;
 
@@ -33,16 +34,16 @@ enum Command {
     },
 }
 
-fn main() -> ExitCode {
+fn main() -> Exit {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) if error.use_stderr() => {
             let _ = error.print();
-            return ExitCode::from(1);
+            return Exit::Usage;
         }
         Err(informational) => {
             let _ = informational.print();
-            return ExitCode::SUCCESS;
+            return Exit::Success;
         }
     };
     let outcome = match cli.command {
@@ -57,7 +58,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn report(failure: &Failure) -> ExitCode {
+fn report(failure: &Failure) -> Exit {
     eprintln!("obelus: {failure}");
     failure.exit_code()
 }
