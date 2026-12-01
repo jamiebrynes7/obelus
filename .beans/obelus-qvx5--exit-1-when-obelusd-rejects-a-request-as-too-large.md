@@ -1,11 +1,11 @@
 ---
 # obelus-qvx5
 title: Exit 1 when obelusd rejects a request as too large
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-11-30T12:30:56Z
-updated_at: 2026-11-30T12:32:21Z
+updated_at: 2026-12-01T10:11:43Z
 parent: obelus-255b
 ---
 
@@ -15,5 +15,11 @@ Spawned by obelus-lfky's ontology review.
 
 ## Acceptance criteria
 
-- [ ] `Failure::from` maps `Rejected { code: RequestTooLarge, .. }` to `Usage`
-- [ ] Test covering the daemon-detected case
+- [x] `Failure::from` maps `Rejected { code: RequestTooLarge, .. }` to `Usage`
+- [x] Test covering the daemon-detected case
+
+## Summary of Changes
+
+`Failure::from` in `crates/obelus/src/failure.rs` now maps `ClientError::Rejected { code: ErrorCode::RequestTooLarge, .. }` to `Usage` (exit 1), the same as the client's own `RequestTooLarge` pre-check, so an oversized request exits 1 whichever side catches it. Unit tests cover both too-large cases and confirm that any other rejection still exits 2.
+
+Follow-up: obelus-oxx3. An oversized hello also comes back as `Rejected { RequestTooLarge }` and should exit 2.

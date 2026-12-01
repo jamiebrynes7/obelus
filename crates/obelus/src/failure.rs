@@ -1,4 +1,5 @@
 use obelus_client::ClientError;
+use obelus_protocol::ErrorCode;
 
 use crate::exit::Exit;
 
@@ -13,7 +14,11 @@ pub enum Failure {
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
         match error {
-            ClientError::RequestTooLarge { .. } => Self::Usage(error.to_string()),
+            ClientError::RequestTooLarge { .. }
+            | ClientError::Rejected {
+                code: ErrorCode::RequestTooLarge,
+                ..
+            } => Self::Usage(error.to_string()),
             other => Self::Daemon(other),
         }
     }
@@ -25,5 +30,38 @@ impl Failure {
             Self::Usage(_) => Exit::Usage,
             Self::Daemon(_) => Exit::Daemon,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_request_caught_by_the_client_is_a_usage_failure() {
+        let failure = Failure::from(ClientError::RequestTooLarge { bytes: usize::MAX });
+
+        assert_eq!(failure.exit_code(), Exit::Usage);
+    }
+
+    #[test]
+    fn an_oversized_request_rejected_by_the_daemon_is_a_usage_failure() {
+        let failure = Failure::from(ClientError::Rejected {
+            code: ErrorCode::RequestTooLarge,
+            message: "request exceeds the limit".to_owned(),
+        });
+
+        assert_eq!(failure.exit_code(), Exit::Usage);
+        assert_eq!(failure.to_string(), "obelusd: request exceeds the limit");
+    }
+
+    #[test]
+    fn any_other_daemon_rejection_is_a_daemon_failure() {
+        let failure = Failure::from(ClientError::Rejected {
+            code: ErrorCode::Storage,
+            message: "disk full".to_owned(),
+        });
+
+        assert_eq!(failure.exit_code(), Exit::Daemon);
     }
 }
