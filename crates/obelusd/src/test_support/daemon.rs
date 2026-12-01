@@ -2,12 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use obelus_protocol::{Home, SessionId, SessionMetadata};
+use obelus_protocol::{Decision, Home, SessionId, SessionMetadata};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 
 use super::{RecordingNotifier, TestClock};
-use crate::store::{read_stored_session_metadata, session_dir, sessions_dir};
+use crate::store::{read_stored_decision, read_stored_session_metadata, session_dir, sessions_dir};
 use crate::{Config, Daemon};
 
 pub struct TestDaemon {
@@ -61,6 +61,10 @@ impl TestDaemon {
 
     pub fn stored_session_metadata(&self, id: &SessionId) -> SessionMetadata {
         read_stored_session_metadata(self.root(), id).expect("read a stored session record")
+    }
+
+    pub fn stored_decision(&self, id: &SessionId) -> Decision {
+        read_stored_decision(self.root(), id).expect("read a stored decision record")
     }
 
     pub fn session_dir_names(&self) -> Vec<String> {

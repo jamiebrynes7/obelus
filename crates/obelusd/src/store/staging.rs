@@ -16,6 +16,13 @@ pub fn write_directory_atomically(target: &Path, files: &[StagedFile<'_>]) -> io
     result
 }
 
+pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<()> {
+    let staging = staging_path(target)?;
+    let result = stage_file_and_link(&staging, target, contents);
+    discard_staged_file(&staging);
+    result
+}
+
 fn staging_path(target: &Path) -> io::Result<PathBuf> {
     let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
         return Err(io::Error::new(
@@ -50,6 +57,16 @@ fn stage_and_rename(staging: &Path, target: &Path, files: &[StagedFile<'_>]) -> 
     Ok(())
 }
 
+fn stage_file_and_link(staging: &Path, target: &Path, contents: &[u8]) -> io::Result<()> {
+    discard_staged_file(staging);
+    let mut handle = File::create_new(staging)?;
+    handle.write_all(contents)?;
+    handle.sync_all()?;
+    fs::hard_link(staging, target)?;
+    sync_parent_after_commit(target);
+    Ok(())
+}
+
 fn sync_parent_after_commit(target: &Path) {
     let Some(parent) = target.parent() else {
         return;
@@ -74,6 +91,18 @@ fn discard_staging(staging: &Path) {
             %error,
             "failed to remove the staging directory"
         );
+    }
+}
+
+fn discard_staged_file(staging: &Path) {
+    match fs::remove_file(staging) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(
+            staging = %staging.display(),
+            %error,
+            "failed to remove the staging file"
+        ),
     }
 }
 
@@ -148,5 +177,45 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert!(!target.join("a.json").exists());
         assert!(!parent.path().join(".staging-ob-abc123").exists());
+    }
+
+    #[test]
+    fn writes_the_file_and_leaves_only_the_target() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("decision.json");
+
+        write_new_file_atomically(&target, b"{}").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"{}");
+        let entries: Vec<_> = fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["decision.json"]);
+    }
+
+    #[test]
+    fn overwrites_a_stray_staging_file_from_an_interrupted_write() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("decision.json");
+        fs::write(parent.path().join(".staging-decision.json"), b"half").unwrap();
+
+        write_new_file_atomically(&target, b"{}").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"{}");
+        assert!(!parent.path().join(".staging-decision.json").exists());
+    }
+
+    #[test]
+    fn refuses_a_target_that_already_exists() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("decision.json");
+        fs::write(&target, b"first").unwrap();
+
+        let result = write_new_file_atomically(&target, b"second");
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        assert!(!parent.path().join(".staging-decision.json").exists());
     }
 }

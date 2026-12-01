@@ -1,21 +1,14 @@
-use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use obelus_protocol::{Event, NewSession, Session, SessionId, SessionMetadata, SessionSummary};
+use obelus_protocol::{
+    Decision, Event, NewSession, Ruling, Session, SessionId, SessionMetadata, SessionSummary,
+};
 use tokio::sync::broadcast;
 
 use crate::clock::Clock;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 
 const EVENT_BACKLOG: usize = 256;
-
-#[derive(Debug, thiserror::Error)]
-pub enum QueueError {
-    #[error("unknown session {0}")]
-    UnknownSession(SessionId),
-    #[error(transparent)]
-    Storage(#[from] io::Error),
-}
 
 pub struct Queue {
     store: Mutex<Store>,
@@ -32,7 +25,7 @@ impl Queue {
         }
     }
 
-    pub fn create(&self, new_session: NewSession) -> Result<SessionMetadata, QueueError> {
+    pub fn create(&self, new_session: NewSession) -> Result<SessionMetadata, StoreError> {
         let mut store = self.lock();
         let metadata = store.create(new_session, self.clock.now())?;
         let _undelivered_without_subscribers = self.events.send(Event::Created {
@@ -43,10 +36,17 @@ impl Queue {
         Ok(metadata)
     }
 
-    pub fn get(&self, id: &SessionId) -> Result<Session, QueueError> {
-        self.lock()
-            .get(id)?
-            .ok_or_else(|| QueueError::UnknownSession(id.clone()))
+    pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
+        self.lock().get(id)
+    }
+
+    pub fn decide(&self, id: &SessionId, ruling: Ruling) -> Result<Decision, StoreError> {
+        let mut store = self.lock();
+        store.decide(id, ruling, self.clock.now())
+    }
+
+    pub fn decision(&self, id: &SessionId) -> Result<Option<Decision>, StoreError> {
+        Ok(self.lock().decision(id)?.cloned())
     }
 
     pub fn list(&self) -> Vec<SessionSummary> {

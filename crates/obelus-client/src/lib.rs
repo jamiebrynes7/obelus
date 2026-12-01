@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION,
-    Request, Response, Session, SessionId, SessionSummary, VersionMismatch,
+    ClientHello, DaemonHello, Decision, ErrorCode, Event, MAX_REQUEST_BYTES, NewSession,
+    PROTOCOL_VERSION, Request, Response, Ruling, Session, SessionId, SessionSummary,
+    VersionMismatch,
 };
 use serde::de::DeserializeOwned;
 
@@ -103,6 +104,21 @@ impl Client {
     pub fn list(&mut self) -> Result<Vec<SessionSummary>, ClientError> {
         match self.request(&Request::List)? {
             Response::Sessions { sessions } => Ok(sessions),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn decide(&mut self, id: SessionId, ruling: Ruling) -> Result<Decision, ClientError> {
+        match self.request(&Request::Decide { id, ruling })? {
+            Response::Decided { decision } => Ok(decision),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn decision(&mut self, id: SessionId) -> Result<Option<Decision>, ClientError> {
+        match self.request(&Request::Decision { id })? {
+            Response::Decided { decision } => Ok(Some(decision)),
+            Response::Pending => Ok(None),
             other => Err(unexpected(other)),
         }
     }
