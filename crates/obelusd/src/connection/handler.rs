@@ -4,7 +4,8 @@ use obelus_protocol::{ErrorCode, Event, Request, Response, SessionSummary};
 use tokio::sync::broadcast;
 use tokio::task::JoinError;
 
-use crate::queue::{Queue, QueueError};
+use crate::queue::Queue;
+use crate::store::StoreError;
 
 pub enum Reply {
     Once(Response),
@@ -32,6 +33,27 @@ pub async fn handle(request: Request, queue: &Arc<Queue>) -> Result<Reply, JoinE
                 Err(error) => failure(&format!("failed to read session {id}"), error),
             }
         }
+        Request::Decide { id, ruling } => {
+            let decided = {
+                let id = id.clone();
+                off_the_runtime(queue, move |queue| queue.decide(&id, ruling)).await?
+            };
+            match decided {
+                Ok(decision) => Response::Decided { decision },
+                Err(error) => failure(&format!("failed to record the decision on {id}"), error),
+            }
+        }
+        Request::Decision { id } => {
+            let read = {
+                let id = id.clone();
+                off_the_runtime(queue, move |queue| queue.decision(&id)).await?
+            };
+            match read {
+                Ok(Some(decision)) => Response::Decided { decision },
+                Ok(None) => Response::Pending,
+                Err(error) => failure(&format!("failed to read the decision on {id}"), error),
+            }
+        }
         Request::List => Response::Sessions {
             sessions: off_the_runtime(queue, Queue::list).await?,
         },
@@ -51,13 +73,17 @@ async fn off_the_runtime<T: Send + 'static>(
     tokio::task::spawn_blocking(move || operation(&queue)).await
 }
 
-fn failure(context: &str, error: QueueError) -> Response {
+fn failure(context: &str, error: StoreError) -> Response {
     match error {
-        QueueError::UnknownSession(_) => Response::Error {
+        StoreError::UnknownSession(_) => Response::Error {
             code: ErrorCode::UnknownSession,
             message: error.to_string(),
         },
-        QueueError::Storage(source) => {
+        StoreError::AlreadyDecided(_) => Response::Error {
+            code: ErrorCode::AlreadyDecided,
+            message: error.to_string(),
+        },
+        StoreError::Storage(source) => {
             tracing::error!(context, error = %source, "storage failure");
             Response::Error {
                 code: ErrorCode::Storage,
@@ -74,13 +100,13 @@ mod tests {
     use obelus_protocol::{ErrorCode, Response};
 
     use super::failure;
-    use crate::queue::QueueError;
+    use crate::store::StoreError;
 
     #[test]
     fn a_storage_failure_is_coded_storage_and_keeps_its_context() {
         let response = failure(
             "failed to store session",
-            QueueError::Storage(io::Error::other("disk full")),
+            StoreError::Storage(io::Error::other("disk full")),
         );
 
         assert_eq!(

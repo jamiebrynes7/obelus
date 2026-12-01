@@ -1,6 +1,11 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::{Filing, NewSession, SessionId, SessionMetadata, SessionSummary, Subject, Title};
+use jiff::Timestamp;
+
+use crate::{
+    Annotation, Decision, Filing, LineRange, NewSession, Ruling, SessionId, SessionMetadata,
+    SessionSummary, Side, Subject, Title, Verdict,
+};
 
 pub const MARKDOWN_SNAPSHOT: &str = "# Doc\n";
 
@@ -47,9 +52,7 @@ pub fn session_id(id: &str) -> SessionId {
 pub fn metadata(id: &str, created_at: &str, filing: Filing) -> SessionMetadata {
     SessionMetadata {
         id: session_id(id),
-        created_at: created_at
-            .parse()
-            .expect("fixture created_at is a timestamp"),
+        created_at: timestamp(created_at),
         filing,
     }
 }
@@ -58,4 +61,46 @@ pub fn summary(id: &str, created_at: &str, filing: Filing) -> SessionSummary {
     SessionSummary {
         metadata: metadata(id, created_at, filing),
     }
+}
+
+pub fn review_decision(decided_at: &str) -> Decision {
+    Decision {
+        ruling: Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: Some("close, but not yet".to_owned()),
+            annotations: vec![Annotation {
+                file: PathBuf::from("src/lib.rs"),
+                side: Some(Side::New),
+                lines: lines(12, 18),
+                quote: "fn main() {}".to_owned(),
+                comment: "what to change".to_owned(),
+            }],
+        },
+        decided_at: timestamp(decided_at),
+    }
+}
+
+pub fn annotate_decision(decided_at: &str) -> Decision {
+    Decision {
+        ruling: Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: vec![Annotation {
+                file: PathBuf::from("/repo/doc.md"),
+                side: None,
+                lines: lines(3, 3),
+                quote: "Some prose.".to_owned(),
+                comment: "a nit".to_owned(),
+            }],
+        },
+        decided_at: timestamp(decided_at),
+    }
+}
+
+pub fn lines(first: u32, last: u32) -> LineRange {
+    LineRange::try_from([first, last]).expect("fixture line range is well formed")
+}
+
+fn timestamp(timestamp: &str) -> Timestamp {
+    timestamp.parse().expect("fixture timestamp is a timestamp")
 }

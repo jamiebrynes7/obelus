@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::decision::{Decision, Ruling};
 use crate::session::{NewSession, Session, SessionId, SessionSummary};
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -41,8 +42,18 @@ pub enum DaemonHello {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Create(NewSession),
-    Get { id: SessionId },
+    Get {
+        id: SessionId,
+    },
     List,
+    Decide {
+        id: SessionId,
+        #[serde(flatten)]
+        ruling: Ruling,
+    },
+    Decision {
+        id: SessionId,
+    },
     Subscribe,
 }
 
@@ -53,6 +64,8 @@ pub enum Response {
     Session { session: Session },
     Sessions { sessions: Vec<SessionSummary> },
     Subscribed { sessions: Vec<SessionSummary> },
+    Decided { decision: Decision },
+    Pending,
     Error { code: ErrorCode, message: String },
 }
 
@@ -67,8 +80,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::Verdict;
     use crate::test_support::{
-        MARKDOWN_SNAPSHOT, annotate_filing, annotate_session, session_id, summary,
+        MARKDOWN_SNAPSHOT, annotate_filing, annotate_session, review_decision, session_id, summary,
     };
 
     #[test]
@@ -172,6 +186,44 @@ mod tests {
     }
 
     #[test]
+    fn decide_carries_the_ruling_beside_the_id() {
+        let request = Request::Decide {
+            id: session_id("ob-abc123"),
+            ruling: Ruling {
+                verdict: Verdict::Dismissed,
+                comment: Some("not needed".to_owned()),
+                annotations: vec![],
+            },
+        };
+
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            json!({
+                "type": "decide",
+                "id": "ob-abc123",
+                "decision": "dismissed",
+                "comment": "not needed",
+                "annotations": [],
+            })
+        );
+    }
+
+    #[test]
+    fn decision_answers_have_their_wire_shapes() {
+        assert_eq!(
+            serde_json::to_value(Response::Pending).unwrap(),
+            json!({"type": "pending"})
+        );
+        assert_eq!(
+            serde_json::to_value(Response::Decided {
+                decision: review_decision("2026-11-29T12:00:00Z"),
+            })
+            .unwrap()["decision"]["decision"],
+            json!("changes_requested")
+        );
+    }
+
+    #[test]
     fn requests_roundtrip() {
         let requests = [
             Request::Create(annotate_session("Spec", "/repo")),
@@ -179,6 +231,13 @@ mod tests {
                 id: session_id("ob-abc123"),
             },
             Request::List,
+            Request::Decide {
+                id: session_id("ob-abc123"),
+                ruling: review_decision("2026-11-29T12:00:00Z").ruling,
+            },
+            Request::Decision {
+                id: session_id("ob-abc123"),
+            },
             Request::Subscribe,
         ];
         for request in requests {
@@ -210,6 +269,10 @@ mod tests {
             Response::Subscribed {
                 sessions: vec![filed],
             },
+            Response::Decided {
+                decision: review_decision("2026-11-29T12:00:00Z"),
+            },
+            Response::Pending,
             Response::Error {
                 code: ErrorCode::UnknownSession,
                 message: "unknown session ob-abc123".to_owned(),

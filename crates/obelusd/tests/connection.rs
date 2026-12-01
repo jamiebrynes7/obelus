@@ -2,7 +2,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use obelus_protocol::test_support::annotate_session;
+use obelus_protocol::test_support::{
+    annotate_decision, annotate_session, review_decision, session_id,
+};
 use obelus_protocol::{
     DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
     SessionId, VersionMismatch,
@@ -335,4 +337,87 @@ fn creating_a_session_notifies_the_reviewer() {
         .map(|session| session.metadata.id)
         .collect();
     assert_eq!(notified, [id]);
+}
+
+#[test]
+fn a_filed_session_is_pending_until_decided() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let id = connection.file("Spec");
+
+    let response = connection.request(&Request::Decision { id });
+
+    assert_eq!(response, Response::Pending);
+}
+
+#[test]
+fn a_decision_is_stamped_stored_and_answered_to_every_later_ask() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let id = filer.file("Spec");
+    let decided_at: jiff::Timestamp = "2027-03-04T05:06:07Z".parse().unwrap();
+    daemon.clock().set(decided_at);
+    let expected = review_decision("2027-03-04T05:06:07Z");
+    let mut decider = connect(&daemon);
+    decider.handshake();
+
+    let decided = decider.request(&Request::Decide {
+        id: id.clone(),
+        ruling: expected.ruling.clone(),
+    });
+    let asked_twice = [
+        filer.request(&Request::Decision { id: id.clone() }),
+        filer.request(&Request::Decision { id: id.clone() }),
+    ];
+
+    let answer = Response::Decided {
+        decision: expected.clone(),
+    };
+    assert_eq!(decided, answer);
+    assert_eq!(asked_twice, [answer.clone(), answer]);
+    assert_eq!(daemon.stored_decision(&id), expected);
+}
+
+#[test]
+fn a_second_decide_is_rejected_and_the_first_decision_stands() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let id = connection.file("Spec");
+    let first = connection.request(&Request::Decide {
+        id: id.clone(),
+        ruling: review_decision("2026-11-29T12:00:00Z").ruling,
+    });
+
+    let (code, message) = expect_error(connection.request(&Request::Decide {
+        id: id.clone(),
+        ruling: annotate_decision("2026-11-29T12:00:00Z").ruling,
+    }));
+    let standing = connection.request(&Request::Decision { id: id.clone() });
+
+    assert_eq!(code, ErrorCode::AlreadyDecided);
+    assert_eq!(message, format!("session {id} is already decided"));
+    assert_eq!(standing, first);
+}
+
+#[test]
+fn deciding_or_asking_after_an_unknown_session_is_an_error() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let unknown = session_id("ob-zzzzzz");
+
+    let decided = expect_error(connection.request(&Request::Decide {
+        id: unknown.clone(),
+        ruling: review_decision("2026-11-29T12:00:00Z").ruling,
+    }));
+    let asked = expect_error(connection.request(&Request::Decision { id: unknown }));
+
+    let expected = (
+        ErrorCode::UnknownSession,
+        "unknown session ob-zzzzzz".to_owned(),
+    );
+    assert_eq!([decided, asked], [expected.clone(), expected]);
 }

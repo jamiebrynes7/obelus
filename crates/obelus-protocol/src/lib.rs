@@ -1,9 +1,11 @@
+mod decision;
 mod home;
 mod messages;
 mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use decision::{Annotation, Decision, InvalidLineRange, LineRange, Ruling, Side, Verdict};
 pub use home::{Home, HomeError};
 pub use messages::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
