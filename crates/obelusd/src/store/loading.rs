@@ -1,0 +1,67 @@
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use obelus_protocol::{Decision, SessionId, SessionMetadata};
+
+use super::decision_record::{DecisionRecord, InvalidDecisionRecord, UnreadableDecisionRecord};
+use super::records::{InvalidSessionRecord, SessionRecord, UnreadableSessionRecord};
+use super::{DECISION_FILE_NAME, RECORD_FILE_NAME};
+
+#[derive(Debug, thiserror::Error)]
+pub enum CorruptSession {
+    #[error("failed to read {file}: {source}")]
+    Io {
+        file: &'static str,
+        #[source]
+        source: io::Error,
+    },
+    #[error(transparent)]
+    UnreadableSessionRecord(#[from] UnreadableSessionRecord),
+    #[error(transparent)]
+    InvalidSessionRecord(#[from] InvalidSessionRecord),
+    #[error(transparent)]
+    UnreadableDecisionRecord(#[from] UnreadableDecisionRecord),
+    #[error(transparent)]
+    InvalidDecisionRecord(#[from] InvalidDecisionRecord),
+    #[error("session record names {recorded} but is stored under {stored_under}")]
+    MisplacedSessionRecord {
+        recorded: SessionId,
+        stored_under: SessionId,
+    },
+}
+
+pub fn read_session_metadata(
+    session_dir: &Path,
+    stored_under: &SessionId,
+) -> Result<SessionMetadata, CorruptSession> {
+    let json =
+        fs::read(session_dir.join(RECORD_FILE_NAME)).map_err(|source| CorruptSession::Io {
+            file: RECORD_FILE_NAME,
+            source,
+        })?;
+    let metadata = SessionMetadata::try_from(SessionRecord::try_from(json.as_slice())?)?;
+    if metadata.id != *stored_under {
+        return Err(CorruptSession::MisplacedSessionRecord {
+            recorded: metadata.id,
+            stored_under: stored_under.clone(),
+        });
+    }
+    Ok(metadata)
+}
+
+pub fn read_decision(session_dir: &Path) -> Result<Option<Decision>, CorruptSession> {
+    let json = match fs::read(session_dir.join(DECISION_FILE_NAME)) {
+        Ok(json) => json,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(CorruptSession::Io {
+                file: DECISION_FILE_NAME,
+                source,
+            });
+        }
+    };
+    Ok(Some(Decision::try_from(DecisionRecord::try_from(
+        json.as_slice(),
+    )?)?))
+}

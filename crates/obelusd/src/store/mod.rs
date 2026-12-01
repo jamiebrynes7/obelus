@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,13 +10,17 @@ use obelus_protocol::{
 };
 
 mod decision_record;
+mod loading;
 mod records;
 mod staging;
 
 use crate::owner_only_dir::create_owner_only_dir;
 use decision_record::DecisionRecord;
+use loading::{CorruptSession, read_decision, read_session_metadata};
 use records::SessionRecord;
-use staging::{StagedFile, write_directory_atomically, write_new_file_atomically};
+use staging::{
+    StagedFile, is_staging_entry, write_directory_atomically, write_new_file_atomically,
+};
 
 const SESSIONS_DIR_NAME: &str = "sessions";
 const RECORD_FILE_NAME: &str = "session.json";
@@ -38,19 +43,14 @@ pub fn session_dir(root: &Path, id: &SessionId) -> PathBuf {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn read_stored_session_metadata(root: &Path, id: &SessionId) -> io::Result<SessionMetadata> {
-    let json = fs::read(session_dir(root, id).join(RECORD_FILE_NAME))?;
-    let record = SessionRecord::try_from(json.as_slice())
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    SessionMetadata::try_from(record)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    read_session_metadata(&session_dir(root, id), id).map_err(io::Error::other)
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn read_stored_decision(root: &Path, id: &SessionId) -> io::Result<Decision> {
-    let json = fs::read(session_dir(root, id).join(DECISION_FILE_NAME))?;
-    let record = DecisionRecord::try_from(json.as_slice())
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    Decision::try_from(record).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    read_decision(&session_dir(root, id))
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{id} is not decided")))
 }
 
 pub struct Store {
@@ -75,10 +75,35 @@ pub enum StoreError {
 
 impl Store {
     pub fn open(root: &Path) -> io::Result<Self> {
-        create_owner_only_dir(&sessions_dir(root))?;
+        let sessions_dir = sessions_dir(root);
+        create_owner_only_dir(&sessions_dir)?;
+        let mut index = BTreeMap::new();
+        for entry in fs::read_dir(&sessions_dir)? {
+            let entry = entry?;
+            if is_staging_entry(&entry.file_name()) {
+                continue;
+            }
+            let Some(id) = stored_session_id(&entry.file_name()) else {
+                tracing::warn!(
+                    entry = %entry.path().display(),
+                    "skipping an entry in the sessions directory that is not a session"
+                );
+                continue;
+            };
+            match load_indexed_session(&entry.path(), &id) {
+                Ok(indexed) => {
+                    index.insert(id, indexed);
+                }
+                Err(error) => tracing::warn!(
+                    session = %entry.path().display(),
+                    %error,
+                    "skipping a corrupt session"
+                ),
+            }
+        }
         Ok(Self {
             root: root.to_path_buf(),
-            index: BTreeMap::new(),
+            index,
         })
     }
 
@@ -195,6 +220,21 @@ impl Store {
             }
         }
     }
+}
+
+fn stored_session_id(dir_name: &OsStr) -> Option<SessionId> {
+    let dir_name = dir_name.to_str()?;
+    SessionId::try_from(dir_name.to_owned()).ok()
+}
+
+fn load_indexed_session(
+    session_dir: &Path,
+    id: &SessionId,
+) -> Result<IndexedSession, CorruptSession> {
+    Ok(IndexedSession {
+        metadata: read_session_metadata(session_dir, id)?,
+        decision: read_decision(session_dir)?,
+    })
 }
 
 fn summarize(metadata: &SessionMetadata) -> SessionSummary {
@@ -379,5 +419,52 @@ mod tests {
 
         assert_ne!(older.id, newer.id);
         assert_eq!(store.list(), [summarize(&newer), summarize(&older)]);
+    }
+
+    #[test]
+    fn reopening_reloads_pending_and_decided_sessions_from_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let pending = filed(&mut store);
+        let decided = filed(&mut store);
+        let decision = review_decision("2026-11-29T12:00:00Z");
+        store
+            .decide(&decided, decision.ruling.clone(), decision.decided_at)
+            .unwrap();
+        let listed = store.list();
+        drop(store);
+
+        let reopened = Store::open(root.path()).unwrap();
+
+        assert_eq!(reopened.list(), listed);
+        assert_eq!(reopened.decision(&pending).unwrap(), None);
+        assert_eq!(reopened.decision(&decided).unwrap(), Some(&decision));
+        assert_eq!(reopened.get(&pending).unwrap().snapshot, MARKDOWN_SNAPSHOT);
+    }
+
+    #[test]
+    fn reopening_skips_entries_it_cannot_read_and_leaves_them_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let readable = filed(&mut store);
+        let moved = filed(&mut store);
+        drop(store);
+        let misplaced = session_dir(root.path(), &session_id("ob-zzzzzz"));
+        fs::rename(session_dir(root.path(), &moved), &misplaced).unwrap();
+        let stray = sessions_dir(root.path()).join(".staging-ob-yyyyyy");
+        fs::create_dir(&stray).unwrap();
+
+        let reopened = Store::open(root.path()).unwrap();
+
+        assert_eq!(
+            reopened
+                .list()
+                .into_iter()
+                .map(|summary| summary.metadata.id)
+                .collect::<Vec<_>>(),
+            [readable]
+        );
+        assert!(misplaced.exists());
+        assert!(stray.exists());
     }
 }
