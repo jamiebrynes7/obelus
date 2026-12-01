@@ -1,0 +1,34 @@
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{ElementId, Role};
+use obelus_protocol::NewSession;
+use obelus_protocol::test_support::{annotate_filing, review_session};
+
+use crate::harness::Harness;
+use crate::scenarios::Scenario;
+
+const RELEASE_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff view.\n\n- File sessions\n- Decide them\n\n```rust\nfn main() {}\n```\n\n| Step | Owner |\n| --- | --- |\n| Cut | Ada |\n\n> Nothing ships on a Friday.\n";
+
+pub const SCENARIOS: &[Scenario] = &[Scenario {
+    name: "open-annotate-session",
+    run: open_annotate_session,
+}];
+
+fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
+    harness.file(review_session(
+        "Tighten socket error handling",
+        "/repos/beta",
+    ))?;
+    let id = harness.file(NewSession {
+        filing: annotate_filing("Draft the release plan", "/repos/alpha"),
+        snapshot: RELEASE_PLAN.to_owned(),
+    })?;
+    harness.wait_until("the filed sessions are listed", |window, _| {
+        window.find_all_by_role(Role::ListItem).len() == 2
+    })?;
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("the markdown document is shown", |window, _| {
+        window.try_find("markdown-doc").is_some()
+    })
+}

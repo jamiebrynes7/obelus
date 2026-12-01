@@ -1,6 +1,6 @@
 # obelus
 
-Freshness: 2026-11-28
+Freshness: 2026-12-01
 
 A native macOS review queue for coding agents (Rust, gpui). Design:
 `docs/specs/2026-11-28-obelus.md`. Work is tracked with beans in `.beans/`.
@@ -20,6 +20,8 @@ direnv exec . bash -c "cargo fmt --check && cargo clippy --workspace --all-targe
 `aarch64-darwin` only.
 
 A fresh worktree needs `direnv allow .` once before any of the above.
+
+To render obelus-app to PNG headlessly (UI scenarios), use the `producing-ui-evidence` skill.
 
 ## Layout
 

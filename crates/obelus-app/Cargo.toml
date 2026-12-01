@@ -17,6 +17,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+gpui-platform = { workspace = true, features = ["test-support"] }
 obelus-protocol = { workspace = true, features = ["test-support"] }
 obelusd = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
