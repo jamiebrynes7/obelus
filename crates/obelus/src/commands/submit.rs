@@ -2,16 +2,16 @@ use std::env;
 use std::path::PathBuf;
 
 use obelus_client::Client;
-use obelus_protocol::{Home, NewSession};
+use obelus_protocol::NewSession;
 
 use crate::commands::arguments::require_utf8;
+use crate::commands::socket::obelusd_socket;
 use crate::failure::Failure;
 use crate::git::resolve_group;
 use crate::output::Filed;
 
 pub fn submit(session: NewSession) -> Result<Filed, Failure> {
-    let home = Home::from_env().map_err(|error| Failure::Usage(error.to_string()))?;
-    let mut client = Client::connect(&home.socket())?;
+    let mut client = Client::connect(&obelusd_socket()?)?;
     Ok(Filed::from(client.create(session)?))
 }
 

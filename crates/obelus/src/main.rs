@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 
 use crate::commands::annotate::annotate;
 use crate::commands::review::{PatchSource, review};
+use crate::commands::wait::{parse_timeout, wait};
 use crate::exit::Exit;
 use crate::failure::Failure;
 use crate::git::DiffBase;
@@ -58,6 +59,18 @@ enum Command {
         )]
         dir: PathBuf,
     },
+    #[command(about = "Wait for the decision on a filed session and print it")]
+    Wait {
+        #[arg(help = "The id that annotate or review printed")]
+        id: String,
+        #[arg(
+            long,
+            value_name = "DURATION",
+            value_parser = parse_timeout,
+            help = "Report the session as pending once this long has passed: seconds, or e.g. 30s, 5m; 0 asks once"
+        )]
+        timeout: Option<std::time::Duration>,
+    },
 }
 
 fn main() -> Exit {
@@ -80,6 +93,7 @@ fn main() -> Exit {
             patch,
             dir,
         } => review(title, patch_source(dir, base, patch)).map(Output::Filed),
+        Command::Wait { id, timeout } => wait(id, timeout).map(Output::Waited),
     };
     match outcome {
         Ok(output) => {
