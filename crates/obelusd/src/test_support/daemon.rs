@@ -59,6 +59,10 @@ impl TestDaemon {
         session_dir(self.root(), id)
     }
 
+    pub fn sessions_dir(&self) -> PathBuf {
+        sessions_dir(self.root())
+    }
+
     pub fn stored_session_metadata(&self, id: &SessionId) -> SessionMetadata {
         read_stored_session_metadata(self.root(), id).expect("read a stored session record")
     }
@@ -68,7 +72,7 @@ impl TestDaemon {
     }
 
     pub fn session_dir_names(&self) -> Vec<String> {
-        fs::read_dir(sessions_dir(self.root()))
+        fs::read_dir(self.sessions_dir())
             .expect("read the sessions directory")
             .map(|entry| {
                 entry

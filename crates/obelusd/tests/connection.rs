@@ -421,3 +421,63 @@ fn deciding_or_asking_after_an_unknown_session_is_an_error() {
     );
     assert_eq!([decided, asked], [expected.clone(), expected]);
 }
+
+fn listed_sessions(connection: &mut RawConnection) -> Vec<SessionId> {
+    match connection.request(&Request::List) {
+        Response::Sessions { sessions } => sessions
+            .into_iter()
+            .map(|session| session.metadata.id)
+            .collect(),
+        other => panic!("expected sessions, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_corrupt_session_directory_is_skipped_at_startup_and_left_on_disk() {
+    let mut daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let intact = filer.file("Intact");
+    let corrupt = filer.file("Corrupt");
+    drop(filer);
+    daemon.stop();
+    let corrupt_record = daemon.session_dir(&corrupt).join("session.json");
+    std::fs::write(&corrupt_record, b"not json").unwrap();
+    let staged_in_corrupt = daemon.session_dir(&corrupt).join(".staging-decision.json");
+    std::fs::write(&staged_in_corrupt, b"{").unwrap();
+
+    daemon.restart();
+
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(listed_sessions(&mut client), [intact]);
+    let (code, _) = expect_error(client.request(&Request::Get {
+        id: corrupt.clone(),
+    }));
+    assert_eq!(code, ErrorCode::UnknownSession);
+    assert_eq!(std::fs::read(&corrupt_record).unwrap(), b"not json");
+    assert!(staged_in_corrupt.exists());
+}
+
+#[test]
+fn stray_staging_files_from_an_interrupted_write_are_removed_at_startup() {
+    let mut daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let id = filer.file("Filed");
+    drop(filer);
+    daemon.stop();
+    let interrupted_create = daemon.sessions_dir().join(".staging-ob-zzzzzz");
+    std::fs::create_dir(&interrupted_create).unwrap();
+    std::fs::write(interrupted_create.join("session.json"), b"{").unwrap();
+    let interrupted_decide = daemon.session_dir(&id).join(".staging-decision.json");
+    std::fs::write(&interrupted_decide, b"{").unwrap();
+
+    daemon.restart();
+
+    assert_eq!(daemon.session_dir_names(), [id.as_str()]);
+    assert!(!interrupted_decide.exists());
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(listed_sessions(&mut client), [id]);
+}

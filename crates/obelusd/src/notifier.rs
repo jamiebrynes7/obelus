@@ -58,6 +58,7 @@ mod tests {
 
     use super::*;
     use crate::clock::SystemClock;
+    use crate::instance_lock::InstanceLock;
     use crate::queue::Queue;
     use crate::store::Store;
 
@@ -80,7 +81,7 @@ mod tests {
     fn queue_notifying(notifier: Arc<dyn Notifier>) -> NotifiedQueue {
         let root = tempfile::tempdir().unwrap();
         let queue = Arc::new(Queue::new(
-            Store::open(root.path()).unwrap(),
+            Store::open(root.path(), &InstanceLock::acquire(root.path()).unwrap()).unwrap(),
             Arc::new(SystemClock),
         ));
         let runtime = Runtime::new().unwrap();
