@@ -67,13 +67,21 @@ impl<Content> OpenSession<Content> {
         *self = Self::Nothing;
     }
 
-    pub fn resolve(&mut self, id: &SessionId, loaded: Result<Content, String>) {
+    pub fn resolve<Loaded>(
+        &mut self,
+        id: &SessionId,
+        loaded: Result<Loaded, String>,
+        show: impl FnOnce(Loaded) -> Content,
+    ) {
         if !self.is_loading(id) {
             return;
         }
         let id = id.clone();
         *self = match loaded {
-            Ok(content) => Self::Showing { id, content },
+            Ok(loaded) => Self::Showing {
+                id,
+                content: show(loaded),
+            },
             Err(reason) => Self::Unavailable { id, reason },
         };
     }
@@ -81,6 +89,8 @@ impl<Content> OpenSession<Content> {
 
 #[cfg(test)]
 mod tests {
+    use std::convert::identity;
+
     use obelus_protocol::test_support::{
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_filing, review_filing, session_id, summary,
     };
@@ -147,7 +157,7 @@ mod tests {
         assert!(open_session.is_loading(&session_id("ob-aaaaa1")));
         assert!(!open_session.is_loading(&session_id("ob-bbbbb1")));
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")));
+        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")), identity);
         assert!(!open_session.is_loading(&session_id("ob-aaaaa1")));
     }
 
@@ -156,7 +166,7 @@ mod tests {
         let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")));
+        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")), identity);
 
         assert_eq!(open_session, showing("ob-aaaaa1", "# A\n"));
     }
@@ -166,7 +176,11 @@ mod tests {
         let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Err("obelusd is gone".to_owned()));
+        open_session.resolve(
+            &session_id("ob-aaaaa1"),
+            Err("obelusd is gone".to_owned()),
+            identity,
+        );
 
         assert_eq!(
             open_session,
@@ -183,7 +197,7 @@ mod tests {
         let _ = open_session.open(session_id("ob-aaaaa1"));
         let _ = open_session.open(session_id("ob-bbbbb1"));
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")));
+        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")), identity);
 
         assert_eq!(
             open_session,
@@ -194,10 +208,21 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_load_is_never_shown() {
+        let mut open_session: OpenSession<SessionContent> = OpenSession::default();
+        let _ = open_session.open(session_id("ob-aaaaa1"));
+        let _ = open_session.open(session_id("ob-bbbbb1"));
+
+        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")), |_| {
+            panic!("a dropped load was shown")
+        });
+    }
+
+    #[test]
     fn a_load_that_lands_after_the_session_is_shown_is_dropped() {
         let mut open_session = showing("ob-aaaaa1", "# A\n");
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# Changed\n")));
+        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# Changed\n")), identity);
 
         assert_eq!(open_session, showing("ob-aaaaa1", "# A\n"));
     }

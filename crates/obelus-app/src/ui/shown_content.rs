@@ -3,9 +3,9 @@ use gpui_kit::{App, AppContext, Entity, SharedString};
 
 use crate::content::{MarkdownDoc, SessionContent};
 
-pub enum ShownContent {
+pub enum ShownContent<Diff = Entity<DiffState>> {
     Markdown(MarkdownDoc),
-    Diff(Entity<DiffState>),
+    Diff(Diff),
     EmptyPatch,
     UnparsedPatch {
         source: SharedString,
@@ -13,18 +13,29 @@ pub enum ShownContent {
     },
 }
 
-impl ShownContent {
-    pub fn show(content: SessionContent, cx: &mut App) -> Self {
+pub type ParsedContent = ShownContent<Vec<DiffFile>>;
+
+impl ParsedContent {
+    pub fn parse(content: SessionContent) -> Self {
         match content {
             SessionContent::Annotate(doc) => Self::Markdown(doc),
             SessionContent::Review { patch } => match DiffFile::parse(&patch) {
                 Ok(files) if files.is_empty() => Self::EmptyPatch,
-                Ok(files) => Self::Diff(cx.new(|cx| DiffState::new(files, cx))),
+                Ok(files) => Self::Diff(files),
                 Err(error) => Self::UnparsedPatch {
                     error: error.to_string().into(),
                     source: patch.into(),
                 },
             },
+        }
+    }
+
+    pub fn show(self, cx: &mut App) -> ShownContent {
+        match self {
+            Self::Markdown(doc) => ShownContent::Markdown(doc),
+            Self::Diff(files) => ShownContent::Diff(cx.new(|cx| DiffState::new(files, cx))),
+            Self::EmptyPatch => ShownContent::EmptyPatch,
+            Self::UnparsedPatch { source, error } => ShownContent::UnparsedPatch { source, error },
         }
     }
 }
@@ -53,7 +64,7 @@ mod tests {
             let review = SessionContent::Review {
                 patch: patch.to_owned(),
             };
-            match ShownContent::show(review, cx) {
+            match ParsedContent::parse(review).show(cx) {
                 ShownContent::Diff(state) => Outline::Files(
                     state
                         .read(cx)

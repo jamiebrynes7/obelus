@@ -8,7 +8,7 @@ use obelus_protocol::SessionId;
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::shown_content::ShownContent;
+use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::{content, sidebar};
 
 pub struct QueueWindow {
@@ -52,7 +52,9 @@ impl QueueWindow {
         cx.spawn(async move |this, cx| {
             let loaded = match fetched.await {
                 Ok(session) => Ok(cx
-                    .background_spawn(async move { SessionContent::of(&session) })
+                    .background_spawn(
+                        async move { ParsedContent::parse(SessionContent::of(&session)) },
+                    )
                     .await),
                 Err(error) => {
                     tracing::warn!(%id, %error, "failed to load a session");
@@ -60,11 +62,8 @@ impl QueueWindow {
                 }
             };
             this.update(cx, |this, cx| {
-                if !this.open_session.is_loading(&id) {
-                    return;
-                }
-                let shown = loaded.map(|content| ShownContent::show(content, cx));
-                this.open_session.resolve(&id, shown);
+                this.open_session
+                    .resolve(&id, loaded, |parsed| parsed.show(cx));
                 cx.notify();
             })
         })
