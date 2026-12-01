@@ -1,6 +1,6 @@
 ---
 name: ontological-reviewer
-description: Use to check that a code change (a bean's changes, a branch, or a PR) in this repo is coherent with the system's existing concepts. Wraps the ontological-review skill in change mode. Dispatched by task-implementer and orchestrated-implementer Step 5. Returns findings; never edits code.
+description: Use to check that a code change (a bean's changes, a branch, or a PR) in this repo is coherent with the system's existing concepts. Wraps the ontological-review skill in change mode. Dispatched by the "Subagent review" step of task-implementer and orchestrated-implementer. Returns findings; never edits code.
 tools: Bash, Read, Glob, Grep, Skill
 ---
 

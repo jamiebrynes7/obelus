@@ -1,6 +1,6 @@
 ---
 name: task-implementer
-description: Use when asked to implement a bean, work on a bean, or pick up a task by its bean id (e.g. "implement obelus-abcd", "work on this bean"). Drives the full loop — read, validate, branch, implement, subagent review, user review, then land via a PR with auto-merge.
+description: Use when asked to implement a bean, work on a bean, or pick up a task by its bean id (e.g. "implement obelus-abcd", "work on this bean"). Drives the full loop — read, validate, branch, implement, user acceptance of UI changes, subagent review, user code review, then land via a PR with auto-merge.
 ---
 
 # Task Implementer
@@ -54,6 +54,8 @@ If you are already on the right non-`main` branch for this unit of work, stay on
 
 **Load the `coding-effectively` skill before writing any code** — invoke it via the Skill tool, do not merely recall it. This holds even when the bean spells out the code to write: a well-specified bean reads like transcription, which is precisely when the standards get skipped, and the judgment calls it does not cover (a missing bound, a test that cannot fail, a name that fights the surrounding code) are the ones that reach review.
 
+**If the bean will change what obelus-app renders** — layout, styling, content, or a new or changed state — capture the `before` evidence now, before changing any code: pick or write the UI scenarios that show the change and render them into `target/ui-evidence/<bean-id>/before/`, as the **producing-ui-evidence** skill describes. Once code has changed there is no clean base left to render from.
+
 Then follow the bean's plan and the repo's conventions (see the root and nearest `CLAUDE.md`). Check off each todo item on the bean as you complete it, so the bean reflects real progress:
 
 ```bash
@@ -66,7 +68,20 @@ Validate the way the repo expects: run the local validation command from the roo
 
 Do not move on with failing checks.
 
-## Step 5 — Subagent review
+## Step 5 — User acceptance (when rendering changes)
+
+Run this step only when the change alters what obelus-app renders: layout, styling, content, or new or changed states. Otherwise skip it, and record the skip and its reason in the PR body's `Acceptance:` line (e.g. `skipped (no rendering change)`).
+
+The user accepts the rendered change before anyone reviews the code. Follow the **producing-ui-evidence** skill's "Before/after evidence and the acceptance pass" section, keyed by the bean id:
+
+1. Render the scenarios captured in Step 4, plus any written for new screens, into `after/`. If the rendering change was not foreseen and nothing was captured, pick the scenarios now and follow the skill's rule for a missing `before/`.
+2. Write the acceptance page from the bean's UI-relevant acceptance criteria.
+3. Run the plannotator loop and route on its decision:
+   - **approved** — continue to Step 6; the PR body records `Acceptance: approved`.
+   - **annotated** — address every note, re-render `after/`, and reopen the page, as the skill describes. Repeat until approved or dismissed.
+   - **dismissed** (any other decision) — continue to Step 6; the PR body records `Acceptance: declined`.
+
+## Step 6 — Subagent review
 
 Hand the change to fresh subagents rather than reviewing your own work — a second context catches what the implementing one rationalizes away. Two read-only passes, dispatched **in this order**:
 
@@ -75,19 +90,19 @@ Hand the change to fresh subagents rather than reviewing your own work — a sec
 
 Ontology first: its findings tend to produce renames and reuse of existing concepts, which the code review should see.
 
-Triage the ontological findings by the tier the skill assigns them: fix **Introduced** items before moving on — the code is still open and they are cheap now and expensive after the concept has spread. Put **Entrenched** items to the user at Step 6 rather than deciding alone; they are pre-existing splits this change deepens, and whether to widen the bean's scope is the user's call. Offer **Pre-existing** items as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
+Triage the ontological findings by the tier the skill assigns them: fix **Introduced** items before moving on — the code is still open and they are cheap now and expensive after the concept has spread. Put **Entrenched** items to the user at Step 7 rather than deciding alone; they are pre-existing splits this change deepens, and whether to widen the bean's scope is the user's call. Offer **Pre-existing** items as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
 
 Triage the reviewer's findings: address Blocking and Required items before landing. For Suggestions, apply the worthwhile ones and offer the rest to the user as optional follow-up beans.
 
 Re-run the repo's validation after any fixes from either pass.
 
-## Step 6 — User code review
+## Step 7 — User code review
 
 Before committing, request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item. Re-run the repo's validation after any changes.
 
 Treat this as a gate: do not commit until the user's review is resolved.
 
-## Step 7 — Mark done, roll up finished ancestors, and commit
+## Step 8 — Mark done, roll up finished ancestors, and commit
 
 Only when every todo item on the bean is checked and both reviews are resolved:
 
@@ -110,13 +125,13 @@ Only when every todo item on the bean is checked and both reviews are resolved:
 
    Judgment at the top of the chain: if an ancestor (usually an epic) carries acceptance criteria beyond "children done", or its children mostly `scrapped`, leave it and flag it for the user rather than auto-completing.
 
-3. **File deferred follow-up beans now, before committing.** Anything you consciously punted — a review Suggestion you chose not to apply, a hardening gap, an edge case out of scope — gets its bean created here, so the bean file lands in *this* PR alongside the change that spawned it. A follow-up filed after the PR merges strands a bean edit that then has to reach `main` on its own (which branch protection blocks) and divorces the follow-up from the context that motivated it. Reference the spawning bean id in the new bean's body; the PR's `Follow-ups:` line (Step 8) supplies the reverse link.
+3. **File deferred follow-up beans now, before committing.** Anything you consciously punted — a review Suggestion you chose not to apply, a hardening gap, an edge case out of scope — gets its bean created here, so the bean file lands in *this* PR alongside the change that spawned it. A follow-up filed after the PR merges strands a bean edit that then has to reach `main` on its own (which branch protection blocks) and divorces the follow-up from the context that motivated it. Reference the spawning bean id in the new bean's body; the PR's `Follow-ups:` line (Step 9) supplies the reverse link.
 
 4. Commit **the code changes plus every bean file you touched — this bean, any rolled-up ancestors, and any follow-up beans filed above — together** in one commit on the branch. Bean state and the code it describes must never drift apart, and the follow-ups a change spawns belong in that change's PR. Follow the repo's commit convention (see the root `CLAUDE.md`): `<area>: <imperative summary>` with a `Bean: <id>` trailer in the body.
 
-## Step 8 — Open a PR and land it
+## Step 9 — Open a PR and land it
 
-Invoking this skill on a bean is the request to land it; the user review in Step 6 is the human gate, so you do not need to ask again before opening the PR.
+Invoking this skill on a bean is the request to land it; the user acceptance in Step 5 and the user code review in Step 7 are the human gates, so you do not need to ask again before opening the PR.
 
 1. Push the branch and open a PR back into `main`. Write a real title and body rather than relying on `--fill`:
 
@@ -125,8 +140,9 @@ Invoking this skill on a bean is the request to land it; the user review in Step
    gh pr create --base main --title "<area>: <summary>" --body "$(cat <<'PRBODY'
    <what changed and why>
 
-   Completes: <this bean id, plus any ancestors rolled up in Step 7>
+   Completes: <this bean id, plus any ancestors rolled up in Step 8>
    Follow-ups: <ids of any deferred follow-up beans, or "none">
+   Acceptance: <approved | declined | skipped (<reason>)>
    PRBODY
    )"
    ```
@@ -146,7 +162,7 @@ Invoking this skill on a bean is the request to land it; the user review in Step
    gh pr view --json state,mergedAt --jq '{state, mergedAt}'
    ```
 
-   A non-zero exit from `--watch` is not a reason to abort — it means a check failed. Identify the failure and return to **Step 4 (Implement)** to fix it; if the fix is non-trivial, run the review loop (Steps 5–6) again before pushing. Prefer amending the existing commit(s) for a CI fix over stacking new "fix CI" commits — the rebase merge replays every commit onto `main`, so keep the history clean (amending a pushed commit needs `git push --force-with-lease`). Then let auto-merge retry. If `--watch` succeeds but `state` is still `OPEN` (auto-merge can lag the checks), wait and re-check until `mergedAt` is set. Never force the merge past a red check.
+   A non-zero exit from `--watch` is not a reason to abort — it means a check failed. Identify the failure and return to **Step 4 (Implement)** to fix it; if the fix is non-trivial, run the review loop (Steps 5–7, Step 5 only if the fix changes rendering) again before pushing. Prefer amending the existing commit(s) for a CI fix over stacking new "fix CI" commits — the rebase merge replays every commit onto `main`, so keep the history clean (amending a pushed commit needs `git push --force-with-lease`). Then let auto-merge retry. If `--watch` succeeds but `state` is still `OPEN` (auto-merge can lag the checks), wait and re-check until `mergedAt` is set. Never force the merge past a red check.
 
 4. Once merged, return to `main` and sync. `--delete-branch` already removed the remote branch; delete the local one too. A rebase-merged branch is replayed with new commit SHAs, so git's safe `-d` would refuse it as "not merged" — use `-D`:
 
@@ -155,4 +171,4 @@ Invoking this skill on a bean is the request to land it; the user review in Step
    git branch -D <branch>
    ```
 
-The `Follow-ups:` line lists the beans you filed in Step 7 for deferred work — filed *before* the commit so their files ride in this PR, keeping a change and the follow-ups it spawns as one logical group. If a follow-up only becomes apparent after landing, file it then and link it in a PR comment.
+The `Follow-ups:` line lists the beans you filed in Step 8 for deferred work — filed *before* the commit so their files ride in this PR, keeping a change and the follow-ups it spawns as one logical group. If a follow-up only becomes apparent after landing, file it then and link it in a PR comment.

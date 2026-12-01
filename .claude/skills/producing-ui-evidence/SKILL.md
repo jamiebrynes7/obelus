@@ -1,6 +1,6 @@
 ---
 name: producing-ui-evidence
-description: Use when you need to see what obelus-app renders — "render the queue window", "screenshot this UI change", "show me the sidebar", or when adding or changing a UI scenario. Renders named scenarios of the real app to PNG headlessly (no window on screen, no OS permissions) and explains how to write a new one.
+description: Use when you need to see what obelus-app renders — "render the queue window", "screenshot this UI change", "show me the sidebar", or when adding or changing a UI scenario. Renders named scenarios of the real app to PNG headlessly (no window on screen, no OS permissions), explains how to write a new one, and how to capture before/after evidence and run the user acceptance pass in plannotator.
 ---
 
 # Producing UI Evidence
@@ -66,3 +66,76 @@ Element queries and interactions find only elements that carry `.role(...)` or `
 `.test_support()` compiles to the element itself without gpui-kit's `test-support` feature, so marking costs nothing in the shipped app. See `crates/obelus-app/src/ui/sidebar.rs` for marked rows and groups.
 
 The example is compiled by `cargo clippy --all-targets` and `cargo test`, so a scenario that no longer builds against the UI fails local validation and CI. Nothing runs the scenarios automatically; render them yourself after changing one.
+
+## Before/after evidence and the acceptance pass
+
+When a bean changes what obelus-app renders, the implementer skills run a user acceptance pass before the subagent reviews. This section is how to produce the evidence for it.
+
+### The evidence directory
+
+Everything for one bean lives under `target/ui-evidence/<bean-id>/`:
+
+```
+target/ui-evidence/<bean-id>/
+├── before/<scenario>.png   # rendered on the unchanged code
+├── after/<scenario>.png    # rendered once the change is done
+└── acceptance.md           # the page shown to the user
+```
+
+Images pair by scenario name: `before/<name>.png` and `after/<name>.png` show the same scenario.
+
+1. **Before**, ahead of changing any code: pick the existing scenarios that show the surface the bean changes, or write new ones against the unchanged code, and render them into `before/`. A scenario for a screen that does not exist yet has no before image.
+2. **After**, once the change is done: render the same scenarios, plus any written for new screens, into `after/`.
+
+```bash
+direnv exec . cargo run -q -p obelus-app --example ui-scenarios -- <scenario>... --out target/ui-evidence/<bean-id>/before
+direnv exec . cargo run -q -p obelus-app --example ui-scenarios -- <scenario>... --out target/ui-evidence/<bean-id>/after
+```
+
+Look at the after renders yourself with the Read tool before showing them to the user; do not hand over a render that plainly fails the bean.
+
+If `before/` is missing at review time, for example because it was never captured, do not check out or rebuild the base revision to recreate it. Show the after images alone and say on the page that the before images are missing.
+
+### The acceptance page
+
+Write `acceptance.md` in the evidence directory. It lists the bean's UI-relevant acceptance criteria first, then one section per scenario with a one-line description of what it shows and a before | after pair, referencing the images by relative path:
+
+```markdown
+# Acceptance: <bean-id> — <bean title>
+
+## Criteria
+
+- <each UI-relevant acceptance criterion from the bean>
+
+## queue-across-groups
+
+Sessions from two repositories, grouped by repository in the sidebar.
+
+| Before | After |
+| --- | --- |
+| ![before](before/queue-across-groups.png) | ![after](after/queue-across-groups.png) |
+
+## <new-scenario>
+
+<what it shows>
+
+New screen, no before.
+
+![after](after/<new-scenario>.png)
+```
+
+When a before image is missing, state "Before missing." in its place and show the after image alone.
+
+### The plannotator loop
+
+```bash
+plannotator annotate --gate --json --title "Acceptance: <bean-id>" target/ui-evidence/<bean-id>/acceptance.md
+```
+
+It blocks until the user decides, so run it with the Bash tool timeout at 1800000 ms (30 minutes). It serves the page from a local HTTP server: if the sandbox refuses the localhost socket, or reports its whole port range exhausted, re-run it with permission to bind a localhost socket. If it still exits non-zero or prints no decision, treat the pass as declined and give the reason in the PR body (`Acceptance: declined (<reason>)`).
+
+On success it prints one JSON object as its last line. Route on its `decision`:
+
+- **`approved`** — continue to the subagent reviews, and record `Acceptance: approved` in the PR body.
+- **`annotated`** — the notes are in `feedback`. A note on an image region names the image by its path relative to the page (e.g. `before/queue-across-groups.png`), so it says which side it is about, with the pixel region (`x y w h`, of 1920×1280) and the note text; read that region of the image to see what it refers to. For each note, summarise it, decide whether it calls for a change, and either make the change or reply with why not. If any code changed, clear `after/`, re-render it, and reopen the page; otherwise reopen it as is. Repeat until approved or dismissed.
+- **any other decision** (the user closed the page without approving) — the user declined the pass. Continue to the subagent reviews, and record `Acceptance: declined` in the PR body.
