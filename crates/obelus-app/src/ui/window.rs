@@ -7,7 +7,7 @@ use obelus_protocol::SessionId;
 
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
-use crate::queue::SessionQueue;
+use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::shown_content::ShownContent;
 use crate::ui::{content, sidebar};
 
@@ -15,6 +15,7 @@ pub struct QueueWindow {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
     open_session: OpenSession<ShownContent>,
+    pending_order: PendingOrder,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
 }
@@ -27,11 +28,16 @@ impl QueueWindow {
             }
             cx.notify();
         });
-        let rerender_on_queue_change = cx.observe(&queue, |_, _, cx| cx.notify());
+        let rerender_on_queue_change = cx.observe(&queue, |this, _, cx| {
+            this.follow_open_session_out_of_pending(cx);
+            cx.notify();
+        });
+        let pending_order = PendingOrder::of(queue.read(cx));
         Self {
             link,
             queue,
             open_session: OpenSession::default(),
+            pending_order,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
         }
@@ -63,6 +69,23 @@ impl QueueWindow {
             })
         })
         .detach();
+    }
+
+    fn follow_open_session_out_of_pending(&mut self, cx: &mut Context<Self>) {
+        let previous = std::mem::replace(
+            &mut self.pending_order,
+            PendingOrder::of(self.queue.read(cx)),
+        );
+        let Some(open) = self.open_session.open_id() else {
+            return;
+        };
+        if !previous.contains(open) || self.pending_order.contains(open) {
+            return;
+        }
+        match previous.replacement_for(open, &self.pending_order).cloned() {
+            Some(next) => self.open(next, cx),
+            None => self.open_session.close(),
+        }
     }
 
     fn retry_unavailable_session(&mut self, cx: &mut Context<Self>) {
@@ -108,6 +131,13 @@ mod tests {
     const DEADLINE: Duration = Duration::from_secs(10);
 
     fn queue_window(daemon: &TestDaemon, cx: &mut TestAppContext) -> WindowHandle<QueueWindow> {
+        queue_window_and_its_queue(daemon, cx).0
+    }
+
+    fn queue_window_and_its_queue(
+        daemon: &TestDaemon,
+        cx: &mut TestAppContext,
+    ) -> (WindowHandle<QueueWindow>, Entity<SessionQueue>) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let queue = cx.new(|_| SessionQueue::default());
@@ -121,7 +151,58 @@ mod tests {
                 )
             })
             .unwrap();
-        cx.add_window(|_, cx| QueueWindow::new(link, queue, cx))
+        let window = cx.add_window(|_, cx| QueueWindow::new(link, queue.clone(), cx));
+        (window, queue)
+    }
+
+    fn file(daemon: &TestDaemon, title: &str) -> SessionId {
+        Client::connect(&daemon.home().socket())
+            .unwrap()
+            .create(annotate_session(title, "/repo"))
+            .unwrap()
+    }
+
+    fn keep_pending_only(
+        queue: &Entity<SessionQueue>,
+        daemon: &TestDaemon,
+        staying: &[&SessionId],
+        cx: &mut TestAppContext,
+    ) {
+        let still_pending: Vec<_> = Client::connect(&daemon.home().socket())
+            .unwrap()
+            .list()
+            .unwrap()
+            .into_iter()
+            .filter(|session| staying.contains(&&session.metadata.id))
+            .collect();
+        queue.update(cx, |queue, cx| {
+            queue.replace(still_pending);
+            cx.notify();
+        });
+    }
+
+    fn open_and_show(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &SessionId) {
+        window
+            .update(cx, |window, _, cx| window.open(id.clone(), cx))
+            .unwrap();
+        wait_for(
+            cx,
+            window,
+            "the session is shown",
+            |open| matches!(open, OpenSession::Showing { id: shown, .. } if shown == id),
+        );
+    }
+
+    fn wait_until_listed(cx: &mut TestAppContext, queue: &Entity<SessionQueue>, count: usize) {
+        let give_up_at = Instant::now() + DEADLINE;
+        while queue.read_with(cx, |queue, _| queue.pending_count()) < count {
+            assert!(
+                Instant::now() < give_up_at,
+                "timed out waiting for {count} pending sessions"
+            );
+            thread::sleep(RECONNECT_INTERVAL);
+            cx.run_until_parked();
+        }
     }
 
     fn wait_for(
@@ -178,5 +259,76 @@ mod tests {
                 OpenSession::Nothing | OpenSession::Loading { .. } => false,
             },
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_next_pending_session_opens_when_the_open_one_stops_pending(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let staying = file(&daemon, "Staying");
+        let leaving = file(&daemon, "Leaving");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &leaving);
+
+        keep_pending_only(&queue, &daemon, &[&staying], cx);
+
+        wait_for(
+            cx,
+            window,
+            "the staying session is shown",
+            |open| matches!(open, OpenSession::Showing { id, .. } if *id == staying),
+        );
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_open_once_the_last_pending_session_stops_pending(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let leaving = file(&daemon, "Leaving");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &leaving);
+
+        keep_pending_only(&queue, &daemon, &[], cx);
+
+        wait_for(cx, window, "nothing is open", |open| {
+            matches!(open, OpenSession::Nothing)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_open_session_stays_open_while_others_stop_pending(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        file(&daemon, "Leaving");
+        let staying = file(&daemon, "Staying");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &staying);
+
+        keep_pending_only(&queue, &daemon, &[&staying], cx);
+        cx.run_until_parked();
+
+        let open = window
+            .read_with(cx, |window, _| window.open_session.open_id().cloned())
+            .unwrap();
+        assert_eq!(open, Some(staying));
+    }
+
+    #[gpui_kit::test]
+    fn a_session_that_was_never_pending_stays_open_as_the_queue_changes(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let never_pending = file(&daemon, "Never pending");
+        let leaving = file(&daemon, "Leaving");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        keep_pending_only(&queue, &daemon, &[&leaving], cx);
+        open_and_show(cx, window, &never_pending);
+
+        keep_pending_only(&queue, &daemon, &[], cx);
+        cx.run_until_parked();
+
+        let open = window
+            .read_with(cx, |window, _| window.open_session.open_id().cloned())
+            .unwrap();
+        assert_eq!(open, Some(never_pending));
     }
 }
