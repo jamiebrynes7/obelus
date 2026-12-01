@@ -33,6 +33,10 @@ impl SessionQueue {
         self.pending().next().is_some()
     }
 
+    pub fn pending_count(&self) -> usize {
+        self.pending().count()
+    }
+
     pub fn pending_groups(&self) -> Vec<SessionGroup<'_>> {
         let mut by_group: BTreeMap<&Path, Vec<&SessionSummary>> = BTreeMap::new();
         for session in self.pending() {
@@ -127,6 +131,30 @@ mod tests {
     }
 
     #[test]
+    fn counts_every_pending_session_across_groups() {
+        let queue = queue_of([
+            session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
+            session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z"),
+            session("ob-aaaaa2", "/a", "2026-11-29T12:00:00Z"),
+        ]);
+
+        assert_eq!(queue.pending_count(), 3);
+    }
+
+    #[test]
+    fn a_created_session_raises_the_count_once_however_often_it_is_recorded() {
+        let filed = session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z");
+        let mut queue = queue_of([]);
+
+        queue.record(Event::Created {
+            session: filed.clone(),
+        });
+        queue.record(Event::Created { session: filed });
+
+        assert_eq!(queue.pending_count(), 1);
+    }
+
+    #[test]
     fn ties_break_by_id_within_a_group_and_by_path_across_groups() {
         let queue = queue_of([
             session("ob-zzzzzz", "/b", "2026-11-29T10:00:00Z"),
@@ -178,6 +206,7 @@ mod tests {
         let queue = queue_of([]);
 
         assert!(!queue.has_pending());
+        assert_eq!(queue.pending_count(), 0);
         assert_eq!(queue.pending_groups(), []);
     }
 

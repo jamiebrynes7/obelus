@@ -25,6 +25,10 @@ fn main() -> ExitCode {
         if let Err(error) = obelus_app::start(&config, cx) {
             tracing::error!(%error, "failed to open the queue window");
             cx.quit();
+            return;
+        }
+        if let Err(error) = obelus_app::follow_pending_count_in_dock(cx) {
+            tracing::error!(%error, "failed to follow the pending count in the dock");
         }
     });
     ExitCode::SUCCESS
