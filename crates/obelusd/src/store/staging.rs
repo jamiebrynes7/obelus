@@ -1,3 +1,4 @@
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,13 @@ pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<(
     result
 }
 
+const STAGING_PREFIX: &str = ".staging-";
+
+pub fn is_staging_entry(name: &OsStr) -> bool {
+    name.as_encoded_bytes()
+        .starts_with(STAGING_PREFIX.as_bytes())
+}
+
 fn staging_path(target: &Path) -> io::Result<PathBuf> {
     let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
         return Err(io::Error::new(
@@ -30,7 +38,7 @@ fn staging_path(target: &Path) -> io::Result<PathBuf> {
             format!("{} has no parent directory", target.display()),
         ));
     };
-    let mut staging_name = std::ffi::OsString::from(".staging-");
+    let mut staging_name = OsString::from(STAGING_PREFIX);
     staging_name.push(name);
     Ok(parent.join(staging_name))
 }
@@ -217,5 +225,14 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&target).unwrap(), b"first");
         assert!(!parent.path().join(".staging-decision.json").exists());
+    }
+
+    #[test]
+    fn recognises_the_staging_name_of_a_target_and_nothing_else() {
+        let target = Path::new("/sessions/ob-abc123");
+        let staging = staging_path(target).unwrap();
+
+        assert!(is_staging_entry(staging.file_name().unwrap()));
+        assert!(!is_staging_entry(target.file_name().unwrap()));
     }
 }

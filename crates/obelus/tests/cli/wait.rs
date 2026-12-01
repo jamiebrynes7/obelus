@@ -58,19 +58,22 @@ fn timed_wait(daemon: &TestDaemon, args: &[&str]) -> (Output, Duration) {
 }
 
 fn released_by_a_decision(daemon: &TestDaemon, args: &[&str]) {
-    let id = file(daemon);
-    let mut waiting = spawn_wait(daemon, &id, args);
+    released_by_a_decision_on(daemon, &file(daemon), args);
+}
+
+fn released_by_a_decision_on(daemon: &TestDaemon, id: &SessionId, args: &[&str]) {
+    let mut waiting = spawn_wait(daemon, id, args);
     thread::sleep(LONGER_THAN_A_POLL);
     assert!(
         waiting.try_wait().unwrap().is_none(),
         "wait returned before a decision"
     );
 
-    decide(daemon, &id);
+    decide(daemon, id);
     let output = output_within(waiting, RELEASE_DEADLINE);
 
     assert!(output.status.success(), "{}", stderr(&output));
-    assert_eq!(stdout_json(&output), decision_json(&id));
+    assert_eq!(stdout_json(&output), decision_json(id));
 }
 
 fn output_within(mut waiting: Child, deadline: Duration) -> Output {
@@ -78,7 +81,7 @@ fn output_within(mut waiting: Child, deadline: Duration) -> Output {
     while waiting.try_wait().unwrap().is_none() {
         if Instant::now() >= give_up_at {
             waiting.kill().unwrap();
-            panic!("wait was not released within {deadline:?} of the decision");
+            panic!("wait did not exit within {deadline:?}");
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -199,4 +202,41 @@ fn waiting_with_no_daemon_running_exits_two() {
         "{}",
         stderr(&output)
     );
+}
+
+#[test]
+fn pending_and_decided_sessions_survive_a_daemon_restart() {
+    let mut daemon = TestDaemon::start();
+    let pending = file(&daemon);
+    let decided = file(&daemon);
+    decide(&daemon, &decided);
+
+    daemon.restart();
+
+    let (output, elapsed) = timed_wait(&daemon, &[decided.as_str()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout_json(&output), decision_json(&decided));
+    assert!(elapsed < SOONER_THAN_A_POLL, "took {elapsed:?}");
+    let (output, _) = timed_wait(&daemon, &[pending.as_str(), "--timeout", "0"]);
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert_eq!(
+        stdout_json(&output),
+        json!({"id": pending.as_str(), "status": "pending"})
+    );
+}
+
+#[test]
+fn a_wait_open_when_the_daemon_dies_exits_two_and_a_rerun_after_restart_collects_the_decision() {
+    let mut daemon = TestDaemon::start();
+    let id = file(&daemon);
+    let waiting = spawn_wait(&daemon, &id, &[]);
+    thread::sleep(LONGER_THAN_A_POLL);
+
+    daemon.stop();
+    let output = output_within(waiting, RELEASE_DEADLINE);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    daemon.restart();
+    released_by_a_decision_on(&daemon, &id, &[]);
 }
