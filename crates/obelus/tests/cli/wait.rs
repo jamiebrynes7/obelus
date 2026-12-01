@@ -1,0 +1,202 @@
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use obelus_protocol::SessionId;
+use obelus_protocol::test_support::{annotate_session, review_decision};
+use serde_json::{Value, json};
+
+use crate::support::{TestDaemon, TestDaemonExt, obelus, stderr};
+
+const LONGER_THAN_A_POLL: Duration = Duration::from_millis(1500);
+const SOONER_THAN_A_POLL: Duration = Duration::from_millis(900);
+const RELEASE_DEADLINE: Duration = Duration::from_secs(10);
+const DECIDED_AT: &str = "2027-03-04T05:06:07Z";
+
+fn file(daemon: &TestDaemon) -> SessionId {
+    daemon
+        .client()
+        .create(annotate_session("Spec", "/repo"))
+        .unwrap()
+}
+
+fn decide(daemon: &TestDaemon, id: &SessionId) {
+    daemon.clock().set(DECIDED_AT.parse().unwrap());
+    daemon
+        .client()
+        .decide(id.clone(), review_decision(DECIDED_AT).ruling)
+        .unwrap();
+}
+
+fn decision_json(id: &SessionId) -> Value {
+    json!({
+        "id": id.as_str(),
+        "decision": "changes_requested",
+        "decided_at": DECIDED_AT,
+        "comment": "close, but not yet",
+        "annotations": [{
+            "file": "src/lib.rs",
+            "side": "new",
+            "lines": [12, 18],
+            "quote": "fn main() {}",
+            "comment": "what to change",
+        }],
+    })
+}
+
+fn stdout_json(output: &Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn timed_wait(daemon: &TestDaemon, args: &[&str]) -> (Output, Duration) {
+    let workdir = tempfile::tempdir().unwrap();
+    let mut wait_args = vec!["wait"];
+    wait_args.extend_from_slice(args);
+    let started = Instant::now();
+    let output = obelus(daemon.root(), workdir.path(), &wait_args);
+    (output, started.elapsed())
+}
+
+fn released_by_a_decision(daemon: &TestDaemon, args: &[&str]) {
+    let id = file(daemon);
+    let mut waiting = spawn_wait(daemon, &id, args);
+    thread::sleep(LONGER_THAN_A_POLL);
+    assert!(
+        waiting.try_wait().unwrap().is_none(),
+        "wait returned before a decision"
+    );
+
+    decide(daemon, &id);
+    let output = output_within(waiting, RELEASE_DEADLINE);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout_json(&output), decision_json(&id));
+}
+
+fn output_within(mut waiting: Child, deadline: Duration) -> Output {
+    let give_up_at = Instant::now() + deadline;
+    while waiting.try_wait().unwrap().is_none() {
+        if Instant::now() >= give_up_at {
+            waiting.kill().unwrap();
+            panic!("wait was not released within {deadline:?} of the decision");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    waiting.wait_with_output().unwrap()
+}
+
+fn spawn_wait(daemon: &TestDaemon, id: &SessionId, args: &[&str]) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_obelus"))
+        .arg("wait")
+        .arg(id.as_str())
+        .args(args)
+        .env("OBELUS_HOME", daemon.root())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn a_blocked_wait_is_released_by_a_decision_and_prints_it() {
+    released_by_a_decision(&TestDaemon::start(), &[]);
+}
+
+#[test]
+fn a_decision_that_arrives_before_the_timeout_releases_the_wait() {
+    released_by_a_decision(&TestDaemon::start(), &["--timeout", "30s"]);
+}
+
+#[test]
+fn waiting_on_a_decided_session_returns_the_same_decision_at_once_every_time() {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon);
+    decide(&daemon, &id);
+
+    let runs = [
+        timed_wait(&daemon, &[id.as_str()]),
+        timed_wait(&daemon, &[id.as_str()]),
+    ];
+
+    for (output, elapsed) in runs {
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout_json(&output), decision_json(&id));
+        assert!(elapsed < SOONER_THAN_A_POLL, "took {elapsed:?}");
+    }
+}
+
+#[test]
+fn a_zero_timeout_asks_once_and_reports_pending() {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon);
+
+    let (output, elapsed) = timed_wait(&daemon, &[id.as_str(), "--timeout", "0"]);
+
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert_eq!(
+        stdout_json(&output),
+        json!({"id": id.as_str(), "status": "pending"})
+    );
+    assert!(elapsed < SOONER_THAN_A_POLL, "took {elapsed:?}");
+}
+
+#[test]
+fn a_timeout_that_passes_first_reports_pending_after_it() {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon);
+    let timeout = Duration::from_millis(1200);
+
+    let (output, elapsed) = timed_wait(&daemon, &[id.as_str(), "--timeout", "1200ms"]);
+
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    assert_eq!(
+        stdout_json(&output),
+        json!({"id": id.as_str(), "status": "pending"})
+    );
+    assert!(elapsed >= timeout, "took {elapsed:?}");
+}
+
+#[test]
+fn an_unknown_session_exits_two() {
+    let daemon = TestDaemon::start();
+
+    let (output, _) = timed_wait(&daemon, &["ob-zzzzzz"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(
+        stderr(&output).contains("unknown session ob-zzzzzz"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_malformed_id_is_a_usage_error() {
+    let daemon = TestDaemon::start();
+
+    let (output, _) = timed_wait(&daemon, &["../etc"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("invalid session id"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn waiting_with_no_daemon_running_exits_two() {
+    let mut daemon = TestDaemon::start();
+    let id = file(&daemon);
+    daemon.stop();
+
+    let (output, _) = timed_wait(&daemon, &[id.as_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("obelusd is not running"),
+        "{}",
+        stderr(&output)
+    );
+}

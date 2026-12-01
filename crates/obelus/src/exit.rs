@@ -5,6 +5,7 @@ pub enum Exit {
     Success,
     Usage,
     Daemon,
+    TimedOut,
 }
 
 impl Exit {
@@ -13,6 +14,7 @@ impl Exit {
             Self::Success => 0,
             Self::Usage => 1,
             Self::Daemon => 2,
+            Self::TimedOut => 3,
         }
     }
 }
@@ -32,12 +34,13 @@ mod tests {
             Exit::Success => 0,
             Exit::Usage => 1,
             Exit::Daemon => 2,
+            Exit::TimedOut => 3,
         }
     }
 
     #[test]
     fn exits_map_to_the_codes_the_spec_assigns() {
-        for exit in [Exit::Success, Exit::Usage, Exit::Daemon] {
+        for exit in [Exit::Success, Exit::Usage, Exit::Daemon, Exit::TimedOut] {
             assert_eq!(exit.code(), spec_code(exit), "{exit:?}");
         }
     }
