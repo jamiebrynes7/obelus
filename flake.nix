@@ -79,6 +79,7 @@
           commonArgs
           // {
             inherit cargoArtifacts;
+            doInstallCargoArtifacts = false;
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           }
         );
@@ -86,6 +87,7 @@
           commonArgs
           // {
             inherit cargoArtifacts;
+            doInstallCargoArtifacts = false;
             nativeBuildInputs = [ pkgs.git ];
           }
         );
