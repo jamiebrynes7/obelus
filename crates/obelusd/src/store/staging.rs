@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, DirEntry, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -26,9 +26,59 @@ pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<(
 
 const STAGING_PREFIX: &str = ".staging-";
 
-pub fn is_staging_entry(name: &OsStr) -> bool {
+fn is_staging_entry(name: &OsStr) -> bool {
     name.as_encoded_bytes()
         .starts_with(STAGING_PREFIX.as_bytes())
+}
+
+pub struct StrayStaging(DirEntry);
+
+impl StrayStaging {
+    pub fn recognise(entry: DirEntry) -> Result<Self, DirEntry> {
+        if is_staging_entry(&entry.file_name()) {
+            Ok(Self(entry))
+        } else {
+            Err(entry)
+        }
+    }
+
+    pub fn discard(self) {
+        let path = self.0.path();
+        match self.0.file_type() {
+            Ok(file_type) if file_type.is_dir() => discard_staging(&path),
+            Ok(_) => discard_staged_file(&path),
+            Err(error) => tracing::warn!(
+                staging = %path.display(),
+                %error,
+                "failed to inspect stray staging"
+            ),
+        }
+    }
+}
+
+pub fn discard_stray_staging_in(dir: &Path) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(
+                dir = %dir.display(),
+                %error,
+                "failed to look for stray staging"
+            );
+            return;
+        }
+    };
+    for entry in entries {
+        match entry.map(StrayStaging::recognise) {
+            Ok(Ok(stray)) => stray.discard(),
+            Ok(Err(_)) => {}
+            Err(error) => tracing::warn!(
+                dir = %dir.display(),
+                %error,
+                "failed to read an entry while looking for stray staging"
+            ),
+        }
+    }
 }
 
 fn staging_path(target: &Path) -> io::Result<PathBuf> {
@@ -225,6 +275,26 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&target).unwrap(), b"first");
         assert!(!parent.path().join(".staging-decision.json").exists());
+    }
+
+    #[test]
+    fn discarding_stray_staging_entries_removes_staged_directories_and_files_only() {
+        let parent = tempfile::tempdir().unwrap();
+        let staged_dir = parent.path().join(".staging-ob-abc123");
+        fs::create_dir(&staged_dir).unwrap();
+        fs::write(staged_dir.join("half-written"), b"x").unwrap();
+        fs::write(parent.path().join(".staging-decision.json"), b"half").unwrap();
+        fs::create_dir(parent.path().join("ob-def456")).unwrap();
+        fs::write(parent.path().join("decision.json"), b"{}").unwrap();
+
+        discard_stray_staging_in(parent.path());
+
+        let mut entries: Vec<_> = fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        entries.sort();
+        assert_eq!(entries, ["decision.json", "ob-def456"]);
     }
 
     #[test]

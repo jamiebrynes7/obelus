@@ -70,10 +70,11 @@ impl Daemon {
             },
             AcquireError::Io { path, source } => StartError::Lock { path, source },
         })?;
-        let store = Store::open(home.root()).map_err(|source| StartError::OpenStore {
-            root: home.root().to_path_buf(),
-            source,
-        })?;
+        let store =
+            Store::open(home.root(), &instance).map_err(|source| StartError::OpenStore {
+                root: home.root().to_path_buf(),
+                source,
+            })?;
         let queue = Arc::new(Queue::new(store, clock));
         notifier.subscribe_to(queue.events());
         let listener = replace_stale_socket_and_bind(&instance, home.socket())?;

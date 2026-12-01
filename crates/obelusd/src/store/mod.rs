@@ -14,12 +14,14 @@ mod loading;
 mod records;
 mod staging;
 
+use crate::instance_lock::InstanceLock;
 use crate::owner_only_dir::create_owner_only_dir;
 use decision_record::DecisionRecord;
 use loading::{CorruptSession, read_decision, read_session_metadata};
 use records::SessionRecord;
 use staging::{
-    StagedFile, is_staging_entry, write_directory_atomically, write_new_file_atomically,
+    StagedFile, StrayStaging, discard_stray_staging_in, write_directory_atomically,
+    write_new_file_atomically,
 };
 
 const SESSIONS_DIR_NAME: &str = "sessions";
@@ -74,15 +76,29 @@ pub enum StoreError {
 }
 
 impl Store {
-    pub fn open(root: &Path) -> io::Result<Self> {
+    pub fn open(root: &Path, _held: &InstanceLock) -> io::Result<Self> {
         let sessions_dir = sessions_dir(root);
         create_owner_only_dir(&sessions_dir)?;
         let mut index = BTreeMap::new();
         for entry in fs::read_dir(&sessions_dir)? {
-            let entry = entry?;
-            if is_staging_entry(&entry.file_name()) {
-                continue;
-            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    tracing::warn!(
+                        sessions = %sessions_dir.display(),
+                        %error,
+                        "skipping an unreadable entry in the sessions directory"
+                    );
+                    continue;
+                }
+            };
+            let entry = match StrayStaging::recognise(entry) {
+                Ok(stray) => {
+                    stray.discard();
+                    continue;
+                }
+                Err(entry) => entry,
+            };
             let Some(id) = stored_session_id(&entry.file_name()) else {
                 tracing::warn!(
                     entry = %entry.path().display(),
@@ -92,6 +108,7 @@ impl Store {
             };
             match load_indexed_session(&entry.path(), &id) {
                 Ok(indexed) => {
+                    discard_stray_staging_in(&entry.path());
                     index.insert(id, indexed);
                 }
                 Err(error) => tracing::warn!(
@@ -252,6 +269,10 @@ mod tests {
 
     use super::*;
 
+    fn open_store(root: &Path) -> Store {
+        Store::open(root, &InstanceLock::acquire(root).unwrap()).unwrap()
+    }
+
     fn at(timestamp: &str) -> Timestamp {
         timestamp.parse().unwrap()
     }
@@ -259,7 +280,7 @@ mod tests {
     #[test]
     fn create_writes_metadata_and_content_into_the_session_directory() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
 
         let metadata = store
             .create(
@@ -283,7 +304,7 @@ mod tests {
     #[test]
     fn create_writes_a_review_snapshot_as_a_patch() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
 
         let metadata = store
             .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
@@ -301,7 +322,7 @@ mod tests {
     #[test]
     fn get_returns_the_snapshot_that_was_filed() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let metadata = store
             .create(
                 annotate_session("Spec", "/repo"),
@@ -318,7 +339,7 @@ mod tests {
     #[test]
     fn get_of_an_unknown_id_is_an_unknown_session() {
         let root = tempfile::tempdir().unwrap();
-        let store = Store::open(root.path()).unwrap();
+        let store = open_store(root.path());
         let unknown = session_id("ob-zzzzzz");
 
         assert!(matches!(
@@ -340,7 +361,7 @@ mod tests {
     #[test]
     fn a_filed_session_is_pending_until_decided() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let id = filed(&mut store);
 
         assert_eq!(store.decision(&id).unwrap(), None);
@@ -349,7 +370,7 @@ mod tests {
     #[test]
     fn decide_writes_the_decision_beside_the_session_and_answers_with_it() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let id = filed(&mut store);
         let expected = review_decision("2026-11-29T12:00:00Z");
 
@@ -365,7 +386,7 @@ mod tests {
     #[test]
     fn a_second_decision_is_refused_and_the_first_stands() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let id = filed(&mut store);
         let first = review_decision("2026-11-29T12:00:00Z");
         store
@@ -386,7 +407,7 @@ mod tests {
     #[test]
     fn deciding_or_asking_after_an_unknown_session_is_refused() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let unknown = session_id("ob-zzzzzz");
         let decision = review_decision("2026-11-29T12:00:00Z");
 
@@ -403,7 +424,7 @@ mod tests {
     #[test]
     fn list_is_newest_first_with_distinct_ids() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let older = store
             .create(
                 annotate_session("Older", "/repo"),
@@ -424,7 +445,7 @@ mod tests {
     #[test]
     fn reopening_reloads_pending_and_decided_sessions_from_disk() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let pending = filed(&mut store);
         let decided = filed(&mut store);
         let decision = review_decision("2026-11-29T12:00:00Z");
@@ -434,7 +455,7 @@ mod tests {
         let listed = store.list();
         drop(store);
 
-        let reopened = Store::open(root.path()).unwrap();
+        let reopened = open_store(root.path());
 
         assert_eq!(reopened.list(), listed);
         assert_eq!(reopened.decision(&pending).unwrap(), None);
@@ -445,16 +466,14 @@ mod tests {
     #[test]
     fn reopening_skips_entries_it_cannot_read_and_leaves_them_on_disk() {
         let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
+        let mut store = open_store(root.path());
         let readable = filed(&mut store);
         let moved = filed(&mut store);
         drop(store);
         let misplaced = session_dir(root.path(), &session_id("ob-zzzzzz"));
         fs::rename(session_dir(root.path(), &moved), &misplaced).unwrap();
-        let stray = sessions_dir(root.path()).join(".staging-ob-yyyyyy");
-        fs::create_dir(&stray).unwrap();
 
-        let reopened = Store::open(root.path()).unwrap();
+        let reopened = open_store(root.path());
 
         assert_eq!(
             reopened
@@ -465,6 +484,61 @@ mod tests {
             [readable]
         );
         assert!(misplaced.exists());
-        assert!(stray.exists());
+    }
+
+    #[test]
+    fn reopening_removes_stray_staging_beside_sessions_and_inside_loaded_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let interrupted = filed(&mut store);
+        drop(store);
+        let stray_session = sessions_dir(root.path()).join(".staging-ob-yyyyyy");
+        fs::create_dir(&stray_session).unwrap();
+        fs::write(stray_session.join("session.json"), b"{").unwrap();
+        let stray_decision = session_dir(root.path(), &interrupted).join(".staging-decision.json");
+        fs::write(&stray_decision, b"{").unwrap();
+
+        let reopened = open_store(root.path());
+
+        assert!(!stray_session.exists());
+        assert!(!stray_decision.exists());
+        assert_eq!(reopened.decision(&interrupted).unwrap(), None);
+    }
+
+    #[test]
+    fn reopening_leaves_a_corrupt_session_exactly_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let corrupt = filed(&mut store);
+        drop(store);
+        let dir = session_dir(root.path(), &corrupt);
+        fs::write(dir.join("session.json"), b"not json").unwrap();
+        fs::write(dir.join(".staging-decision.json"), b"{").unwrap();
+
+        let reopened = open_store(root.path());
+
+        assert!(reopened.list().is_empty());
+        assert!(dir.join(".staging-decision.json").exists());
+        assert_eq!(fs::read(dir.join("session.json")).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn reopening_skips_a_session_whose_decision_is_corrupt_rather_than_reopening_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let decided = filed(&mut store);
+        drop(store);
+        fs::write(
+            session_dir(root.path(), &decided).join("decision.json"),
+            b"not json",
+        )
+        .unwrap();
+
+        let reopened = open_store(root.path());
+
+        assert!(matches!(
+            reopened.decision(&decided),
+            Err(StoreError::UnknownSession(_))
+        ));
     }
 }
