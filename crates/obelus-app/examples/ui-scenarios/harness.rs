@@ -1,0 +1,86 @@
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::Context as _;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
+use obelus_app::Config;
+use obelus_client::Client;
+use obelus_protocol::{NewSession, SessionId};
+use obelusd::test_support::TestDaemon;
+
+const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
+const UI_DEADLINE: Duration = Duration::from_secs(10);
+const UI_POLL: Duration = Duration::from_millis(10);
+
+pub struct Harness {
+    cx: HeadlessAppContext,
+    window: AnyWindowHandle,
+    daemon: TestDaemon,
+}
+
+impl Harness {
+    pub fn start(text_system: Arc<dyn PlatformTextSystem>) -> anyhow::Result<Self> {
+        let daemon = TestDaemon::start();
+        let mut cx = HeadlessAppContext::with_platform(
+            text_system,
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.allow_parking();
+        let config = Config {
+            home: daemon.home(),
+            reconnect_interval: RECONNECT_INTERVAL,
+        };
+        let window = cx
+            .update(|cx| obelus_app::start(&config, cx))
+            .context("failed to start the app")?;
+        Ok(Self { cx, window, daemon })
+    }
+
+    pub fn file(&self, session: NewSession) -> anyhow::Result<SessionId> {
+        Client::connect(&self.daemon.home().socket())
+            .and_then(|mut client| client.create(session))
+            .context("failed to file a session into the scenario daemon")
+    }
+
+    pub fn update_window<R>(
+        &mut self,
+        update: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> anyhow::Result<R> {
+        self.cx
+            .update_window(self.window, |_, window, cx| update(window, cx))
+    }
+
+    pub fn wait_until(
+        &mut self,
+        what: &str,
+        mut condition: impl FnMut(&mut Window, &mut App) -> bool,
+    ) -> anyhow::Result<()> {
+        let give_up_at = Instant::now() + UI_DEADLINE;
+        loop {
+            self.cx.run_until_parked();
+            let met = self.update_window(|window, cx| {
+                window.render_frame(cx);
+                condition(window, cx)
+            })?;
+            if met {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                Instant::now() < give_up_at,
+                "timed out waiting until {what}"
+            );
+            thread::sleep(UI_POLL);
+        }
+    }
+
+    pub fn capture_last_frame(mut self, png: &Path) -> anyhow::Result<()> {
+        self.cx
+            .capture_screenshot(self.window)?
+            .save(png)
+            .with_context(|| format!("failed to write {}", png.display()))
+    }
+}
