@@ -1,11 +1,12 @@
 use anyhow::anyhow;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, WindowBounds, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, WindowBounds,
+    WindowOptions, px, size,
 };
 
 use crate::config::Config;
 use crate::daemon::Link;
+use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
 use crate::ui::QueueWindow;
 
@@ -13,6 +14,7 @@ struct ObelusApp {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
     window: Option<AnyWindowHandle>,
+    dock_follows_pending_count: Option<Subscription>,
 }
 
 impl Global for ObelusApp {}
@@ -30,8 +32,22 @@ pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
         link,
         queue,
         window: None,
+        dock_follows_pending_count: None,
     });
     show_queue_window(cx)
+}
+
+pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
+    let queue = cx
+        .try_global::<ObelusApp>()
+        .ok_or_else(|| anyhow!("the dock badge was requested before the app started"))?
+        .queue
+        .clone();
+    let dock = AppKitDock::on_main_thread()
+        .ok_or_else(|| anyhow!("the dock badge can only be followed from the main thread"))?;
+    let following = dock::follow_pending_count(&queue, dock, cx);
+    cx.global_mut::<ObelusApp>().dock_follows_pending_count = Some(following);
+    Ok(())
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {

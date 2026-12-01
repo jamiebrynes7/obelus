@@ -175,6 +175,8 @@ mod tests {
     use obelus_protocol::test_support::{annotate_filing, summary};
 
     use super::*;
+    use crate::dock::follow_pending_count;
+    use crate::dock::recorded_dock::{RecordedDock, badges};
 
     fn session(id: &str) -> SessionSummary {
         summary(
@@ -247,5 +249,34 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(queued_ids(&queue, cx), ["ob-aaaaa1"]);
+    }
+
+    #[gpui_kit::test]
+    fn the_dock_badge_follows_the_pending_count_through_snapshots_and_created_sessions(
+        cx: &mut TestAppContext,
+    ) {
+        let queue = cx.new(|_| SessionQueue::default());
+        let dock = RecordedDock::default();
+        let _following = cx.update(|cx| follow_pending_count(&queue, dock.clone(), cx));
+        let (updates, received) = mpsc::unbounded();
+        let _link = cx.new(|cx| Link::relay(PathBuf::new(), received, queue.clone(), cx));
+
+        for update in [
+            LinkUpdate::Subscribed(vec![session("ob-aaaaa1")]),
+            LinkUpdate::Received(Event::Created {
+                session: session("ob-bbbbb1"),
+            }),
+            LinkUpdate::Subscribed(vec![session("ob-ccccc1")]),
+            LinkUpdate::Subscribed(vec![session("ob-ddddd1")]),
+            LinkUpdate::Subscribed(Vec::new()),
+        ] {
+            updates.unbounded_send(update).unwrap();
+            cx.run_until_parked();
+        }
+
+        assert_eq!(
+            dock.shown(),
+            badges(&[None, Some("1"), Some("2"), Some("1"), None])
+        );
     }
 }
