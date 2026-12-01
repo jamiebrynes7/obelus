@@ -63,6 +63,10 @@ impl<Content> OpenSession<Content> {
         true
     }
 
+    pub fn close(&mut self) {
+        *self = Self::Nothing;
+    }
+
     pub fn resolve(&mut self, id: &SessionId, loaded: Result<Content, String>) {
         if !self.is_loading(id) {
             return;
@@ -207,6 +211,15 @@ mod tests {
         let mut loading: OpenSession<SessionContent> = OpenSession::default();
         let _ = loading.open(session_id("ob-aaaaa1"));
         assert!(!loading.open(session_id("ob-aaaaa1")));
+    }
+
+    #[test]
+    fn closing_the_open_session_shows_nothing() {
+        let mut open_session = showing("ob-aaaaa1", "# A\n");
+
+        open_session.close();
+
+        assert_eq!(open_session, OpenSession::Nothing);
     }
 
     #[test]

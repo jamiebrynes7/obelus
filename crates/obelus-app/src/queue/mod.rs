@@ -4,6 +4,10 @@ use std::path::Path;
 
 use obelus_protocol::{Event, SessionId, SessionSummary};
 
+mod pending_order;
+
+pub use pending_order::PendingOrder;
+
 #[derive(Debug, Default)]
 pub struct SessionQueue {
     by_id: BTreeMap<SessionId, SessionSummary>,
