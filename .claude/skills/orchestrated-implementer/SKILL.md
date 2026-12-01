@@ -59,6 +59,8 @@ The orchestrator cut this workspace from `origin/main` onto a branch named for t
 
 **Load the `coding-effectively` skill before writing any code** — invoke it via the Skill tool, do not merely recall it. This holds even when a bean spells out the code to write: a well-specified bean reads like transcription, which is precisely when the standards get skipped, and the judgment calls it does not cover (a missing bound, a test that cannot fail, a name that fights the surrounding code) are the ones that reach review.
 
+**If your subtree will change what obelus-app renders** — layout, styling, content, or a new or changed state — capture the `before` evidence now, before changing any code: pick or write the UI scenarios that show the change and render them into `target/ui-evidence/<dispatched-bean-id>/before/`, as the **producing-ui-evidence** skill describes. Once code has changed there is no clean base left to render from.
+
 Then follow each bean's plan and the repo's conventions (see the root and nearest `CLAUDE.md`). Work the child tasks in order, checking off todo items as you complete them:
 
 ```bash
@@ -71,7 +73,20 @@ Validate the way the repo expects: run the local validation command from the roo
 
 Do not move on with failing checks.
 
-## Step 5 — Subagent review
+## Step 5 — User acceptance (when rendering changes)
+
+Run this step only when the change alters what obelus-app renders: layout, styling, content, or new or changed states. Otherwise skip it, and record the skip and its reason in the PR body's `Acceptance:` line (e.g. `skipped (no rendering change)`).
+
+The user accepts the rendered change before anyone reviews the code. Follow the **producing-ui-evidence** skill's "Before/after evidence and the acceptance pass" section, keyed by the dispatched bean id:
+
+1. Render the scenarios captured in Step 4, plus any written for new screens, into `after/`. If the rendering change was not foreseen and nothing was captured, pick the scenarios now and follow the skill's rule for a missing `before/`.
+2. Write the acceptance page from the UI-relevant acceptance criteria of every bean in your subtree.
+3. Run the plannotator loop and route on its decision:
+   - **approved** — continue to Step 6; the PR body records `Acceptance: approved`.
+   - **annotated** — address every note, re-render `after/`, and reopen the page, as the skill describes. Repeat until approved or dismissed.
+   - **dismissed** (any other decision) — continue to Step 6; the PR body records `Acceptance: declined`.
+
+## Step 6 — Subagent review
 
 Hand the change to fresh subagents rather than reviewing your own work — a second context catches what the implementing one rationalizes away. Two read-only passes, dispatched **in this order**:
 
@@ -86,9 +101,9 @@ Triage the reviewer's findings: address Blocking and Required items before landi
 
 Re-run validation after any fixes from either pass.
 
-## Step 6 — Mark the subtree done and commit
+## Step 7 — Mark the subtree done and commit
 
-Commit **before** the user review, not after. A structured history is far easier to review than one undifferentiated blob, and the user's annotations then land as amendments to the commit that introduced the code rather than as a trailing "address review" commit.
+Commit **before** the user code review, not after. A structured history is far easier to review than one undifferentiated blob, and the user's annotations then land as amendments to the commit that introduced the code rather than as a trailing "address review" commit.
 
 Only when every todo item across your subtree is checked and the subagent review is resolved:
 
@@ -110,7 +125,7 @@ Only when every todo item across your subtree is checked and the subagent review
 
    Every bean file you touched rides with the code it describes — a child task's bean in the commit implementing it, follow-ups in the commit that spawned them. Bean state and code must never drift apart.
 
-## Step 7 — User code review
+## Step 8 — User code review
 
 Now request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item.
 
@@ -118,9 +133,9 @@ Now request a review from the user — the subagent checks the code, but only th
 
 Treat this as a gate: do not open a PR until the user's review is resolved.
 
-## Step 8 — Open a PR and land it
+## Step 9 — Open a PR and land it
 
-Being dispatched is the request to land this work; the user review in Step 7 is the human gate, so you do not need to ask again before opening the PR.
+Being dispatched is the request to land this work; the user acceptance in Step 5 and the user code review in Step 8 are the human gates, so you do not need to ask again before opening the PR.
 
 1. Push and open a PR back into `main`. Write a real title and body rather than relying on `--fill`:
 
@@ -131,6 +146,7 @@ Being dispatched is the request to land this work; the user review in Step 7 is 
 
    Completes: <dispatched bean id, plus every child task id>
    Follow-ups: <ids of any deferred follow-up beans, or "none">
+   Acceptance: <approved | declined | skipped (<reason>)>
    PRBODY
    )"
    ```
@@ -150,7 +166,7 @@ Being dispatched is the request to land this work; the user review in Step 7 is 
    gh pr view --json state,mergedAt --jq '{state, mergedAt}'
    ```
 
-   A non-zero exit from `--watch` is not a reason to abort — it means a check failed. Identify the failure and return to **Step 4** to fix it; if the fix is non-trivial, run the review loop (Steps 5 and 7) again before pushing. Prefer amending the existing commit(s) over stacking "fix CI" commits — the rebase merge replays every commit onto `main`, so keep the history clean (amending a pushed commit needs `git push --force-with-lease`). Then let auto-merge retry. If `--watch` succeeds but `state` is still `OPEN`, wait and re-check until `mergedAt` is set. Never force the merge past a red check.
+   A non-zero exit from `--watch` is not a reason to abort — it means a check failed. Identify the failure and return to **Step 4** to fix it; if the fix is non-trivial, run the review loop (Steps 5, 6 and 8, Step 5 only if the fix changes rendering) again before pushing. Prefer amending the existing commit(s) over stacking "fix CI" commits — the rebase merge replays every commit onto `main`, so keep the history clean (amending a pushed commit needs `git push --force-with-lease`). Then let auto-merge retry. If `--watch` succeeds but `state` is still `OPEN`, wait and re-check until `mergedAt` is set. Never force the merge past a red check.
 
    **A sibling workspace may land first and leave your PR conflicted.** Rebase onto the new `origin/main`, re-run validation, and force-with-lease. If the conflict is substantive rather than mechanical, stop and show the user — do not resolve someone else's design decision to keep the loop moving.
 
@@ -158,7 +174,7 @@ Being dispatched is the request to land this work; the user review in Step 7 is 
 
 If a follow-up only becomes apparent after landing, file it then and link it in a PR comment.
 
-## Step 9 — Signal the orchestrator
+## Step 10 — Signal the orchestrator
 
 Only after `mergedAt` is confirmed set. This frees your concurrency slot and triggers the orchestrator to archive this workspace, so it must mean *merged*, not "finished working":
 

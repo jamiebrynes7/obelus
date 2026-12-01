@@ -3,9 +3,9 @@
 # "<bean-id> <agent-id>" per line.
 #
 # The bus is a directory of marker files, one per landed unit, dropped by the child
-# itself (see orchestrated-implementer Step 9). A file persists until drained, so a
-# DONE written while we were reaping is picked up by the next call rather than lost —
-# which is what the removed `paseo chat` needed a cursor to fake.
+# itself (see orchestrated-implementer's "Signal the orchestrator" step). A file
+# persists until drained, so a DONE written while we were reaping is picked up by the
+# next call rather than lost — which is what the removed `paseo chat` needed a cursor to fake.
 
 source "$(dirname "$0")/lib.sh"
 init_state

@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Use to review a code diff (a bean's changes, a branch, or a PR) in this repo with adversarial rigor. Dispatched by task-implementer and orchestrated-implementer Step 5. Comments are banned repo-wide and caught by the ast-grep check. Returns severity-tiered findings (Blocking / Required / Suggestions); never edits code.
+description: Use to review a code diff (a bean's changes, a branch, or a PR) in this repo with adversarial rigor. Dispatched by the "Subagent review" step of task-implementer and orchestrated-implementer. Comments are banned repo-wide and caught by the ast-grep check. Returns severity-tiered findings (Blocking / Required / Suggestions); never edits code.
 tools: Bash, Read, Glob, Grep, Skill
 ---
 
