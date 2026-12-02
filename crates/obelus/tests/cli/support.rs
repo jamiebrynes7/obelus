@@ -103,7 +103,8 @@ pub struct ScriptedDaemon {
 }
 
 impl ScriptedDaemon {
-    pub fn replying_to_hello_with(reply: &'static str) -> Self {
+    pub fn replying_to_hello_with(reply: impl Into<String>) -> Self {
+        let reply = reply.into();
         Self::scripted(move |stream| {
             read_one_line(&stream);
             writeln!(&stream, "{reply}").unwrap();

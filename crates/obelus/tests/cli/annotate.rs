@@ -166,9 +166,9 @@ fn an_unreachable_daemon_exits_2_naming_the_socket() {
 
 #[test]
 fn a_daemon_rejecting_our_version_exits_2_naming_both_versions() {
-    let daemon = ScriptedDaemon::replying_to_hello_with(
-        r#"{"type":"version_mismatch","client":1,"daemon":2}"#,
-    );
+    let daemon = ScriptedDaemon::replying_to_hello_with(format!(
+        r#"{{"type":"version_mismatch","client":{PROTOCOL_VERSION},"daemon":999}}"#
+    ));
     let workdir = workdir_with_doc();
 
     let output = obelus(
@@ -180,7 +180,9 @@ fn a_daemon_rejecting_our_version_exits_2_naming_both_versions() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("protocol version mismatch: client 1, daemon 2"),
+        stderr(&output).contains(&format!(
+            "protocol version mismatch: client {PROTOCOL_VERSION}, daemon 999"
+        )),
         "{}",
         stderr(&output)
     );
