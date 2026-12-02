@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_over_lines_the_patch_does_not_show_anchors_nothing() {
+    fn a_quote_that_does_not_cover_every_line_of_the_range_anchors_nothing() {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 1, 30);
 
         assert_eq!(

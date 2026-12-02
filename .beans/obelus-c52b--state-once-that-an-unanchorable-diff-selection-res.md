@@ -1,0 +1,17 @@
+---
+# obelus-c52b
+title: State once that an unanchorable diff selection restarts where the drag reached
+status: todo
+type: task
+created_at: 2026-12-02T20:37:45Z
+updated_at: 2026-12-02T20:37:45Z
+---
+
+Spawned by obelus-2mxf (ontological review, entrenched; deepens obelus-tgsm and obelus-hjan).
+
+A diff line selection that cannot be anchored restarts at the line the drag reached. After obelus-2mxf that rule is enforced in four places, split by gesture and by reason: the cross-side subscription in ReviewDiff::new and the gap restart in ReviewDiff::follow_line_number_selection (line-number drag), and MarkerSelection::extend_to and ReviewDiff::extend_marker_selection_to (marker drag), all in crates/obelus-app/src/ui/. The cross-side restart applies to any SelectionChanged, but the gap restart applies only while a line-number press is held. LineAnchor::of (annotation.rs) then checks again, from the quote's line count, that the range covers only carried lines.
+
+Give the rule one predicate (one side, every line carried per DiffState::has_line) and one place per gesture, ideally once ReviewDiff subscribes to its own DiffState (obelus-hjan). Do this together with obelus-tgsm or fold it into that bean.
+
+- [ ] One predicate decides whether a diff line selection can be anchored
+- [ ] Both gestures restart through it

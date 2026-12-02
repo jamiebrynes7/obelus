@@ -39,14 +39,8 @@ impl ReviewDiff {
             if let DiffEvent::SelectionChanged(Some(range)) = event
                 && range.side() != range.end_side()
             {
-                let restarted_on_the_end_side = DiffLineRange::new(
-                    range.path().clone(),
-                    range.end_side(),
-                    range.end(),
-                    range.end(),
-                );
                 state.update(cx, |state, cx| {
-                    state.set_selected_lines(Some(restarted_on_the_end_side), cx)
+                    state.set_selected_lines(Some(restarted_at_its_end(range)), cx)
                 });
             }
         });
@@ -76,9 +70,7 @@ impl ReviewDiff {
         if !self.marker_selection.move_marker_to(line) {
             return false;
         }
-        if let Some(selected) = self.marker_selection.extend_to(line) {
-            self.select_lines(selected, cx);
-        }
+        self.extend_marker_selection_to(line, cx);
         true
     }
 
@@ -96,8 +88,18 @@ impl ReviewDiff {
             })
             .unwrap_or_else(|| line.clone());
         self.marker_selection.start(&from);
-        if let Some(selected) = self.marker_selection.extend_to(line) {
+        self.extend_marker_selection_to(line, cx);
+    }
+
+    fn extend_marker_selection_to(&mut self, line: &DiffLinePosition, cx: &mut App) {
+        let Some(selected) = self.marker_selection.extend_to(line) else {
+            return;
+        };
+        if self.carries_every_line_of(&selected, cx) {
             self.select_lines(selected, cx);
+        } else {
+            let restarted = self.marker_selection.start(line);
+            self.select_lines(restarted, cx);
         }
     }
 
@@ -115,8 +117,14 @@ impl ReviewDiff {
     pub fn follow_line_number_selection(
         &mut self,
         event: &DiffEvent,
-        cx: &App,
+        cx: &mut App,
     ) -> Option<LineAnchor> {
+        if let DiffEvent::SelectionChanged(Some(selected)) = event
+            && self.line_number_selection.is_pressed()
+            && !self.carries_every_line_of(selected, cx)
+        {
+            self.select_lines(restarted_at_its_end(selected), cx);
+        }
         if !self.line_number_selection.follow(event) {
             return None;
         }
@@ -133,6 +141,24 @@ impl ReviewDiff {
         LineAnchor::of(&selected, file, &diff.selected_text(cx))
     }
 
+    fn carries_every_line_of(&self, lines: &DiffLineRange, cx: &App) -> bool {
+        if lines.side() != lines.end_side() {
+            return false;
+        }
+        let diff = self.state.read(cx);
+        let (first, last) = (
+            lines.start().min(lines.end()),
+            lines.start().max(lines.end()),
+        );
+        (first..=last).all(|line| {
+            diff.has_line(&DiffLinePosition::new(
+                lines.path().clone(),
+                lines.side(),
+                line,
+            ))
+        })
+    }
+
     fn select_lines(&self, lines: DiffLineRange, cx: &mut App) {
         self.state
             .update(cx, |state, cx| state.set_selected_lines(Some(lines), cx));
@@ -146,6 +172,15 @@ impl ReviewDiff {
             .unwrap_or_else(no_line_keeps_the_marker_lane);
         DiffGutterMarker::new("start-comment", line)
     }
+}
+
+fn restarted_at_its_end(lines: &DiffLineRange) -> DiffLineRange {
+    DiffLineRange::new(
+        lines.path().clone(),
+        lines.end_side(),
+        lines.end(),
+        lines.end(),
+    )
 }
 
 fn no_line_keeps_the_marker_lane() -> DiffLinePosition {
