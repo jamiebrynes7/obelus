@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHoverHighlight, DiffLineRange, DiffState,
+    Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHoverHighlight, DiffLineRange, DiffMode,
+    DiffState,
 };
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement,
     ParentElement, Role, SharedString, Styled, Subscription, TestSupportExt, Window, div,
@@ -22,8 +23,8 @@ pub struct ReviewDiff {
 }
 
 impl ReviewDiff {
-    pub fn new(files: Vec<DiffFile>, cx: &mut App) -> Self {
-        let state = cx.new(|cx| DiffState::new(files, cx));
+    pub fn new(files: Vec<DiffFile>, mode: DiffMode, cx: &mut App) -> Self {
+        let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
         let selection_kept_on_one_side = cx.subscribe(&state, |state, event, cx| {
             if let DiffEvent::SelectionChanged(Some(range)) = event
                 && range.side() != range.end_side()
@@ -48,6 +49,10 @@ impl ReviewDiff {
     pub fn state(&self) -> &Entity<DiffState> {
         &self.state
     }
+
+    pub fn show_as(&self, mode: DiffMode, cx: &mut App) {
+        self.state.update(cx, |state, cx| state.set_mode(mode, cx));
+    }
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -59,6 +64,51 @@ struct AnnotationCard {
 }
 
 pub fn diff(
+    review: &ReviewDiff,
+    mode: DiffMode,
+    draft: Option<&DecisionDraft>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(mode_bar(mode, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(annotated_diff(review, draft, cx)),
+        )
+        .into_any_element()
+}
+
+fn mode_bar(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+    let mode_button = |id: &'static str, label: &'static str, mode: DiffMode| {
+        Button::new(id)
+            .label(label)
+            .selected(shown == mode)
+            .on_click(cx.listener(move |queue_window, _: &ClickEvent, _, cx| {
+                queue_window.show_diffs_as(mode, cx)
+            }))
+    };
+    div()
+        .flex()
+        .justify_end()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            ButtonGroup::new("diff-mode")
+                .outline()
+                .xsmall()
+                .child(mode_button("unified-diff", "Unified", DiffMode::Unified))
+                .child(mode_button("split-diff", "Split", DiffMode::Split)),
+        )
+}
+
+fn annotated_diff(
     review: &ReviewDiff,
     draft: Option<&DecisionDraft>,
     cx: &Context<QueueWindow>,
