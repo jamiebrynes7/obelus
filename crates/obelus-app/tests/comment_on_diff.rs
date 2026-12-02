@@ -6,7 +6,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Pixels, Point, TestAppContext, Window,
 };
 use obelus_app::Config;
-use obelus_client::Client;
+use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_session, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId};
 use obelusd::test_support::TestDaemon;
@@ -63,7 +63,7 @@ const fn context_line(old: usize, new: usize) -> Line {
 }
 
 fn start_reviewing(daemon: &TestDaemon, cx: &mut TestAppContext) -> (AnyWindowHandle, SessionId) {
-    let id = Client::connect(&daemon.home().socket())
+    let id = Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .create(NewSession {
             filing: review_filing("Socket errors", "/repos/alpha"),
@@ -191,12 +191,13 @@ fn request_changes(cx: &mut TestAppContext, window: AnyWindowHandle) {
 }
 
 fn decision_json(daemon: &TestDaemon, id: &SessionId) -> serde_json::Value {
-    let ruling: Ruling = Client::connect(&daemon.home().socket())
-        .unwrap()
-        .decision(id.clone())
-        .unwrap()
-        .expect("the session is decided")
-        .ruling;
+    let ruling: Ruling =
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .decision(id.clone())
+            .unwrap()
+            .expect("the session is decided")
+            .ruling;
     serde_json::to_value(ruling).unwrap()
 }
 
@@ -413,10 +414,11 @@ fn selecting_lines_from_the_keyboard_opens_no_comment_box(cx: &mut TestAppContex
 fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    let other = Client::connect(&daemon.home().socket())
-        .unwrap()
-        .create(annotate_session("Other", "/repos/alpha"))
-        .unwrap();
+    let other =
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .create(annotate_session("Other", "/repos/alpha"))
+            .unwrap();
     wait_until(cx, window, "the other session is listed", |window, _| {
         window.try_find_by_label("Other").is_some()
     });
