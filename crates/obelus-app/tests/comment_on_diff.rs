@@ -2,9 +2,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::diff::DiffMode;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Pixels, Point, Role, TestAppContext, Window,
+    AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point, Role,
+    TestAppContext, Window,
 };
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
@@ -18,7 +19,7 @@ const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Gutter {
     Old,
     New,
@@ -151,6 +152,56 @@ fn line_number(window: &mut Window, line: Line) -> Point<Pixels> {
         .find(("line", line.number - 1))
         .bounds()
         .center()
+}
+
+fn source(window: &mut Window, line: Line) -> Point<Pixels> {
+    let (row_side, row) = line.row;
+    window
+        .within((row_side.row(), row))
+        .find("source")
+        .bounds()
+        .center()
+}
+
+fn start_comment_button(window: &mut Window, line: Line) -> Point<Pixels> {
+    let (row_side, row) = line.row;
+    window
+        .within((row_side.row(), row))
+        .find("start-comment")
+        .bounds()
+        .center()
+}
+
+fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, line: Line) {
+    act(cx, window, |window, cx| {
+        let at = source(window, line);
+        window.pointer_move(at, None, cx);
+    });
+    let (row_side, row) = line.row;
+    wait_until(cx, window, "the line offers a comment", |window, _| {
+        window
+            .within((row_side.row(), row))
+            .try_find("start-comment")
+            .is_some()
+    });
+}
+
+fn pick_from_start_comment(cx: &mut TestAppContext, window: AnyWindowHandle, from: Line, to: Line) {
+    hover(cx, window, from);
+    act(cx, window, |window, cx| {
+        let pressed = start_comment_button(window, from);
+        window.pointer_down(pressed, MouseButton::Left, cx);
+        let released = if from.row == to.row {
+            pressed
+        } else {
+            source(window, to)
+        };
+        window.pointer_move(released, Some(MouseButton::Left), cx);
+        window.pointer_up(released, MouseButton::Left, cx);
+    });
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
 }
 
 fn select(
@@ -610,5 +661,165 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
             "quote": "    UnixListener::bind(path).inspect_err(|error| {",
             "comment": "kept",
         }])
+    );
+}
+
+#[gpui_kit::test]
+fn hovering_a_line_offers_to_start_a_comment_on_that_line_alone(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+
+    hover(cx, window, line(Gutter::New, 5));
+
+    act(cx, window, |window, _| {
+        let offers = window.find_all("start-comment");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(
+            window
+                .within((Gutter::New.row(), 4usize))
+                .find("start-comment")
+                .label(),
+            Some("Comment on new line 5")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_code_stays_put_when_the_first_line_is_hovered(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    let code_before = cx
+        .update_window(window, |_, window, _| source(window, line(Gutter::New, 5)))
+        .unwrap();
+
+    hover(cx, window, line(Gutter::New, 5));
+
+    let code_after = cx
+        .update_window(window, |_, window, _| source(window, line(Gutter::New, 5)))
+        .unwrap();
+    assert_eq!(code_before, code_after);
+}
+
+#[gpui_kit::test]
+fn dragging_from_the_start_comment_button_anchors_a_comment_to_the_lines_passed_over(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+
+    pick_from_start_comment(cx, window, line(Gutter::New, 5), line(Gutter::New, 7));
+    type_comment(cx, window, 0, "return the error");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"],
+        json!([{
+            "file": "src/socket.rs",
+            "side": "new",
+            "lines": [5, 7],
+            "quote": "    UnixListener::bind(path).inspect_err(|error| {\n        tracing::error!(%error, \"failed to bind the socket\");\n    })",
+            "comment": "return the error",
+        }])
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_upwards_from_the_start_comment_button_anchors_the_lines_in_order(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+
+    pick_from_start_comment(cx, window, line(Gutter::Old, 5), line(Gutter::Old, 4));
+    type_comment(cx, window, 0, "the old body");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"],
+        json!([{
+            "file": "src/socket.rs",
+            "side": "old",
+            "lines": [4, 5],
+            "quote": "pub fn bind(path: &Path) -> UnixListener {\n    UnixListener::bind(path).unwrap()",
+            "comment": "the old body",
+        }])
+    );
+}
+
+#[gpui_kit::test]
+fn pressing_the_start_comment_button_without_dragging_anchors_that_line(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+
+    pick_from_start_comment(cx, window, line(Gutter::New, 7), line(Gutter::New, 7));
+    type_comment(cx, window, 0, "drop the braces");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"],
+        json!([{
+            "file": "src/socket.rs",
+            "side": "new",
+            "lines": [7, 7],
+            "quote": "    })",
+            "comment": "drop the braces",
+        }])
+    );
+}
+
+#[gpui_kit::test]
+fn a_press_released_outside_the_window_leaves_nothing_to_annotate_on_the_next_click(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    hover(cx, window, line(Gutter::New, 5));
+
+    act(cx, window, |window, cx| {
+        let pressed = start_comment_button(window, line(Gutter::New, 5));
+        window.pointer_down(pressed, MouseButton::Left, cx);
+        let released_elsewhere = source(window, line(Gutter::New, 7));
+        window.pointer_move(released_elsewhere, None, cx);
+        let clicked = source(window, line(Gutter::New, 8));
+        window.pointer_move(clicked, None, cx);
+        window.pointer_down(clicked, MouseButton::Left, cx);
+        window.pointer_up(clicked, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        assert!(!has_comment_box(window, 0));
+    });
+}
+
+#[gpui_kit::test]
+fn shift_pressing_the_start_comment_button_extends_the_selection_to_that_line(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    pick_from_start_comment(cx, window, line(Gutter::New, 5), line(Gutter::New, 5));
+    hover(cx, window, line(Gutter::New, 7));
+
+    act(cx, window, |window, cx| {
+        let pressed = start_comment_button(window, line(Gutter::New, 7));
+        window.change_modifiers(
+            Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+            cx,
+        );
+        window.pointer_down(pressed, MouseButton::Left, cx);
+        window.pointer_up(pressed, MouseButton::Left, cx);
+        window.change_modifiers(Modifiers::default(), cx);
+    });
+    type_comment(cx, window, 0, "return the error");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["lines"],
+        json!([5, 7])
     );
 }

@@ -3,6 +3,7 @@ mod content;
 mod decision_draft;
 mod diff;
 mod markdown;
+mod marker_selection;
 mod notice;
 mod recorded_decision;
 mod session_header;

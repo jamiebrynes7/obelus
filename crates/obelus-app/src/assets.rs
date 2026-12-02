@@ -46,6 +46,7 @@ mod tests {
             IconName::ChevronDown,
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
+            IconName::Plus,
         ] {
             let path = icon.path();
             assert!(

@@ -1,5 +1,5 @@
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Role};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::{ElementId, MouseButton, Role};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -20,6 +20,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "split-diff-line-comments",
         run: split_diff_line_comments,
+    },
+    Scenario {
+        name: "diff-line-hovered",
+        run: diff_line_hovered,
+    },
+    Scenario {
+        name: "diff-lines-being-picked",
+        run: diff_lines_being_picked,
     },
 ];
 
@@ -61,6 +69,38 @@ fn split_diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
             .try_find(("line", 0usize))
             .is_some()
     })
+}
+
+fn diff_line_hovered(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_session(harness)?;
+    harness.update_window(|window, cx| {
+        let line = window
+            .within(("new", 4usize))
+            .find("source")
+            .bounds()
+            .center();
+        window.pointer_move(line, None, cx);
+    })?;
+    harness.wait_until("a frame is rendered with the line hovered", |_, _| true)
+}
+
+fn diff_lines_being_picked(harness: &mut Harness) -> anyhow::Result<()> {
+    diff_line_hovered(harness)?;
+    harness.update_window(|window, cx| {
+        let start_comment = window
+            .within(("new", 4usize))
+            .find("start-comment")
+            .bounds()
+            .center();
+        let last_line = window
+            .within(("new", 6usize))
+            .find("source")
+            .bounds()
+            .center();
+        window.pointer_down(start_comment, MouseButton::Left, cx);
+        window.pointer_move(last_line, Some(MouseButton::Left), cx);
+    })?;
+    harness.wait_until("a frame is rendered mid-pick", |_, _| true)
 }
 
 fn comment_on(
