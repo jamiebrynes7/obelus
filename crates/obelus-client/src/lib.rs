@@ -1,11 +1,11 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, Decision, ErrorCode, Event, MAX_REQUEST_BYTES, NewSession,
-    PROTOCOL_VERSION, Request, Response, Ruling, Session, SessionId, SessionSummary,
+    ClientHello, DaemonHello, Decision, ErrorCode, Event, Home, HomeError, MAX_REQUEST_BYTES,
+    NewSession, PROTOCOL_VERSION, Request, Response, Ruling, Session, SessionId, SessionSummary,
     VersionMismatch,
 };
 use serde::de::DeserializeOwned;
@@ -27,6 +27,8 @@ pub struct Client {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
+    #[error(transparent)]
+    NoHome(#[from] HomeError),
     #[error("obelusd is not running (socket {}): {source}", socket.display())]
     Unreachable {
         socket: PathBuf,
@@ -56,20 +58,45 @@ pub enum ClientError {
     UnexpectedResponse(Box<Response>),
 }
 
-impl Client {
-    pub fn connect(socket: &Path) -> Result<Self, ClientError> {
-        Self::connect_with_default_reply_timeout(socket, DEFAULT_REPLY_TIMEOUT)
+pub struct ConnectOptions {
+    socket: Option<PathBuf>,
+    default_reply_timeout: Duration,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self {
+            socket: None,
+            default_reply_timeout: DEFAULT_REPLY_TIMEOUT,
+        }
+    }
+}
+
+impl ConnectOptions {
+    pub fn socket(mut self, socket: impl Into<PathBuf>) -> Self {
+        self.socket = Some(socket.into());
+        self
     }
 
-    pub fn connect_with_default_reply_timeout(
-        socket: &Path,
-        default_reply_timeout: Duration,
-    ) -> Result<Self, ClientError> {
-        let stream = UnixStream::connect(socket).map_err(|source| ClientError::Unreachable {
-            socket: socket.to_path_buf(),
-            source,
-        })?;
-        Self::handshake(stream, default_reply_timeout)
+    pub fn default_reply_timeout(mut self, default_reply_timeout: Duration) -> Self {
+        self.default_reply_timeout = default_reply_timeout;
+        self
+    }
+}
+
+impl Client {
+    pub fn connect() -> Result<Self, ClientError> {
+        Self::connect_with_options(ConnectOptions::default())
+    }
+
+    pub fn connect_with_options(options: ConnectOptions) -> Result<Self, ClientError> {
+        let socket = match options.socket {
+            Some(socket) => socket,
+            None => Home::from_env()?.socket(),
+        };
+        let stream = UnixStream::connect(&socket)
+            .map_err(|source| ClientError::Unreachable { socket, source })?;
+        Self::handshake(stream, options.default_reply_timeout)
     }
 
     fn handshake(stream: UnixStream, default_reply_timeout: Duration) -> Result<Self, ClientError> {

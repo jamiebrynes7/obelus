@@ -5,7 +5,7 @@ use gpui_kit::base::test_support;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_client::Client;
+use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
@@ -16,7 +16,7 @@ const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
 
 fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
-    Client::connect(&daemon.home().socket())
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .create(NewSession {
             filing: annotate_filing(title, "/repos/alpha"),

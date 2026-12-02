@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_client::Client;
+use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{Home, Ruling, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
@@ -14,7 +14,7 @@ const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
 
 fn file(daemon: &TestDaemon, title: &str) -> SessionId {
-    Client::connect(&daemon.home().socket())
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .create(annotate_session(title, "/repos/alpha"))
         .unwrap()
@@ -93,7 +93,7 @@ fn comment(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
 }
 
 fn decision_of(daemon: &TestDaemon, id: &SessionId) -> Option<Ruling> {
-    Client::connect(&daemon.home().socket())
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .decision(id.clone())
         .unwrap()

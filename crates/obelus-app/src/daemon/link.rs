@@ -8,7 +8,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
-use obelus_client::{Client, ClientError, Events};
+use obelus_client::{Client, ClientError, ConnectOptions, Events};
 use obelus_protocol::{Decision, Event, Ruling, Session, SessionId, SessionSummary};
 
 use crate::queue::SessionQueue;
@@ -79,7 +79,9 @@ impl Link {
         let spawned = thread::Builder::new()
             .name(format!("obelusd-{label}"))
             .spawn(move || {
-                let replied = Client::connect(&socket).and_then(|mut client| call(&mut client));
+                let replied =
+                    Client::connect_with_options(ConnectOptions::default().socket(socket))
+                        .and_then(|mut client| call(&mut client));
                 let _ = sender.send(replied);
             });
         async move {
@@ -165,10 +167,13 @@ fn follow_one_connection(
     socket: &Path,
     updates: &UnboundedSender<LinkUpdate>,
 ) -> Result<ClientError, ReceiverGone> {
-    let (sessions, events) = match Client::connect(socket).and_then(Client::subscribe) {
-        Ok(subscription) => subscription,
-        Err(error) => return Ok(error),
-    };
+    let (sessions, events) =
+        match Client::connect_with_options(ConnectOptions::default().socket(socket))
+            .and_then(Client::subscribe)
+        {
+            Ok(subscription) => subscription,
+            Err(error) => return Ok(error),
+        };
     updates
         .unbounded_send(LinkUpdate::Subscribed(sessions))
         .map_err(|_| ReceiverGone)?;
