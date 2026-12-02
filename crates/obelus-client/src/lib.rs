@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use obelus_protocol::{
@@ -29,7 +29,7 @@ pub struct Client {
 pub enum ClientError {
     #[error(transparent)]
     NoHome(#[from] HomeError),
-    #[error("obelusd is not running (socket {}): {source}", socket.display())]
+    #[error("{}", describe_unreachable(.socket, .source))]
     Unreachable {
         socket: PathBuf,
         #[source]
@@ -65,9 +65,25 @@ impl ClientError {
         let Self::Unreachable { source, .. } = self else {
             return false;
         };
-        matches!(
-            source.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        means_not_listening(source)
+    }
+}
+
+fn means_not_listening(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    )
+}
+
+fn describe_unreachable(socket: &Path, source: &io::Error) -> String {
+    let socket = socket.display();
+    if means_not_listening(source) {
+        format!("obelusd is not running (socket {socket}): {source}")
+    } else {
+        format!(
+            "cannot connect to obelusd (socket {socket}): {source}; \
+             a sandbox may be denying access to the socket"
         )
     }
 }
@@ -275,13 +291,14 @@ mod tests {
 
     use super::{Client, ClientError};
 
+    const EPERM: i32 = 1;
     const SHORT_DEFAULT: Duration = Duration::from_millis(50);
     const SLOW_REPLY_DELAY: Duration = Duration::from_millis(500);
 
-    fn unreachable(kind: std::io::ErrorKind) -> ClientError {
+    fn unreachable(source: std::io::Error) -> ClientError {
         ClientError::Unreachable {
             socket: "/tmp/obelusd.sock".into(),
-            source: kind.into(),
+            source,
         }
     }
 
@@ -291,13 +308,36 @@ mod tests {
             std::io::ErrorKind::NotFound,
             std::io::ErrorKind::ConnectionRefused,
         ] {
-            assert!(unreachable(kind).is_not_running(), "{kind:?}");
+            let error = unreachable(kind.into());
+
+            assert!(error.is_not_running(), "{kind:?}");
+            let message = error.to_string();
+            assert!(
+                message.starts_with("obelusd is not running (socket /tmp/obelusd.sock): "),
+                "{message}"
+            );
+            assert!(!message.contains("sandbox"), "{message}");
         }
     }
 
     #[test]
-    fn any_other_failure_does_not_mean_obelusd_is_not_running() {
-        assert!(!unreachable(std::io::ErrorKind::PermissionDenied).is_not_running());
+    fn a_denied_connect_names_the_error_and_suggests_a_sandbox() {
+        let denied = || std::io::Error::from_raw_os_error(EPERM);
+        let error = unreachable(denied());
+
+        assert!(!error.is_not_running());
+        let message = error.to_string();
+        assert!(
+            message.starts_with("cannot connect to obelusd (socket /tmp/obelusd.sock): "),
+            "{message}"
+        );
+        assert!(message.contains(&denied().to_string()), "{message}");
+        assert!(message.contains("sandbox"), "{message}");
+        assert!(!message.contains("not running"), "{message}");
+    }
+
+    #[test]
+    fn a_failure_after_connecting_does_not_mean_obelusd_is_not_running() {
         assert!(!ClientError::Disconnected.is_not_running());
         assert!(
             !ClientError::TimedOut {
