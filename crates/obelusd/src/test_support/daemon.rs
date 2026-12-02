@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use obelus_protocol::{Decision, Home, SessionId, SessionMetadata};
 use tempfile::TempDir;
@@ -15,16 +16,26 @@ pub struct TestDaemon {
     root: TempDir,
     clock: Arc<TestClock>,
     notifier: Arc<RecordingNotifier>,
+    prune_every: Option<Duration>,
 }
 
 impl TestDaemon {
     pub fn start() -> Self {
+        Self::start_with(None)
+    }
+
+    pub fn start_pruning_every(every: Duration) -> Self {
+        Self::start_with(Some(every))
+    }
+
+    fn start_with(prune_every: Option<Duration>) -> Self {
         let root = tempfile::tempdir().expect("create a temporary obelus home");
         let mut daemon = Self {
             running_dropped_before_root: None,
             root,
             clock: Arc::new(TestClock::new()),
             notifier: Arc::new(RecordingNotifier::default()),
+            prune_every,
         };
         daemon.restart();
         daemon
@@ -86,10 +97,14 @@ impl TestDaemon {
 
     fn serve(&self) -> Runtime {
         let runtime = Runtime::new().expect("build a tokio runtime");
+        let mut config = Config::new(self.home());
+        if let Some(every) = self.prune_every {
+            config.prune_every = every;
+        }
         let daemon = {
             let _context = runtime.enter();
             Daemon::start(
-                &Config::new(self.home()),
+                &config,
                 Arc::clone(&self.clock) as _,
                 Arc::clone(&self.notifier) as _,
             )

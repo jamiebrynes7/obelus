@@ -22,7 +22,7 @@ impl dyn Notifier {
         loop {
             match events.recv().await {
                 Ok(Event::Created { session }) => Arc::clone(&self).notify_created(session).await,
-                Ok(Event::Decided { .. }) => {}
+                Ok(Event::Decided { .. } | Event::Pruned { .. }) => {}
                 Err(RecvError::Lagged(missed)) => {
                     tracing::warn!(
                         missed,

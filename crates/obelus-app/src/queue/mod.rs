@@ -30,6 +30,9 @@ impl SessionQueue {
     pub fn record(&mut self, event: Event) {
         match event {
             Event::Created { session } | Event::Decided { session } => self.insert(session),
+            Event::Pruned { id } => {
+                self.by_id.remove(&id);
+            }
         }
     }
 
@@ -244,6 +247,22 @@ mod tests {
         assert_eq!(queue.pending_count(), 1);
         assert!(queue.is_pending(&staying.metadata.id));
         assert!(!queue.is_pending(&leaving.metadata.id));
+    }
+
+    #[test]
+    fn a_pruned_session_is_forgotten() {
+        let kept = session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z");
+        let pruned = decided(
+            session("ob-bbbbb1", "/a", "2026-11-29T11:00:00Z"),
+            annotate_decision("2026-11-29T12:00:00Z"),
+        );
+        let mut queue = queue_of([kept.clone(), pruned.clone()]);
+
+        queue.record(Event::Pruned {
+            id: pruned.metadata.id,
+        });
+
+        assert_eq!(queue.by_id.into_values().collect::<Vec<_>>(), [kept]);
     }
 
     #[test]

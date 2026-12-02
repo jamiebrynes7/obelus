@@ -526,3 +526,73 @@ fn stray_staging_files_from_an_interrupted_write_are_removed_at_startup() {
     client.handshake();
     assert_eq!(listed_sessions(&mut client), [id]);
 }
+
+const DECIDED_AT: &str = "2027-03-04T05:06:07Z";
+const BEYOND_RETENTION: &str = "2027-04-04T05:06:07Z";
+
+fn file_pending_and_decided(daemon: &TestDaemon) -> (SessionId, SessionId) {
+    let mut filer = connect(daemon);
+    filer.handshake();
+    let pending = filer.file("Pending");
+    let decided = filer.file("Decided");
+    daemon.clock().set(DECIDED_AT.parse().unwrap());
+    filer.request(&Request::Decide {
+        id: decided.clone(),
+        ruling: review_decision(DECIDED_AT).ruling,
+    });
+    (pending, decided)
+}
+
+#[test]
+fn decided_sessions_older_than_the_retention_are_deleted_at_startup() {
+    let mut daemon = TestDaemon::start();
+    let (pending, decided) = file_pending_and_decided(&daemon);
+    daemon.stop();
+    daemon.clock().set(BEYOND_RETENTION.parse().unwrap());
+
+    daemon.restart();
+
+    assert_eq!(daemon.session_dir_names(), [pending.as_str()]);
+    assert!(!daemon.session_dir(&decided).exists());
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(listed_sessions(&mut client), [pending]);
+}
+
+#[test]
+fn decided_sessions_within_the_retention_survive_a_restart() {
+    let mut daemon = TestDaemon::start();
+    let (pending, decided) = file_pending_and_decided(&daemon);
+    daemon.stop();
+    daemon.clock().set("2027-04-02T05:06:07Z".parse().unwrap());
+
+    daemon.restart();
+
+    let mut client = connect(&daemon);
+    client.handshake();
+    let mut listed = listed_sessions(&mut client);
+    listed.sort();
+    let mut expected = vec![pending, decided];
+    expected.sort();
+    assert_eq!(listed, expected);
+}
+
+#[test]
+fn subscribers_are_told_when_a_running_daemon_prunes_a_decided_session() {
+    let daemon = TestDaemon::start_pruning_every(std::time::Duration::from_millis(20));
+    let (pending, decided) = file_pending_and_decided(&daemon);
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+    assert_eq!(
+        subscribed_sessions(subscriber.request(&Request::Subscribe)).len(),
+        2
+    );
+
+    daemon.clock().set(BEYOND_RETENTION.parse().unwrap());
+
+    let event: Event = subscriber.receive();
+    assert_eq!(event, Event::Pruned { id: decided });
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(listed_sessions(&mut client), [pending]);
+}
