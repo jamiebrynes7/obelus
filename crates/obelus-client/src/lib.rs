@@ -67,6 +67,21 @@ impl ClientError {
         };
         means_not_listening(source)
     }
+
+    pub fn means_daemon_gone(&self) -> bool {
+        match self {
+            Self::Unreachable { .. } | Self::Connection(_) | Self::Disconnected => true,
+            Self::NoHome(_)
+            | Self::VersionMismatch(_)
+            | Self::HandshakeRejected { .. }
+            | Self::RequestRejected { .. }
+            | Self::TimedOut { .. }
+            | Self::RequestTooLarge { .. }
+            | Self::UnencodableRequest(_)
+            | Self::MalformedResponse(_)
+            | Self::UnexpectedResponse(_) => false,
+        }
+    }
 }
 
 fn means_not_listening(error: &io::Error) -> bool {
@@ -344,6 +359,31 @@ mod tests {
                 after: SHORT_DEFAULT
             }
             .is_not_running()
+        );
+    }
+
+    #[test]
+    fn a_daemon_that_cannot_be_reached_or_dropped_the_connection_is_gone() {
+        let reset = || std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+
+        assert!(unreachable(std::io::Error::from_raw_os_error(EPERM)).means_daemon_gone());
+        assert!(ClientError::Connection(reset()).means_daemon_gone());
+        assert!(ClientError::Disconnected.means_daemon_gone());
+    }
+
+    #[test]
+    fn a_daemon_that_answered_or_hung_is_not_gone() {
+        let rejection = ClientError::RequestRejected {
+            code: ErrorCode::UnknownSession,
+            message: "unknown session".to_owned(),
+        };
+
+        assert!(!rejection.means_daemon_gone());
+        assert!(
+            !ClientError::TimedOut {
+                after: SHORT_DEFAULT
+            }
+            .means_daemon_gone()
         );
     }
 
