@@ -4,7 +4,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window, px};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Pixels, Role, TestAppContext, Window, point, px, size,
+};
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::Home;
@@ -132,7 +134,6 @@ fn the_sidebar_toggle_hides_the_sidebar_and_brings_it_back(cx: &mut TestAppConte
     file(&daemon, "/repos/alpha", "Plan");
     let window = start_app(daemon.home().clone(), cx);
     open_session(cx, window, "Plan");
-    let content_left = |window: &Window| window.find("content").bounds().left();
 
     cx.update_window(window, |_, window, cx| window.click("sidebar-toggle", cx))
         .unwrap();
@@ -155,6 +156,82 @@ fn the_sidebar_toggle_hides_the_sidebar_and_brings_it_back(cx: &mut TestAppConte
             && content_left(window) > px(0.)
             && window.try_find_by_label("Hide sidebar").is_some()
     });
+}
+
+fn content_left(window: &Window) -> Pixels {
+    window.find("content").bounds().left()
+}
+
+fn drag_sidebar_edge_to(cx: &mut TestAppContext, window: AnyWindowHandle, x: Pixels) {
+    cx.update_window(window, |_, window, cx| {
+        let content = window.find("content").bounds();
+        let y = content.center().y;
+        window.drag(point(content.left() - px(2.), y), point(x, y), cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn dragging_the_sidebar_edge_resizes_it_for_every_session(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    file(&daemon, "/repos/alpha", "Spec");
+    let window = start_app(daemon.home().clone(), cx);
+    open_session(cx, window, "Plan");
+
+    drag_sidebar_edge_to(cx, window, px(400.));
+    wait_until(cx, window, "the sidebar is 400px wide", |window, _| {
+        content_left(window) == px(400.)
+    });
+
+    open_session(cx, window, "Spec");
+    wait_until(
+        cx,
+        window,
+        "the next session keeps the dragged width",
+        |window, _| content_left(window) == px(400.),
+    );
+}
+
+#[gpui_kit::test]
+fn the_sidebar_width_stays_within_its_bounds(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home().clone(), cx);
+    open_session(cx, window, "Plan");
+
+    drag_sidebar_edge_to(cx, window, px(40.));
+    wait_until(
+        cx,
+        window,
+        "the sidebar is at its narrowest",
+        |window, _| content_left(window) == px(200.),
+    );
+
+    drag_sidebar_edge_to(cx, window, px(900.));
+    wait_until(cx, window, "the sidebar is at its widest", |window, _| {
+        content_left(window) == px(560.)
+    });
+}
+
+#[gpui_kit::test]
+fn a_narrowed_window_shrinks_a_wide_sidebar_before_the_open_session(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home().clone(), cx);
+    open_session(cx, window, "Plan");
+    drag_sidebar_edge_to(cx, window, px(560.));
+    wait_until(cx, window, "the sidebar is at its widest", |window, _| {
+        content_left(window) == px(560.)
+    });
+
+    cx.simulate_window_resize(window, size(px(700.), px(640.)));
+    wait_until(
+        cx,
+        window,
+        "the sidebar gives way to the open session",
+        |window, _| content_left(window) == px(340.),
+    );
 }
 
 #[gpui_kit::test]

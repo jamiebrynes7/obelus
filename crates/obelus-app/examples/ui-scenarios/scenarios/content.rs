@@ -1,5 +1,5 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Role};
+use gpui_kit::{ElementId, Role, point, px};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::{annotate_filing, review_session};
 
@@ -16,6 +16,10 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "sidebar-hidden",
         run: sidebar_hidden,
+    },
+    Scenario {
+        name: "sidebar-resized",
+        run: sidebar_resized,
     },
 ];
 
@@ -47,5 +51,17 @@ fn sidebar_hidden(harness: &mut Harness) -> anyhow::Result<()> {
             .try_find_by_label("Tighten socket error handling")
             .is_none()
             && window.try_find_by_label("Show sidebar").is_some()
+    })
+}
+
+fn sidebar_resized(harness: &mut Harness) -> anyhow::Result<()> {
+    open_annotate_session(harness)?;
+    harness.update_window(|window, cx| {
+        let content = window.find("content").bounds();
+        let y = content.center().y;
+        window.drag(point(content.left() - px(2.), y), point(px(420.), y), cx);
+    })?;
+    harness.wait_until("the sidebar is dragged wider", |window, _| {
+        window.find("content").bounds().left() == px(420.)
     })
 }
