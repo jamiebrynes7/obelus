@@ -1,17 +1,18 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants};
 use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHoverHighlight, DiffLineRange, DiffMode,
-    DiffState,
+    Diff, DiffAnnotation, DiffChangeIndicator, DiffEvent, DiffFile, DiffGutterMarker,
+    DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState,
 };
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable, Selectable, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement,
-    ParentElement, Role, SharedString, Styled, Subscription, TestSupportExt, Window, div,
-    prelude::*,
+    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Role, SharedString, Styled, Subscription,
+    TestSupportExt, WeakEntity, Window, div, prelude::*,
 };
 
 use obelus_protocol::Decision;
@@ -20,10 +21,12 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::recorded_decision::recorded_annotation;
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
+    marker_selection: MarkerSelection,
     _selection_kept_on_one_side: Subscription,
 }
 
@@ -47,6 +50,7 @@ impl ReviewDiff {
         });
         Self {
             state,
+            marker_selection: MarkerSelection::default(),
             _selection_kept_on_one_side: selection_kept_on_one_side,
         }
     }
@@ -55,9 +59,66 @@ impl ReviewDiff {
         &self.state
     }
 
+    fn view(&self) -> Diff {
+        Diff::new(&self.state)
+            .size_full()
+            .change_indicator(DiffChangeIndicator::None)
+    }
+
     pub fn show_as(&self, mode: DiffMode, cx: &mut App) {
         self.state.update(cx, |state, cx| state.set_mode(mode, cx));
     }
+
+    pub fn marker_moved_to(&mut self, line: &DiffLinePosition, cx: &mut App) -> bool {
+        if !self.marker_selection.move_marker_to(line) {
+            return false;
+        }
+        if let Some(selected) = self.marker_selection.extend_to(line) {
+            self.select_lines(selected, cx);
+        }
+        true
+    }
+
+    pub fn start_selecting_lines(
+        &mut self,
+        line: &DiffLinePosition,
+        extending: bool,
+        cx: &mut App,
+    ) {
+        let from = extending
+            .then(|| self.state.read(cx).selected_lines())
+            .flatten()
+            .map(|selected| {
+                DiffLinePosition::new(selected.path().clone(), selected.side(), selected.start())
+            })
+            .unwrap_or_else(|| line.clone());
+        self.marker_selection.start(&from);
+        if let Some(selected) = self.marker_selection.extend_to(line) {
+            self.select_lines(selected, cx);
+        }
+    }
+
+    pub fn finish_selecting_lines(&mut self) -> bool {
+        self.marker_selection.finish()
+    }
+
+    fn select_lines(&self, lines: DiffLineRange, cx: &mut App) {
+        self.state
+            .update(cx, |state, cx| state.set_selected_lines(Some(lines), cx));
+    }
+
+    fn start_comment_marker(&self) -> DiffGutterMarker {
+        let line = self
+            .marker_selection
+            .marker_line()
+            .cloned()
+            .unwrap_or_else(no_line_keeps_the_marker_lane);
+        DiffGutterMarker::new("start-comment", line)
+    }
+}
+
+fn no_line_keeps_the_marker_lane() -> DiffLinePosition {
+    DiffLinePosition::new(SharedString::default(), DiffSide::Modified, 0)
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -103,7 +164,7 @@ fn annotated_diff(
     match decision {
         Some(OpenDecision::Drafting(draft)) => drafted_diff(review, draft, cx),
         Some(OpenDecision::Decided(decision)) => recorded_diff(review, decision, cx),
-        None => Diff::new(&review.state).size_full().into_any_element(),
+        None => review.view().into_any_element(),
     }
 }
 
@@ -131,15 +192,16 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .into_iter()
         .map(|(id, anchor, comment)| (id, (anchor.description(), comment)))
         .collect();
-    let diff = Diff::new(&review.state)
-        .size_full()
-        .annotations(annotations)
-        .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-            Some((description, comment)) => {
-                recorded_annotation(annotation.id().clone(), description.clone(), comment, cx)
-            }
-            None => div().into_any_element(),
-        });
+    let diff =
+        review
+            .view()
+            .annotations(annotations)
+            .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
+                Some((description, comment)) => {
+                    recorded_annotation(annotation.id().clone(), description.clone(), comment, cx)
+                }
+                None => div().into_any_element(),
+            });
     div()
         .size_full()
         .flex()
@@ -173,7 +235,7 @@ fn drafted_diff(
     draft: &DecisionDraft,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    let diff = Diff::new(&review.state).size_full();
+    let diff = review.view();
     let editable = draft.is_editable();
     let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
         draft
@@ -197,10 +259,90 @@ fn drafted_diff(
     .render_annotation(move |annotation, _, cx| {
         annotation_card(annotation.id(), &cards, editable, cx)
     })
+    .gutter_markers([review.start_comment_marker()])
+    .render_gutter_marker({
+        let queue_window = cx.weak_entity();
+        move |marker, _, cx| {
+            if editable {
+                start_comment_button(marker, queue_window.clone(), cx).into_any_element()
+            } else {
+                div().into_any_element()
+            }
+        }
+    })
     .when(editable, |diff| {
+        let queue_window = cx.weak_entity();
         diff.hover_highlight(DiffHoverHighlight::LineNumber)
+            .on_line_hover(move |line, _, cx| {
+                if let Some(line) = line {
+                    queue_window
+                        .update(cx, |queue_window, cx| {
+                            queue_window.hover_diff_line(line, cx)
+                        })
+                        .ok();
+                }
+            })
+    })
+    .map(|diff| {
+        let finish = |queue_window: &mut QueueWindow,
+                      _: &MouseUpEvent,
+                      window: &mut Window,
+                      cx: &mut Context<QueueWindow>| {
+            queue_window.finish_selecting_lines(window, cx)
+        };
+        div()
+            .size_full()
+            .on_mouse_up(MouseButton::Left, cx.listener(finish))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(finish))
+            .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, _| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    queue_window.abandon_selecting_lines()
+                }
+            }))
+            .child(diff)
     })
     .into_any_element()
+}
+
+fn start_comment_button(
+    marker: &DiffGutterMarker,
+    queue_window: WeakEntity<QueueWindow>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let line = marker.position().clone();
+    let theme = cx.theme();
+    div()
+        .id("start-comment")
+        .test_support()
+        .role(Role::Button)
+        .aria_label(SharedString::from(format!(
+            "Comment on {} line {}",
+            match line.side() {
+                DiffSide::Original => "old",
+                DiffSide::Modified => "new",
+            },
+            line.line()
+        )))
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme.radius)
+        .bg(theme.primary)
+        .text_color(theme.primary_foreground)
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover("diff-line", |button| button.opacity(1.))
+        .child(Icon::new(IconName::Plus).xsmall())
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            cx.stop_propagation();
+            let extending = event.modifiers.shift;
+            queue_window
+                .update(cx, |queue_window, cx| {
+                    queue_window.start_selecting_lines(&line, extending, cx)
+                })
+                .ok();
+        })
 }
 
 fn remove_listener(id: ElementId, cx: &Context<QueueWindow>) -> ClickHandler {

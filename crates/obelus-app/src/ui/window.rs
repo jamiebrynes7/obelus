@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffEvent, DiffMode, DiffState};
+use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffMode, DiffState};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
     Pixels, Render, Styled, Subscription, Window, div, px,
@@ -14,6 +14,7 @@ use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::LineAnchor;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::diff::ReviewDiff;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::sidebar::{SidebarView, SidebarWidth};
@@ -186,6 +187,52 @@ impl QueueWindow {
             window.focus(&comment, cx);
         }
         cx.notify();
+    }
+
+    pub fn hover_diff_line(&mut self, line: &DiffLinePosition, cx: &mut Context<Self>) {
+        if let Some(review) = self.shown_diff_mut()
+            && review.marker_moved_to(line, cx)
+        {
+            cx.notify();
+        }
+    }
+
+    pub fn start_selecting_lines(
+        &mut self,
+        line: &DiffLinePosition,
+        extending: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(review) = self.shown_diff_mut() {
+            review.start_selecting_lines(line, extending, cx);
+        }
+    }
+
+    pub fn abandon_selecting_lines(&mut self) {
+        if let Some(review) = self.shown_diff_mut() {
+            review.finish_selecting_lines();
+        }
+    }
+
+    pub fn finish_selecting_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.shown_diff_mut() else {
+            return;
+        };
+        if !review.finish_selecting_lines() {
+            return;
+        }
+        let state = review.state().clone();
+        self.annotate_selection(&state, window, cx);
+    }
+
+    fn shown_diff_mut(&mut self) -> Option<&mut ReviewDiff> {
+        match &mut self.open_session {
+            OpenSession::Showing {
+                content: ShownContent::Diff(review),
+                ..
+            } => Some(review),
+            _ => None,
+        }
     }
 
     pub fn toggle_overall_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
