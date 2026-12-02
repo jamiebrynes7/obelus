@@ -1,13 +1,16 @@
+use std::collections::HashMap;
+
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Window,
-    div,
+    App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
+    Window, div,
 };
-use obelus_protocol::SessionId;
+use obelus_protocol::{SessionId, Verdict};
 
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
+use crate::ui::decision_bar::{self, DecisionDraft};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::{content, sidebar};
 
@@ -16,6 +19,7 @@ pub struct QueueWindow {
     queue: Entity<SessionQueue>,
     open_session: OpenSession<ShownContent>,
     pending_order: PendingOrder,
+    decision_drafts: HashMap<SessionId, DecisionDraft>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
 }
@@ -28,7 +32,9 @@ impl QueueWindow {
             }
             cx.notify();
         });
-        let rerender_on_queue_change = cx.observe(&queue, |this, _, cx| {
+        let rerender_on_queue_change = cx.observe(&queue, |this, queue, cx| {
+            this.decision_drafts
+                .retain(|id, _| queue.read(cx).is_pending(id));
             this.follow_open_session_out_of_pending(cx);
             cx.notify();
         });
@@ -38,6 +44,7 @@ impl QueueWindow {
             queue,
             open_session: OpenSession::default(),
             pending_order,
+            decision_drafts: HashMap::new(),
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
         }
@@ -70,6 +77,43 @@ impl QueueWindow {
         .detach();
     }
 
+    pub fn decide(&mut self, verdict: Verdict, cx: &mut Context<Self>) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        let Some(ruling) = self
+            .decision_drafts
+            .get_mut(&id)
+            .and_then(|draft| draft.begin_sending(verdict, cx))
+        else {
+            return;
+        };
+        cx.notify();
+        let decided = self.link.read(cx).decide(id.clone(), ruling);
+        cx.spawn(async move |this, cx| {
+            let outcome = decided.await;
+            if let Err(error) = &outcome {
+                tracing::warn!(%id, %error, "failed to decide a session");
+            }
+            this.update(cx, |this, cx| {
+                if let Some(draft) = this.decision_drafts.get_mut(&id) {
+                    draft.sent(outcome);
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn decidable_session(&self, cx: &App) -> Option<SessionId> {
+        match &self.open_session {
+            OpenSession::Showing { id, .. } if self.queue.read(cx).is_pending(id) => {
+                Some(id.clone())
+            }
+            _ => None,
+        }
+    }
+
     fn follow_open_session_out_of_pending(&mut self, cx: &mut Context<Self>) {
         let previous = std::mem::replace(
             &mut self.pending_order,
@@ -95,7 +139,7 @@ impl QueueWindow {
 }
 
 impl Render for QueueWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = sidebar::sidebar(
             self.link.read(cx).connection(),
             self.queue.read(cx),
@@ -103,6 +147,13 @@ impl Render for QueueWindow {
             cx,
         );
         let content = content::content_pane(&self.open_session, cx);
+        let decision_bar = self.decidable_session(cx).map(|id| {
+            if !self.decision_drafts.contains_key(&id) {
+                let draft = DecisionDraft::new(window, cx);
+                self.decision_drafts.insert(id.clone(), draft);
+            }
+            decision_bar::decision_bar(&self.decision_drafts[&id], cx)
+        });
         let theme = cx.theme();
         div()
             .size_full()
@@ -110,7 +161,16 @@ impl Render for QueueWindow {
             .bg(theme.background)
             .text_color(theme.foreground)
             .child(sidebar)
-            .child(content)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(content)
+                    .children(decision_bar),
+            )
     }
 }
 

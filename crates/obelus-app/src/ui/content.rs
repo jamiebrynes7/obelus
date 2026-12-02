@@ -12,7 +12,7 @@ pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let pane = div().id("content").flex_1().min_w_0().h_full();
+    let pane = div().id("content").flex_1().min_h_0().w_full();
     match open_session {
         OpenSession::Nothing => pane.overflow_y_scroll().child(notice::notice(
             "no-open-session",

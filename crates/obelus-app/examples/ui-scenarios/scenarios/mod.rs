@@ -1,4 +1,5 @@
 mod content;
+mod decision_bar;
 mod sidebar;
 
 use crate::harness::Harness;
@@ -8,7 +9,11 @@ pub struct Scenario {
     pub run: fn(&mut Harness) -> anyhow::Result<()>,
 }
 
-const GROUPS: &[&[Scenario]] = &[sidebar::SCENARIOS, content::SCENARIOS];
+const GROUPS: &[&[Scenario]] = &[
+    sidebar::SCENARIOS,
+    content::SCENARIOS,
+    decision_bar::SCENARIOS,
+];
 
 pub fn all() -> impl Iterator<Item = &'static Scenario> {
     GROUPS.iter().copied().flatten()
