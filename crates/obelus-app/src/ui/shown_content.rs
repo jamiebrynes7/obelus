@@ -1,9 +1,10 @@
-use gpui_kit::component::diff::{DiffFile, DiffState};
-use gpui_kit::{App, AppContext, Entity, SharedString};
+use gpui_kit::component::diff::DiffFile;
+use gpui_kit::{App, SharedString};
 
 use crate::content::{MarkdownDoc, SessionContent};
+use crate::ui::diff::ReviewDiff;
 
-pub enum ShownContent<Diff = Entity<DiffState>> {
+pub enum ShownContent<Diff = ReviewDiff> {
     Markdown(MarkdownDoc),
     Diff(Diff),
     EmptyPatch,
@@ -33,7 +34,7 @@ impl ParsedContent {
     pub fn show(self, cx: &mut App) -> ShownContent {
         match self {
             Self::Markdown(doc) => ShownContent::Markdown(doc),
-            Self::Diff(files) => ShownContent::Diff(cx.new(|cx| DiffState::new(files, cx))),
+            Self::Diff(files) => ShownContent::Diff(ReviewDiff::new(files, cx)),
             Self::EmptyPatch => ShownContent::EmptyPatch,
             Self::UnparsedPatch { source, error } => ShownContent::UnparsedPatch { source, error },
         }
@@ -65,8 +66,9 @@ mod tests {
                 patch: patch.to_owned(),
             };
             match ParsedContent::parse(review).show(cx) {
-                ShownContent::Diff(state) => Outline::Files(
-                    state
+                ShownContent::Diff(review) => Outline::Files(
+                    review
+                        .state()
                         .read(cx)
                         .files()
                         .iter()

@@ -1,12 +1,149 @@
-use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{Diff, DiffState};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::diff::{
+    Diff, DiffAnnotation, DiffEvent, DiffFile, DiffHoverHighlight, DiffLineRange, DiffState,
+};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement, ParentElement, Role, SharedString, Styled,
-    TestSupportExt, div, prelude::*,
+    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement,
+    ParentElement, Role, SharedString, Styled, Subscription, TestSupportExt, Window, div,
+    prelude::*,
 };
 
-pub fn diff(state: &Entity<DiffState>) -> AnyElement {
-    Diff::new(state).size_full().into_any_element()
+use crate::ui::QueueWindow;
+use crate::ui::decision_bar::DecisionDraft;
+
+pub struct ReviewDiff {
+    state: Entity<DiffState>,
+    _selection_kept_on_one_side: Subscription,
+}
+
+impl ReviewDiff {
+    pub fn new(files: Vec<DiffFile>, cx: &mut App) -> Self {
+        let state = cx.new(|cx| DiffState::new(files, cx));
+        let selection_kept_on_one_side = cx.subscribe(&state, |state, event, cx| {
+            if let DiffEvent::SelectionChanged(Some(range)) = event
+                && range.side() != range.end_side()
+            {
+                let restarted_on_the_end_side = DiffLineRange::new(
+                    range.path().clone(),
+                    range.end_side(),
+                    range.end(),
+                    range.end(),
+                );
+                state.update(cx, |state, cx| {
+                    state.set_selected_lines(Some(restarted_on_the_end_side), cx)
+                });
+            }
+        });
+        Self {
+            state,
+            _selection_kept_on_one_side: selection_kept_on_one_side,
+        }
+    }
+
+    pub fn state(&self) -> &Entity<DiffState> {
+        &self.state
+    }
+}
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+struct AnnotationCard {
+    description: SharedString,
+    comment: Entity<TextareaState>,
+    remove: ClickHandler,
+}
+
+pub fn diff(
+    review: &ReviewDiff,
+    draft: Option<&DecisionDraft>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    let diff = Diff::new(&review.state).size_full();
+    let Some(draft) = draft else {
+        return diff.into_any_element();
+    };
+    let editable = draft.is_editable();
+    let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
+        draft
+            .annotations()
+            .iter()
+            .map(|annotation| {
+                (
+                    annotation.id.clone(),
+                    AnnotationCard {
+                        description: annotation.anchor.description(),
+                        comment: annotation.comment.clone(),
+                        remove: remove_listener(annotation.id.clone(), cx),
+                    },
+                )
+            })
+            .collect(),
+    );
+    diff.annotations(draft.annotations().iter().map(|annotation| {
+        DiffAnnotation::line(annotation.id.clone(), annotation.anchor.last_line())
+    }))
+    .render_annotation(move |annotation, _, cx| {
+        annotation_card(annotation.id(), &cards, editable, cx)
+    })
+    .when(editable, |diff| {
+        diff.hover_highlight(DiffHoverHighlight::LineNumber)
+    })
+    .into_any_element()
+}
+
+fn remove_listener(id: ElementId, cx: &Context<QueueWindow>) -> ClickHandler {
+    Rc::new(cx.listener(move |queue_window, _: &ClickEvent, _, cx| {
+        queue_window.remove_annotation(&id, cx)
+    }))
+}
+
+fn annotation_card(
+    id: &ElementId,
+    cards: &HashMap<ElementId, AnnotationCard>,
+    editable: bool,
+    cx: &App,
+) -> AnyElement {
+    let Some(card) = cards.get(id) else {
+        return div().into_any_element();
+    };
+    let remove = card.remove.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(card.description.clone()),
+                )
+                .child(
+                    Button::new("remove-annotation")
+                        .label("Remove")
+                        .ghost()
+                        .xsmall()
+                        .disabled(!editable)
+                        .on_click(move |event, window, cx| remove(event, window, cx)),
+                ),
+        )
+        .child(
+            div().id("annotation-comment").test_support().child(
+                Textarea::new(&card.comment)
+                    .aria_label(card.description.clone())
+                    .disabled(!editable),
+            ),
+        )
+        .into_any_element()
 }
 
 pub fn unparsed_patch(source: &SharedString, error: &SharedString, cx: &App) -> AnyElement {

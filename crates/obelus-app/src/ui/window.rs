@@ -1,15 +1,17 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::diff::{DiffEvent, DiffState};
 use gpui_kit::{
-    App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window, div,
+    App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window, div,
 };
 use obelus_protocol::{SessionId, Verdict};
 
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
+use crate::ui::annotation_draft::LineAnchor;
 use crate::ui::decision_bar::{self, DecisionDraft};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::{content, sidebar};
@@ -20,6 +22,7 @@ pub struct QueueWindow {
     open_session: OpenSession<ShownContent>,
     pending_order: PendingOrder,
     decision_drafts: HashMap<SessionId, DecisionDraft>,
+    annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
 }
@@ -45,6 +48,7 @@ impl QueueWindow {
             open_session: OpenSession::default(),
             pending_order,
             decision_drafts: HashMap::new(),
+            annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
         }
@@ -105,6 +109,77 @@ impl QueueWindow {
         .detach();
     }
 
+    fn annotate_selections_of_the_open_diff(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let OpenSession::Showing {
+            content: ShownContent::Diff(review),
+            ..
+        } = &self.open_session
+        else {
+            self.annotating_selections_of = None;
+            return;
+        };
+        let state = review.state().clone();
+        if self
+            .annotating_selections_of
+            .as_ref()
+            .is_some_and(|(followed, _)| *followed == state.entity_id())
+        {
+            return;
+        }
+        let mut line_numbers_pressed = false;
+        let subscription = cx.subscribe_in(
+            &state,
+            window,
+            move |this, state, event, window, cx| match event {
+                DiffEvent::SelectionStarted(_) => line_numbers_pressed = true,
+                DiffEvent::SelectionEnded(_) if std::mem::take(&mut line_numbers_pressed) => {
+                    this.annotate_selection(state, window, cx)
+                }
+                _ => {}
+            },
+        );
+        self.annotating_selections_of = Some((state.entity_id(), subscription));
+    }
+
+    fn annotate_selection(
+        &mut self,
+        diff: &Entity<DiffState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        let Some(draft) = self.decision_drafts.get_mut(&id) else {
+            return;
+        };
+        let diff = diff.read(cx);
+        let Some(anchor) = diff.selected_lines().and_then(|selected| {
+            let file = diff
+                .files()
+                .iter()
+                .find(|file| file.path() == selected.path())?;
+            LineAnchor::of(&selected, file, &diff.selected_text(cx))
+        }) else {
+            return;
+        };
+        if let Some(annotation) = draft.annotate(anchor, window, cx) {
+            let comment = annotation.comment.focus_handle(cx);
+            window.focus(&comment, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        if let Some(draft) = self.decision_drafts.get_mut(&id) {
+            draft.remove_annotation(annotation);
+            cx.notify();
+        }
+    }
+
     fn decidable_session(&self, cx: &App) -> Option<SessionId> {
         match &self.open_session {
             OpenSession::Showing { id, .. } if self.queue.read(cx).is_pending(id) => {
@@ -146,14 +221,17 @@ impl Render for QueueWindow {
             self.open_session.open_id(),
             cx,
         );
-        let content = content::content_pane(&self.open_session, cx);
-        let decision_bar = self.decidable_session(cx).map(|id| {
-            if !self.decision_drafts.contains_key(&id) {
-                let draft = DecisionDraft::new(window, cx);
-                self.decision_drafts.insert(id.clone(), draft);
-            }
-            decision_bar::decision_bar(&self.decision_drafts[&id], cx)
-        });
+        self.annotate_selections_of_the_open_diff(window, cx);
+        let decidable = self.decidable_session(cx);
+        if let Some(id) = &decidable
+            && !self.decision_drafts.contains_key(id)
+        {
+            let draft = DecisionDraft::new(window, cx);
+            self.decision_drafts.insert(id.clone(), draft);
+        }
+        let draft = decidable.as_ref().map(|id| &self.decision_drafts[id]);
+        let content = content::content_pane(&self.open_session, draft, cx);
+        let decision_bar = draft.map(|draft| decision_bar::decision_bar(draft, cx));
         let theme = cx.theme();
         div()
             .size_full()

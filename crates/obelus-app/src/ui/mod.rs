@@ -1,3 +1,4 @@
+mod annotation_draft;
 mod content;
 mod decision_bar;
 mod diff;
