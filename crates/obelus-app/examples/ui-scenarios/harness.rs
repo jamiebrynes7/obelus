@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
 use obelus_app::Config;
-use obelus_client::Client;
+use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
 
@@ -41,7 +41,7 @@ impl Harness {
     }
 
     pub fn file(&self, session: NewSession) -> anyhow::Result<SessionId> {
-        Client::connect(&self.daemon.home().socket())
+        Client::connect_with_options(ConnectOptions::default().socket(self.daemon.home().socket()))
             .and_then(|mut client| client.create(session))
             .context("failed to file a session into the scenario daemon")
     }

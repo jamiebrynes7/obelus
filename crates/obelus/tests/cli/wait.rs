@@ -6,7 +6,9 @@ use obelus_protocol::SessionId;
 use obelus_protocol::test_support::{annotate_session, review_decision};
 use serde_json::{Value, json};
 
-use crate::support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
+use crate::support::{
+    ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, obelus_without_a_home, stderr,
+};
 
 const LONGER_THAN_A_POLL: Duration = Duration::from_millis(1500);
 const SOONER_THAN_A_POLL: Duration = Duration::from_millis(900);
@@ -184,6 +186,21 @@ fn a_malformed_id_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(1));
     assert!(
         stderr(&output).contains("invalid session id"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn waiting_with_no_obelus_home_to_find_the_daemon_is_a_usage_error() {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon);
+
+    let output = obelus_without_a_home(daemon.root(), &["wait", id.as_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("cannot locate the obelus home"),
         "{}",
         stderr(&output)
     );

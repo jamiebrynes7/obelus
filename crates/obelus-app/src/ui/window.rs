@@ -180,7 +180,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui_kit::{TestAppContext, WindowHandle};
-    use obelus_client::Client;
+    use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::annotate_session;
     use obelusd::test_support::TestDaemon;
 
@@ -215,7 +215,7 @@ mod tests {
     }
 
     fn file(daemon: &TestDaemon, title: &str) -> SessionId {
-        Client::connect(&daemon.home().socket())
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
             .unwrap()
             .create(annotate_session(title, "/repo"))
             .unwrap()
@@ -227,13 +227,14 @@ mod tests {
         staying: &[&SessionId],
         cx: &mut TestAppContext,
     ) {
-        let still_pending: Vec<_> = Client::connect(&daemon.home().socket())
-            .unwrap()
-            .list()
-            .unwrap()
-            .into_iter()
-            .filter(|session| staying.contains(&&session.metadata.id))
-            .collect();
+        let still_pending: Vec<_> =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap()
+                .list()
+                .unwrap()
+                .into_iter()
+                .filter(|session| staying.contains(&&session.metadata.id))
+                .collect();
         queue.update(cx, |queue, cx| {
             queue.replace(still_pending);
             cx.notify();
@@ -292,10 +293,11 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let mut daemon = TestDaemon::start();
-        let id = Client::connect(&daemon.home().socket())
-            .unwrap()
-            .create(annotate_session("Spec", "/repo"))
-            .unwrap();
+        let id =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap()
+                .create(annotate_session("Spec", "/repo"))
+                .unwrap();
         daemon.stop();
         let window = queue_window(&daemon, cx);
 

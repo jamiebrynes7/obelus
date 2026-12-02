@@ -3,7 +3,9 @@ use std::process::Command;
 
 use obelus_protocol::{Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, Subject};
 
-use crate::support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
+use crate::support::{
+    ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, obelus_without_a_home, stderr,
+};
 
 const DOC: &str = "# Design\n\nSome prose.\n";
 
@@ -230,4 +232,21 @@ fn a_document_over_the_request_limit_exits_1_and_files_nothing() {
     );
     assert_eq!(daemon.list(), []);
     assert!(daemon.session_dir_names().is_empty());
+}
+
+#[test]
+fn filing_with_no_obelus_home_to_find_the_daemon_is_a_usage_error() {
+    let workdir = workdir_with_doc();
+
+    let output = obelus_without_a_home(
+        workdir.path(),
+        &["annotate", "--title", "Design review", "doc.md"],
+    );
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("cannot locate the obelus home"),
+        "{}",
+        stderr(&output)
+    );
 }

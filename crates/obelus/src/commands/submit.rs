@@ -5,13 +5,12 @@ use obelus_client::Client;
 use obelus_protocol::NewSession;
 
 use crate::commands::arguments::require_utf8;
-use crate::commands::socket::obelusd_socket;
 use crate::failure::Failure;
 use crate::git::resolve_group;
 use crate::output::Filed;
 
 pub fn submit(session: NewSession) -> Result<Filed, Failure> {
-    let mut client = Client::connect(&obelusd_socket()?)?;
+    let mut client = Client::connect()?;
     Ok(Filed::from(client.create(session)?))
 }
 

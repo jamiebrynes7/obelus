@@ -1,10 +1,9 @@
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use obelus_client::Client;
+use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::SessionId;
 
-use crate::commands::socket::obelusd_socket;
 use crate::failure::Failure;
 use crate::output::{Decided, Pending, Waited};
 
@@ -14,11 +13,12 @@ const POLL_REPLY_CEILING: Duration = Duration::from_secs(5);
 
 pub fn wait(id: String, timeout: Option<Duration>) -> Result<Waited, Failure> {
     let id = SessionId::try_from(id).map_err(|error| Failure::Usage(error.to_string()))?;
-    let socket = obelusd_socket()?;
     let deadline = timeout.and_then(|timeout| SystemTime::now().checked_add(timeout));
     loop {
         let reply_timeout = poll_reply_timeout(deadline, SystemTime::now());
-        let mut client = Client::connect_with_default_reply_timeout(&socket, reply_timeout)?;
+        let mut client = Client::connect_with_options(
+            ConnectOptions::default().default_reply_timeout(reply_timeout),
+        )?;
         if let Some(decision) = client.decision(id.clone())? {
             return Ok(Waited::Decided(Decided::new(id, decision)));
         }

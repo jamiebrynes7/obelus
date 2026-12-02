@@ -5,7 +5,7 @@ use std::process::{Command, Output, Stdio};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use obelus_client::Client;
+use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{DaemonHello, Home, PROTOCOL_VERSION, SessionSummary};
 pub use obelusd::test_support::TestDaemon;
 use tempfile::TempDir;
@@ -20,7 +20,8 @@ pub trait TestDaemonExt {
 
 impl TestDaemonExt for TestDaemon {
     fn client(&self) -> Client {
-        Client::connect(&self.home().socket()).unwrap()
+        Client::connect_with_options(ConnectOptions::default().socket(self.home().socket()))
+            .unwrap()
     }
 }
 
@@ -28,6 +29,16 @@ pub fn obelus(root: &Path, working_dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_obelus"))
         .args(args)
         .env("OBELUS_HOME", root)
+        .current_dir(working_dir)
+        .output()
+        .unwrap()
+}
+
+pub fn obelus_without_a_home(working_dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_obelus"))
+        .args(args)
+        .env_remove("OBELUS_HOME")
+        .env_remove("HOME")
         .current_dir(working_dir)
         .output()
         .unwrap()

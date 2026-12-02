@@ -2,13 +2,13 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use obelus_client::{Client, ClientError, Events};
+use obelus_client::{Client, ClientError, ConnectOptions, Events};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{Event, SessionId};
 use obelusd::test_support::TestDaemon;
 
 fn connect(daemon: &TestDaemon) -> Client {
-    Client::connect(&daemon.home().socket()).unwrap()
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
 }
 
 const EVENT_DEADLINE: Duration = Duration::from_secs(10);
