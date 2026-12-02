@@ -5,7 +5,8 @@ use gpui_kit::{
 };
 use obelus_protocol::Decision;
 
-use crate::content::OpenSession;
+use crate::content::{LoadFailure, OpenSession};
+use crate::daemon::Connection;
 use crate::ui::QueueWindow;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::shown_content::ShownContent;
@@ -18,6 +19,7 @@ pub enum OpenDecision<'a> {
 
 pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
+    connection: &Connection,
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
@@ -37,9 +39,23 @@ pub fn content_pane(
             pane.overflow_y_scroll()
                 .child(notice::notice("loading-session", "Loading…", cx))
         }
-        OpenSession::Unavailable { reason, .. } => {
-            pane.overflow_y_scroll().child(unavailable(reason, cx))
+        OpenSession::Unavailable {
+            failure: LoadFailure::DaemonGone { .. },
+            ..
+        } if *connection != Connection::Connected => {
+            pane.overflow_y_scroll().child(notice::notice(
+                "session-waiting-for-obelusd",
+                "This session loads once obelusd is back",
+                cx,
+            ))
         }
+        OpenSession::Unavailable {
+            failure:
+                LoadFailure::DaemonGone { reason }
+                | LoadFailure::Rejected { reason, .. }
+                | LoadFailure::Failed { reason },
+            ..
+        } => pane.overflow_y_scroll().child(unavailable(reason, cx)),
         OpenSession::Showing {
             content: ShownContent::Markdown(doc),
             ..

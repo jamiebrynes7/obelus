@@ -16,6 +16,7 @@ use crate::queue::SessionQueue;
 pub struct Link {
     socket: PathBuf,
     connection: Connection,
+    times_connected: u64,
     queue: Entity<SessionQueue>,
     _relaying_updates: Task<()>,
 }
@@ -110,6 +111,10 @@ impl Link {
         &self.connection
     }
 
+    pub fn times_connected(&self) -> u64 {
+        self.times_connected
+    }
+
     fn relay(
         socket: PathBuf,
         mut received: UnboundedReceiver<LinkUpdate>,
@@ -126,6 +131,7 @@ impl Link {
         Self {
             socket,
             connection: Connection::Connecting,
+            times_connected: 0,
             queue,
             _relaying_updates: relaying_updates,
         }
@@ -139,6 +145,7 @@ impl Link {
                     queue.replace(sessions);
                     cx.notify();
                 });
+                self.times_connected += 1;
                 self.show(Connection::Connected, cx);
             }
             LinkUpdate::Received(event) => {
@@ -270,6 +277,7 @@ mod tests {
             Connection::Connected
         );
         assert_eq!(queued_ids(&queue, cx), ["ob-bbbbb1"]);
+        assert_eq!(link.read_with(cx, |link, _| link.times_connected()), 2);
     }
 
     #[gpui_kit::test]

@@ -53,6 +53,10 @@ impl Harness {
             .context("failed to decide a session in the scenario daemon")
     }
 
+    pub fn stop_daemon(&mut self) {
+        self.daemon.stop();
+    }
+
     pub fn update_window<R>(
         &mut self,
         update: impl FnOnce(&mut Window, &mut App) -> R,
