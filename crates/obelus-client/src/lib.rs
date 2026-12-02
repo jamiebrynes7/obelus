@@ -37,8 +37,10 @@ pub enum ClientError {
     },
     #[error("{0}")]
     VersionMismatch(#[source] VersionMismatch),
+    #[error("obelusd rejected the handshake: {message}")]
+    HandshakeRejected { code: ErrorCode, message: String },
     #[error("obelusd: {message}")]
-    Rejected { code: ErrorCode, message: String },
+    RequestRejected { code: ErrorCode, message: String },
     #[error("lost connection to obelusd: {0}")]
     Connection(#[source] io::Error),
     #[error("obelusd did not reply within {after:?}")]
@@ -117,7 +119,9 @@ impl Client {
                 daemon: version,
             })),
             DaemonHello::VersionMismatch(mismatch) => Err(ClientError::VersionMismatch(mismatch)),
-            DaemonHello::Error { code, message } => Err(ClientError::Rejected { code, message }),
+            DaemonHello::Error { code, message } => {
+                Err(ClientError::HandshakeRejected { code, message })
+            }
         }
     }
 
@@ -169,7 +173,9 @@ impl Client {
 
     fn request(&mut self, request: &Request) -> Result<Response, ClientError> {
         match self.exchange(request, self.default_timeout())? {
-            Response::Error { code, message } => Err(ClientError::Rejected { code, message }),
+            Response::Error { code, message } => {
+                Err(ClientError::RequestRejected { code, message })
+            }
             response => Ok(response),
         }
     }
@@ -264,23 +270,31 @@ mod tests {
         stream: UnixStream,
         answer: impl FnOnce(&mut UnixStream) + Send + 'static,
     ) -> JoinHandle<()> {
+        daemon_answering_hello(
+            stream,
+            DaemonHello::Hello {
+                version: PROTOCOL_VERSION,
+            },
+            |reader, writer| {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                answer(writer);
+            },
+        )
+    }
+
+    fn daemon_answering_hello(
+        stream: UnixStream,
+        hello: DaemonHello,
+        then: impl FnOnce(&mut BufReader<UnixStream>, &mut UnixStream) + Send + 'static,
+    ) -> JoinHandle<()> {
         thread::spawn(move || {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut writer = stream;
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            writeln!(
-                writer,
-                "{}",
-                serde_json::to_string(&DaemonHello::Hello {
-                    version: PROTOCOL_VERSION
-                })
-                .unwrap()
-            )
-            .unwrap();
-            line.clear();
-            reader.read_line(&mut line).unwrap();
-            answer(&mut writer);
+            writeln!(writer, "{}", serde_json::to_string(&hello).unwrap()).unwrap();
+            then(&mut reader, &mut writer);
         })
     }
 
@@ -304,6 +318,32 @@ mod tests {
             Client::handshake(client_end, SHORT_DEFAULT).unwrap(),
             daemon,
         )
+    }
+
+    #[test]
+    fn a_rejected_hello_is_a_handshake_rejection() {
+        let (client_end, daemon_end) = UnixStream::pair().unwrap();
+        let daemon = daemon_answering_hello(
+            daemon_end,
+            DaemonHello::Error {
+                code: ErrorCode::RequestTooLarge,
+                message: "hello exceeds the limit".to_owned(),
+            },
+            |_, _| {},
+        );
+
+        let outcome = Client::handshake(client_end, SHORT_DEFAULT);
+
+        assert!(
+            matches!(
+                &outcome,
+                Err(ClientError::HandshakeRejected { code: ErrorCode::RequestTooLarge, message })
+                    if message == "hello exceeds the limit"
+            ),
+            "{:?}",
+            outcome.err()
+        );
+        daemon.join().unwrap();
     }
 
     #[test]
@@ -352,7 +392,7 @@ mod tests {
         assert!(
             matches!(
                 &outcome,
-                Err(ClientError::Rejected { code: ErrorCode::Storage, message })
+                Err(ClientError::RequestRejected { code: ErrorCode::Storage, message })
                     if message == "failed to store session: disk full"
             ),
             "{outcome:?}"

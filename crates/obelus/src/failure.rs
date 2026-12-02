@@ -15,7 +15,7 @@ impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
         match error {
             ClientError::RequestTooLarge { .. }
-            | ClientError::Rejected {
+            | ClientError::RequestRejected {
                 code: ErrorCode::RequestTooLarge,
                 ..
             }
@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn an_oversized_request_rejected_by_the_daemon_is_a_usage_failure() {
-        let failure = Failure::from(ClientError::Rejected {
+        let failure = Failure::from(ClientError::RequestRejected {
             code: ErrorCode::RequestTooLarge,
             message: "request exceeds the limit".to_owned(),
         });
@@ -67,9 +67,19 @@ mod tests {
 
     #[test]
     fn any_other_daemon_rejection_is_a_daemon_failure() {
-        let failure = Failure::from(ClientError::Rejected {
+        let failure = Failure::from(ClientError::RequestRejected {
             code: ErrorCode::Storage,
             message: "disk full".to_owned(),
+        });
+
+        assert_eq!(failure.exit_code(), Exit::Daemon);
+    }
+
+    #[test]
+    fn an_oversized_hello_rejected_by_the_daemon_is_a_daemon_failure() {
+        let failure = Failure::from(ClientError::HandshakeRejected {
+            code: ErrorCode::RequestTooLarge,
+            message: "hello exceeds the limit".to_owned(),
         });
 
         assert_eq!(failure.exit_code(), Exit::Daemon);
