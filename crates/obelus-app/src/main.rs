@@ -2,7 +2,7 @@ mod logging;
 
 use std::process::ExitCode;
 
-use obelus_app::Config;
+use obelus_app::{AppAssets, Config};
 use obelus_protocol::Home;
 
 fn main() -> ExitCode {
@@ -15,7 +15,7 @@ fn main() -> ExitCode {
         }
     };
     logging::install_logger(config.home.logs());
-    let application = gpui_kit::application();
+    let application = gpui_kit::application().with_assets(AppAssets);
     application.on_reopen(|cx| {
         if let Err(error) = obelus_app::show_queue_window(cx) {
             tracing::error!(%error, "failed to reopen the queue window");
