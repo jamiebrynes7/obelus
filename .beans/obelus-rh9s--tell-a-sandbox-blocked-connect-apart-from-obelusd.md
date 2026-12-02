@@ -1,10 +1,11 @@
 ---
 # obelus-rh9s
 title: Tell a sandbox-blocked connect apart from obelusd not running
-status: todo
+status: completed
 type: task
+priority: normal
 created_at: 2026-12-02T13:11:39Z
-updated_at: 2026-12-02T13:11:39Z
+updated_at: 2026-12-02T13:53:57Z
 parent: obelus-255b
 ---
 
@@ -12,5 +13,9 @@ parent: obelus-255b
 
 draftmux treats only `NotFound` and `ConnectionRefused` as "not listening" and gives any other connect error a hint to run outside the sandbox (draftmux `crates/draftmux/src/ipc.rs:192-213`).
 
-- [ ] Report "not running" only for `NotFound` / `ConnectionRefused`; give other connect errors a message naming the error and suggesting the shell sandbox
-- [ ] Test both messages
+- [x] Report "not running" only for `NotFound` / `ConnectionRefused`; give other connect errors a message naming the error and suggesting the shell sandbox
+- [x] Test both messages
+
+## Summary of Changes
+
+`ClientError::Unreachable` now words its message from the same predicate `is_not_running` uses (`means_not_listening`: NotFound / ConnectionRefused). Those still read "obelusd is not running (socket …)"; any other connect error reads "cannot connect to obelusd (socket …): <os error>; a sandbox may be denying access to the socket". The hint is reader-neutral because the GUI shows the same text in its disconnected state. Unit tests pin both messages; the spec's error-handling table gains a row for the new case.
