@@ -2,6 +2,7 @@ mod annotation;
 mod content;
 mod decision_draft;
 mod diff;
+mod line_number_selection;
 mod markdown;
 mod marker_selection;
 mod notice;

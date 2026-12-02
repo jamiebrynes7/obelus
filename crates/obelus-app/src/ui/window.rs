@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffEvent, DiffLinePosition, DiffMode, DiffState};
+use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
     Pixels, Render, Styled, Subscription, Window, div, px,
@@ -148,41 +148,23 @@ impl QueueWindow {
         {
             return;
         }
-        let mut line_numbers_pressed = false;
-        let subscription = cx.subscribe_in(
-            &state,
-            window,
-            move |this, state, event, window, cx| match event {
-                DiffEvent::SelectionStarted(_) => line_numbers_pressed = true,
-                DiffEvent::SelectionEnded(_) if std::mem::take(&mut line_numbers_pressed) => {
-                    this.annotate_selection(state, window, cx)
-                }
-                _ => {}
-            },
-        );
+        let subscription = cx.subscribe_in(&state, window, |this, state, event, window, cx| {
+            let finished = this
+                .shown_diff_mut()
+                .filter(|review| review.state() == state)
+                .and_then(|review| review.follow_line_number_selection(event, cx));
+            if let Some(anchor) = finished {
+                this.annotate(anchor, window, cx);
+            }
+        });
         self.annotating_selections_of = Some((state.entity_id(), subscription));
     }
 
-    fn annotate_selection(
-        &mut self,
-        diff: &Entity<DiffState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn annotate(&mut self, anchor: LineAnchor, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
         let Some(draft) = self.decision_drafts.get_mut(&id) else {
-            return;
-        };
-        let diff = diff.read(cx);
-        let Some(anchor) = diff.selected_lines().and_then(|selected| {
-            let file = diff
-                .files()
-                .iter()
-                .find(|file| file.path() == selected.path())?;
-            LineAnchor::of(&selected, file, &diff.selected_text(cx))
-        }) else {
             return;
         };
         if let Some(annotation) = draft.annotate(anchor, window, cx) {
@@ -200,32 +182,30 @@ impl QueueWindow {
         }
     }
 
-    pub fn start_selecting_lines(
+    pub fn start_marker_selection(
         &mut self,
         line: &DiffLinePosition,
         extending: bool,
         cx: &mut Context<Self>,
     ) {
         if let Some(review) = self.shown_diff_mut() {
-            review.start_selecting_lines(line, extending, cx);
+            review.start_marker_selection(line, extending, cx);
         }
     }
 
-    pub fn abandon_selecting_lines(&mut self) {
+    pub fn abandon_marker_selection(&mut self) {
         if let Some(review) = self.shown_diff_mut() {
-            review.finish_selecting_lines();
+            review.abandon_marker_selection();
         }
     }
 
-    pub fn finish_selecting_lines(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(review) = self.shown_diff_mut() else {
-            return;
-        };
-        if !review.finish_selecting_lines() {
-            return;
+    pub fn finish_marker_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let finished = self
+            .shown_diff_mut()
+            .and_then(|review| review.finish_marker_selection(cx));
+        if let Some(anchor) = finished {
+            self.annotate(anchor, window, cx);
         }
-        let state = review.state().clone();
-        self.annotate_selection(&state, window, cx);
     }
 
     fn shown_diff_mut(&mut self) -> Option<&mut ReviewDiff> {

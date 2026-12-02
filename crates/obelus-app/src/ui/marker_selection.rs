@@ -40,6 +40,10 @@ impl MarkerSelection {
     pub fn finish(&mut self) -> bool {
         self.selecting_from.take().is_some()
     }
+
+    pub fn abandon(&mut self) {
+        self.selecting_from = None;
+    }
 }
 
 fn just(line: &DiffLinePosition) -> DiffLineRange {
@@ -142,6 +146,16 @@ mod tests {
         selection.start(&new_line(4));
 
         assert!(selection.finish());
+        assert!(!selection.finish());
+        assert_eq!(selection.extend_to(&new_line(5)), None);
+    }
+
+    #[test]
+    fn abandoning_leaves_nothing_to_finish() {
+        let mut selection = MarkerSelection::default();
+        selection.start(&new_line(4));
+        selection.abandon();
+
         assert!(!selection.finish());
         assert_eq!(selection.extend_to(&new_line(5)), None);
     }
