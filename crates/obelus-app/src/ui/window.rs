@@ -502,7 +502,7 @@ mod tests {
 
     use gpui_kit::{TestAppContext, WindowHandle};
     use obelus_client::{Client, ConnectOptions};
-    use obelus_protocol::test_support::annotate_session;
+    use obelus_protocol::test_support::{annotate_filing, annotate_session, session_id, summary};
     use obelus_protocol::{Ruling, Verdict};
     use obelusd::test_support::TestDaemon;
 
@@ -673,6 +673,31 @@ mod tests {
 
         keep_pending_only(&queue, &daemon, &[], cx);
 
+        wait_for(cx, window, "nothing is open", |open| {
+            matches!(open, OpenSession::Nothing)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_session_that_first_appears_as_the_open_one_leaves_is_not_opened_in_its_place(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let leaving = file(&daemon, "Leaving");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &leaving);
+
+        queue.update(cx, |queue, cx| {
+            queue.replace([summary(
+                "ob-zzzzz1",
+                "2026-11-29T10:00:00Z",
+                annotate_filing("Filed since", "/repo"),
+            )]);
+            cx.notify();
+        });
+
+        assert!(queue.read_with(cx, |queue, _| queue.is_pending(&session_id("ob-zzzzz1"))));
         wait_for(cx, window, "nothing is open", |open| {
             matches!(open, OpenSession::Nothing)
         });
