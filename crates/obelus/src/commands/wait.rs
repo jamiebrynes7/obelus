@@ -9,13 +9,17 @@ use crate::failure::Failure;
 use crate::output::{Decided, Pending, Waited};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+const POLL_REPLY_FLOOR: Duration = Duration::from_secs(1);
+const POLL_REPLY_CEILING: Duration = Duration::from_secs(5);
 
 pub fn wait(id: String, timeout: Option<Duration>) -> Result<Waited, Failure> {
     let id = SessionId::try_from(id).map_err(|error| Failure::Usage(error.to_string()))?;
     let socket = obelusd_socket()?;
     let deadline = timeout.and_then(|timeout| SystemTime::now().checked_add(timeout));
     loop {
-        if let Some(decision) = Client::connect(&socket)?.decision(id.clone())? {
+        let reply_timeout = poll_reply_timeout(deadline, SystemTime::now());
+        let mut client = Client::connect_with_default_reply_timeout(&socket, reply_timeout)?;
+        if let Some(decision) = client.decision(id.clone())? {
             return Ok(Waited::Decided(Decided::new(id, decision)));
         }
         let pause = match deadline {
@@ -27,6 +31,16 @@ pub fn wait(id: String, timeout: Option<Duration>) -> Result<Waited, Failure> {
         };
         thread::sleep(pause);
     }
+}
+
+fn poll_reply_timeout(deadline: Option<SystemTime>, now: SystemTime) -> Duration {
+    let Some(deadline) = deadline else {
+        return POLL_REPLY_CEILING;
+    };
+    deadline
+        .duration_since(now)
+        .unwrap_or(Duration::ZERO)
+        .clamp(POLL_REPLY_FLOOR, POLL_REPLY_CEILING)
 }
 
 pub fn parse_timeout(text: &str) -> Result<Duration, String> {
@@ -42,6 +56,45 @@ pub fn parse_timeout(text: &str) -> Result<Duration, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_without_a_deadline_bounds_each_poll_by_the_ceiling() {
+        assert_eq!(
+            poll_reply_timeout(None, SystemTime::UNIX_EPOCH),
+            POLL_REPLY_CEILING
+        );
+    }
+
+    #[test]
+    fn a_poll_is_bounded_by_the_time_left_before_the_deadline() {
+        let now = SystemTime::UNIX_EPOCH;
+        let time_left = Duration::from_millis(2500);
+
+        assert_eq!(poll_reply_timeout(Some(now + time_left), now), time_left);
+    }
+
+    #[test]
+    fn a_distant_deadline_still_bounds_a_poll_by_the_ceiling() {
+        let now = SystemTime::UNIX_EPOCH;
+
+        assert_eq!(
+            poll_reply_timeout(Some(now + Duration::from_secs(3600)), now),
+            POLL_REPLY_CEILING
+        );
+    }
+
+    #[test]
+    fn a_poll_at_or_past_the_deadline_still_gets_the_floor() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
+
+        for deadline in [
+            now,
+            now - Duration::from_secs(1),
+            now + Duration::from_millis(1),
+        ] {
+            assert_eq!(poll_reply_timeout(Some(deadline), now), POLL_REPLY_FLOOR);
+        }
+    }
 
     #[test]
     fn a_bare_number_is_seconds() {
