@@ -9,7 +9,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
 use obelus_client::{Client, ClientError, ConnectOptions, Events};
-use obelus_protocol::{Decision, Event, Ruling, Session, SessionId, SessionSummary};
+use obelus_protocol::{ErrorCode, Event, Ruling, Session, SessionId, SessionSummary};
 
 use crate::queue::SessionQueue;
 
@@ -61,8 +61,22 @@ impl Link {
         &self,
         id: SessionId,
         ruling: Ruling,
-    ) -> impl Future<Output = anyhow::Result<Decision>> + use<> {
-        self.call_off_thread("decide", move |client| client.decide(id, ruling))
+    ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        self.call_off_thread("decide", move |client| {
+            match client.decide(id.clone(), ruling.clone()) {
+                Ok(_) => Ok(()),
+                Err(
+                    rejection @ ClientError::RequestRejected {
+                        code: ErrorCode::AlreadyDecided,
+                        ..
+                    },
+                ) => match client.decision(id) {
+                    Ok(Some(stored)) if stored.ruling == ruling => Ok(()),
+                    _ => Err(rejection),
+                },
+                Err(error) => Err(error),
+            }
+        })
     }
 
     fn call_off_thread<Reply, Call>(
@@ -197,7 +211,11 @@ fn relay(
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use obelus_protocol::test_support::{annotate_decision, annotate_filing, decided, summary};
+    use obelus_protocol::Verdict;
+    use obelus_protocol::test_support::{
+        annotate_decision, annotate_filing, annotate_session, decided, session_id, summary,
+    };
+    use obelusd::test_support::TestDaemon;
 
     use super::*;
     use crate::dock::follow_pending_count;
@@ -334,5 +352,80 @@ mod tests {
 
         assert_eq!(dock.shown(), badges(&[None, Some("2"), Some("1"), None]));
         assert_eq!(queued_ids(&queue, cx), Vec::<String>::new());
+    }
+
+    fn approval() -> Ruling {
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        }
+    }
+
+    fn link_to(daemon: &TestDaemon, cx: &mut TestAppContext) -> Entity<Link> {
+        let queue = cx.new(|_| SessionQueue::default());
+        let (_updates, received) = mpsc::unbounded();
+        cx.new(|cx| Link::relay(daemon.home().socket(), received, queue, cx))
+    }
+
+    #[gpui_kit::test]
+    fn deciding_a_session_already_decided_with_the_same_ruling_counts_as_recorded(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let mut client =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap();
+        let id = client.create(annotate_session("Spec", "/a")).unwrap();
+        let recorded = client.decide(id.clone(), approval()).unwrap();
+        let link = link_to(&daemon, cx);
+
+        let decided = link.read_with(cx, |link, _| link.decide(id.clone(), approval()));
+
+        assert!(futures::executor::block_on(decided).is_ok());
+        assert_eq!(client.decision(id).unwrap(), Some(recorded));
+    }
+
+    #[gpui_kit::test]
+    fn deciding_a_session_already_decided_with_another_ruling_fails(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let mut client =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap();
+        let id = client.create(annotate_session("Spec", "/a")).unwrap();
+        let recorded = client.decide(id.clone(), approval()).unwrap();
+        let link = link_to(&daemon, cx);
+        let dismissal = Ruling {
+            verdict: Verdict::Dismissed,
+            ..approval()
+        };
+
+        let decided = link.read_with(cx, |link, _| link.decide(id.clone(), dismissal));
+
+        let error = futures::executor::block_on(decided).unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<ClientError>(),
+                Some(ClientError::RequestRejected {
+                    code: ErrorCode::AlreadyDecided,
+                    ..
+                })
+            ),
+            "{error}"
+        );
+        assert_eq!(client.decision(id).unwrap(), Some(recorded));
+    }
+
+    #[gpui_kit::test]
+    fn deciding_a_session_the_daemon_does_not_know_fails(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let link = link_to(&daemon, cx);
+
+        let decided = link.read_with(cx, |link, _| {
+            link.decide(session_id("ob-zzzzz9"), approval())
+        });
+
+        let error = futures::executor::block_on(decided).unwrap_err();
+        assert!(error.to_string().contains("ob-zzzzz9"), "{error}");
     }
 }
