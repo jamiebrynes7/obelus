@@ -33,6 +33,10 @@ impl SessionQueue {
         }
     }
 
+    pub fn is_pending(&self, id: &SessionId) -> bool {
+        self.by_id.get(id).is_some_and(SessionSummary::is_pending)
+    }
+
     pub fn has_pending(&self) -> bool {
         self.pending().next().is_some()
     }
@@ -238,6 +242,8 @@ mod tests {
 
         assert_eq!(layout(&queue), [("/a", vec!["ob-aaaaa1"])]);
         assert_eq!(queue.pending_count(), 1);
+        assert!(queue.is_pending(&staying.metadata.id));
+        assert!(!queue.is_pending(&leaving.metadata.id));
     }
 
     #[test]
@@ -252,5 +258,18 @@ mod tests {
 
         assert_eq!(layout(&queue), [("/a", vec!["ob-aaaaa1"])]);
         assert_eq!(queue.pending_count(), 1);
+    }
+
+    #[test]
+    fn a_session_the_queue_has_never_heard_of_is_not_pending() {
+        let queue = queue_of([session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z")]);
+
+        assert!(
+            !queue.is_pending(
+                &session("ob-zzzzz1", "/a", "2026-11-29T10:00:00Z")
+                    .metadata
+                    .id
+            )
+        );
     }
 }

@@ -1,4 +1,5 @@
 mod content;
+mod decision_bar;
 mod diff;
 mod markdown;
 mod notice;

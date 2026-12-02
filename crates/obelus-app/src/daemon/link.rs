@@ -9,7 +9,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
 use obelus_client::{Client, ClientError, Events};
-use obelus_protocol::{Event, Session, SessionId, SessionSummary};
+use obelus_protocol::{Decision, Event, Ruling, Session, SessionId, SessionSummary};
 
 use crate::queue::SessionQueue;
 
@@ -54,19 +54,39 @@ impl Link {
         &self,
         id: SessionId,
     ) -> impl Future<Output = anyhow::Result<Session>> + use<> {
+        self.call_off_thread("fetch", move |client| client.get(id))
+    }
+
+    pub fn decide(
+        &self,
+        id: SessionId,
+        ruling: Ruling,
+    ) -> impl Future<Output = anyhow::Result<Decision>> + use<> {
+        self.call_off_thread("decide", move |client| client.decide(id, ruling))
+    }
+
+    fn call_off_thread<Reply, Call>(
+        &self,
+        label: &'static str,
+        call: Call,
+    ) -> impl Future<Output = anyhow::Result<Reply>> + use<Reply, Call>
+    where
+        Reply: Send + 'static,
+        Call: FnOnce(&mut Client) -> Result<Reply, ClientError> + Send + 'static,
+    {
         let (sender, receiver) = oneshot::channel();
         let socket = self.socket.clone();
         let spawned = thread::Builder::new()
-            .name("obelusd-fetch".to_owned())
+            .name(format!("obelusd-{label}"))
             .spawn(move || {
-                let fetched = Client::connect(&socket).and_then(|mut client| client.get(id));
-                let _ = sender.send(fetched);
+                let replied = Client::connect(&socket).and_then(|mut client| call(&mut client));
+                let _ = sender.send(replied);
             });
         async move {
-            spawned.map_err(|error| anyhow!("failed to start fetching the session: {error}"))?;
+            spawned.map_err(|error| anyhow!("failed to start the {label} call: {error}"))?;
             Ok(receiver
                 .await
-                .map_err(|_| anyhow!("the session fetch stopped before it replied"))??)
+                .map_err(|_| anyhow!("the {label} call stopped before it replied"))??)
         }
     }
 
@@ -172,7 +192,7 @@ fn relay(
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use obelus_protocol::test_support::{annotate_filing, summary};
+    use obelus_protocol::test_support::{annotate_decision, annotate_filing, decided, summary};
 
     use super::*;
     use crate::dock::follow_pending_count;
@@ -278,5 +298,36 @@ mod tests {
             dock.shown(),
             badges(&[None, Some("1"), Some("2"), Some("1"), None])
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_decided_event_takes_the_session_off_the_badge(cx: &mut TestAppContext) {
+        let queue = cx.new(|_| SessionQueue::default());
+        let dock = RecordedDock::default();
+        let _following = cx.update(|cx| follow_pending_count(&queue, dock.clone(), cx));
+        let (updates, received) = mpsc::unbounded();
+        let _link = cx.new(|cx| Link::relay(PathBuf::new(), received, queue.clone(), cx));
+
+        for update in [
+            LinkUpdate::Subscribed(vec![session("ob-aaaaa1"), session("ob-bbbbb1")]),
+            LinkUpdate::Received(Event::Decided {
+                session: decided(
+                    session("ob-aaaaa1"),
+                    annotate_decision("2026-11-29T12:00:00Z"),
+                ),
+            }),
+            LinkUpdate::Received(Event::Decided {
+                session: decided(
+                    session("ob-bbbbb1"),
+                    annotate_decision("2026-11-29T12:00:00Z"),
+                ),
+            }),
+        ] {
+            updates.unbounded_send(update).unwrap();
+            cx.run_until_parked();
+        }
+
+        assert_eq!(dock.shown(), badges(&[None, Some("2"), Some("1"), None]));
+        assert_eq!(queued_ids(&queue, cx), Vec::<String>::new());
     }
 }

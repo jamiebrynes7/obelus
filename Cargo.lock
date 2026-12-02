@@ -4647,7 +4647,10 @@ name = "obelus"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "gpui-kit",
+ "gpui-pre-platform",
  "jiff",
+ "obelus-app",
  "obelus-client",
  "obelus-protocol",
  "obelusd",
