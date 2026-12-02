@@ -15,6 +15,10 @@ use obelusd::test_support::TestDaemon;
 use serde_json::json;
 
 const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
+const TWO_HUNKS_PATCH: &str = include_str!("fixtures/two-hunks.patch");
+const TWO_HUNKS_SHOWN_ROWS: usize = 10;
+const TWO_HUNKS_SECOND_HUNK_STARTS_AT: usize = 20;
+const TWO_HUNKS_FIRST_HUNK_NEW_LINES: usize = 4;
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
@@ -45,31 +49,51 @@ impl Gutter {
 struct Line {
     side: Gutter,
     row: (Gutter, usize),
-    number: usize,
+    shown_at: usize,
 }
 
 const fn line(side: Gutter, number: usize) -> Line {
+    shown_line(side, number - 1)
+}
+
+const fn shown_line(side: Gutter, shown_at: usize) -> Line {
     Line {
         side,
-        row: (side, number - 1),
-        number,
+        row: (side, shown_at),
+        shown_at,
     }
+}
+
+const fn second_hunk_new_line(number: usize) -> Line {
+    shown_line(
+        Gutter::New,
+        number - TWO_HUNKS_SECOND_HUNK_STARTS_AT + TWO_HUNKS_FIRST_HUNK_NEW_LINES,
+    )
 }
 
 const fn context_line(old: usize, new: usize) -> Line {
     Line {
         side: Gutter::Old,
         row: (Gutter::New, new - 1),
-        number: old,
+        shown_at: old - 1,
     }
 }
 
 fn start_reviewing(daemon: &TestDaemon, cx: &mut TestAppContext) -> (AnyWindowHandle, SessionId) {
+    start_reviewing_patch(daemon, cx, SOCKET_PATCH, 13)
+}
+
+fn start_reviewing_patch(
+    daemon: &TestDaemon,
+    cx: &mut TestAppContext,
+    patch: &str,
+    shown_rows: usize,
+) -> (AnyWindowHandle, SessionId) {
     let id = Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .create(NewSession {
             filing: review_filing("Socket errors", "/repos/alpha"),
-            snapshot: SOCKET_PATCH.to_owned(),
+            snapshot: patch.to_owned(),
         })
         .unwrap();
     cx.executor().allow_parking();
@@ -85,7 +109,7 @@ fn start_reviewing(daemon: &TestDaemon, cx: &mut TestAppContext) -> (AnyWindowHa
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
     });
     wait_until(cx, window, "the diff's lines are shown", |window, _| {
-        window.find_all("source").len() == 13
+        window.find_all("source").len() == shown_rows
     });
     (window, id)
 }
@@ -149,7 +173,7 @@ fn line_number(window: &mut Window, line: Line) -> Point<Pixels> {
     window
         .within((row_side.row(), row))
         .within(line.side.gutter())
-        .find(("line", line.number - 1))
+        .find(("line", line.shown_at))
         .bounds()
         .center()
 }
@@ -387,7 +411,7 @@ fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: D
 
 fn comment_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
     let scope = ElementId::from(("annotation", annotation));
-    let row = ElementId::from((last_line.side.row(), last_line.number - 1));
+    let row = ElementId::from((last_line.side.row(), last_line.shown_at));
     window
         .find_all("saved-comment")
         .iter()
@@ -1059,4 +1083,115 @@ fn typing_after_saving_a_comment_leaves_it_as_saved(cx: &mut TestAppContext) {
         decision_json(&daemon, &id)["annotations"][0]["comment"],
         json!("return the error")
     );
+}
+
+fn drag_over_line_numbers_one_move_per_update(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    [pressed, passed, released]: [Line; 3],
+) {
+    act(cx, window, |window, cx| {
+        let at = line_number(window, pressed);
+        window.pointer_down(at, MouseButton::Left, cx);
+    });
+    act(cx, window, |window, cx| {
+        let at = line_number(window, passed);
+        window.pointer_move(at, Some(MouseButton::Left), cx);
+    });
+    act(cx, window, |window, cx| {
+        let at = line_number(window, released);
+        window.pointer_move(at, Some(MouseButton::Left), cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+}
+
+fn decision_on_the_second_hunk() -> serde_json::Value {
+    json!([{
+        "file": "src/socket.rs",
+        "side": "new",
+        "lines": [20, 22],
+        "quote": "pub fn remove(path: &Path) {\n    std::fs::remove_file(path).ok();\n}",
+        "comment": "only the second hunk",
+    }])
+}
+
+#[gpui_kit::test]
+fn a_drag_over_line_numbers_into_another_hunk_starts_again_in_that_hunk(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing_patch(&daemon, cx, TWO_HUNKS_PATCH, TWO_HUNKS_SHOWN_ROWS);
+
+    drag_over_line_numbers_one_move_per_update(
+        cx,
+        window,
+        [
+            line(Gutter::New, 3),
+            second_hunk_new_line(20),
+            second_hunk_new_line(22),
+        ],
+    );
+    write_comment(cx, window, 0, "only the second hunk");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"],
+        decision_on_the_second_hunk()
+    );
+}
+
+#[gpui_kit::test]
+fn a_drag_from_the_start_comment_button_into_another_hunk_starts_again_in_that_hunk(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing_patch(&daemon, cx, TWO_HUNKS_PATCH, TWO_HUNKS_SHOWN_ROWS);
+    let pressed = line(Gutter::New, 3);
+    hover(cx, window, pressed);
+
+    act(cx, window, |window, cx| {
+        let [passed, released] =
+            [second_hunk_new_line(20), second_hunk_new_line(22)].map(|line| source(window, line));
+        let pressed = start_comment_button(window, pressed);
+        window.pointer_down(pressed, MouseButton::Left, cx);
+        window.pointer_move(passed, Some(MouseButton::Left), cx);
+        window.pointer_move(released, Some(MouseButton::Left), cx);
+        window.pointer_up(released, MouseButton::Left, cx);
+    });
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+    write_comment(cx, window, 0, "only the second hunk");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"],
+        decision_on_the_second_hunk()
+    );
+}
+
+#[gpui_kit::test]
+fn selecting_every_line_of_a_two_hunk_diff_keeps_both_hunks_selected(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing_patch(&daemon, cx, TWO_HUNKS_PATCH, TWO_HUNKS_SHOWN_ROWS);
+
+    act(cx, window, |window, cx| {
+        window.within(("new", 0usize)).click("source", cx);
+        window.press("secondary-a", cx);
+    });
+    cx.run_until_parked();
+    act(cx, window, |window, cx| window.press("secondary-c", cx));
+    cx.run_until_parked();
+
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some(
+            "use std::os::unix::net::UnixListener;\nuse std::path::{Path, PathBuf};\nuse std::time::Duration;\npub fn bind(path: &Path) -> UnixListener {\npub fn remove(path: &Path) {\n    std::fs::remove_file(path).ok();\n}\npub fn exists(path: &Path) -> bool {\n"
+        )
+    );
+    act(cx, window, |window, _| {
+        assert!(window.find_all("annotation-comment").is_empty());
+    });
 }

@@ -6,6 +6,10 @@ pub struct LineNumberSelection {
 }
 
 impl LineNumberSelection {
+    pub fn is_pressed(&self) -> bool {
+        self.pressed
+    }
+
     pub fn follow(&mut self, event: &DiffEvent) -> bool {
         match event {
             DiffEvent::SelectionStarted(_) => {
@@ -33,8 +37,10 @@ mod tests {
         let mut selection = LineNumberSelection::default();
 
         assert!(!selection.follow(&DiffEvent::SelectionStarted(lines())));
+        assert!(selection.is_pressed());
         assert!(!selection.follow(&DiffEvent::SelectionChanged(Some(lines()))));
         assert!(selection.follow(&DiffEvent::SelectionEnded(lines())));
+        assert!(!selection.is_pressed());
     }
 
     #[test]
