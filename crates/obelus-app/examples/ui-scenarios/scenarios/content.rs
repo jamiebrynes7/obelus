@@ -8,10 +8,16 @@ use crate::scenarios::Scenario;
 
 const RELEASE_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff view.\n\n- File sessions\n- Decide them\n\n```rust\nfn main() {}\n```\n\n| Step | Owner |\n| --- | --- |\n| Cut | Ada |\n\n> Nothing ships on a Friday.\n";
 
-pub const SCENARIOS: &[Scenario] = &[Scenario {
-    name: "open-annotate-session",
-    run: open_annotate_session,
-}];
+pub const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "open-annotate-session",
+        run: open_annotate_session,
+    },
+    Scenario {
+        name: "sidebar-hidden",
+        run: sidebar_hidden,
+    },
+];
 
 fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     harness.file(review_session(
@@ -30,5 +36,16 @@ fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     })?;
     harness.wait_until("the markdown document is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
+    })
+}
+
+fn sidebar_hidden(harness: &mut Harness) -> anyhow::Result<()> {
+    open_annotate_session(harness)?;
+    harness.update_window(|window, cx| window.click("sidebar-toggle", cx))?;
+    harness.wait_until("the document takes the full width", |window, _| {
+        window
+            .try_find_by_label("Tighten socket error handling")
+            .is_none()
+            && window.try_find_by_label("Show sidebar").is_some()
     })
 }

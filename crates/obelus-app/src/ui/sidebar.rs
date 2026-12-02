@@ -1,7 +1,8 @@
 use std::path::Path;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
     Styled, TestSupportExt, div, prelude::*, px,
@@ -57,6 +58,21 @@ pub fn sidebar(
             .child(done_header(cx))
             .child(scrolling("done-scroll", done_sessions(queue, open_id, cx))),
     }
+}
+
+pub fn sidebar_toggle(hidden: bool, cx: &Context<QueueWindow>) -> Button {
+    let (icon, action) = if hidden {
+        (IconName::PanelLeftOpen, "Show sidebar")
+    } else {
+        (IconName::PanelLeftClose, "Hide sidebar")
+    };
+    Button::new("sidebar-toggle")
+        .small()
+        .ghost()
+        .icon(Icon::new(icon))
+        .tooltip(action)
+        .accessibility_label(action)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_sidebar(cx)))
 }
 
 fn scrolling(id: &'static str, contents: AnyElement) -> impl IntoElement {

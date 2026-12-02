@@ -19,6 +19,7 @@ use crate::ui::verdict::verdict_action;
 
 pub fn session_header(
     session: &SessionSummary,
+    sidebar_toggle: Button,
     diff_mode: Option<DiffMode>,
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
@@ -50,6 +51,7 @@ pub fn session_header(
                 .gap_3()
                 .px_3()
                 .py_2()
+                .child(sidebar_toggle)
                 .child(identity(session, cx))
                 .child(
                     div()
@@ -62,6 +64,18 @@ pub fn session_header(
                 ),
         )
         .children(details.map(|details| div().px_3().pb_3().child(details)))
+        .into_any_element()
+}
+
+pub fn header_without_summary(sidebar_toggle: Button, cx: &Context<QueueWindow>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(sidebar_toggle)
         .into_any_element()
 }
 
