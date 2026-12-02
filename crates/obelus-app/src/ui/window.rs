@@ -14,7 +14,7 @@ use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::LineAnchor;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
-use crate::ui::session_header::session_header;
+use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::sidebar::SidebarView;
 use crate::ui::{content, sidebar};
@@ -28,6 +28,7 @@ pub struct QueueWindow {
     decision_drafts: HashMap<SessionId, DecisionDraft>,
     diff_mode: DiffMode,
     sidebar_view: SidebarView,
+    sidebar_hidden: bool,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
@@ -59,6 +60,7 @@ impl QueueWindow {
             decision_drafts: HashMap::new(),
             diff_mode: DiffMode::Unified,
             sidebar_view: SidebarView::default(),
+            sidebar_hidden: false,
             annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
@@ -214,6 +216,14 @@ impl QueueWindow {
         cx.notify();
     }
 
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        if self.open_session.open_id().is_none() {
+            return;
+        }
+        self.sidebar_hidden = !self.sidebar_hidden;
+        cx.notify();
+    }
+
     pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
@@ -246,7 +256,7 @@ impl QueueWindow {
         }
         match previous.replacement_for(open, &self.pending_order).cloned() {
             Some(next) => self.open(next, cx),
-            None => self.open_session.close(),
+            None => self.close_open_session(),
         }
     }
 
@@ -256,8 +266,17 @@ impl QueueWindow {
             return;
         };
         if previous.contains(open) && !self.decided_ids.contains(open) {
-            self.open_session.close();
+            self.close_open_session();
         }
+    }
+
+    fn is_sidebar_hidden(&self) -> bool {
+        self.sidebar_hidden && self.open_session.open_id().is_some()
+    }
+
+    fn close_open_session(&mut self) {
+        self.open_session.close();
+        self.sidebar_hidden = false;
     }
 
     fn retry_unavailable_session(&mut self, cx: &mut Context<Self>) {
@@ -277,13 +296,16 @@ fn decided_ids(queue: &SessionQueue) -> BTreeSet<SessionId> {
 
 impl Render for QueueWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sidebar = sidebar::sidebar(
-            self.link.read(cx).connection(),
-            self.queue.read(cx),
-            self.open_session.open_id(),
-            self.sidebar_view,
-            cx,
-        );
+        let sidebar_hidden = self.is_sidebar_hidden();
+        let sidebar = (!sidebar_hidden).then(|| {
+            sidebar::sidebar(
+                self.link.read(cx).connection(),
+                self.queue.read(cx),
+                self.open_session.open_id(),
+                self.sidebar_view,
+                cx,
+            )
+        });
         self.annotate_selections_of_the_open_diff(window, cx);
         let decidable = self.decidable_session(cx);
         if let Some(id) = &decidable
@@ -299,16 +321,31 @@ impl Render for QueueWindow {
             }
             (None, _) => None,
         };
-        let header = match &self.open_session {
-            OpenSession::Showing { id, content } => {
-                self.queue.read(cx).summary(id).map(|session| {
-                    let diff_mode =
-                        matches!(content, ShownContent::Diff(_)).then_some(self.diff_mode);
-                    session_header(session, diff_mode, open_decision.as_ref(), cx)
-                })
-            }
+        let shown_session = match &self.open_session {
+            OpenSession::Showing { id, content } => self
+                .queue
+                .read(cx)
+                .summary(id)
+                .map(|session| (session, content)),
             _ => None,
         };
+        let header = self.open_session.open_id().map(|_| {
+            let sidebar_toggle = sidebar::sidebar_toggle(sidebar_hidden, cx);
+            match shown_session {
+                Some((session, content)) => {
+                    let diff_mode =
+                        matches!(content, ShownContent::Diff(_)).then_some(self.diff_mode);
+                    session_header(
+                        session,
+                        sidebar_toggle,
+                        diff_mode,
+                        open_decision.as_ref(),
+                        cx,
+                    )
+                }
+                None => header_without_summary(sidebar_toggle, cx),
+            }
+        });
         let content = content::content_pane(&self.open_session, open_decision.as_ref(), cx);
         let theme = cx.theme();
         div()
@@ -316,7 +353,7 @@ impl Render for QueueWindow {
             .flex()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(sidebar)
+            .children(sidebar)
             .child(
                 div()
                     .flex_1()
@@ -511,6 +548,74 @@ mod tests {
         wait_for(cx, window, "nothing is open", |open| {
             matches!(open, OpenSession::Nothing)
         });
+    }
+
+    fn hide_sidebar(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
+        window
+            .update(cx, |window, _, cx| window.toggle_sidebar(cx))
+            .unwrap();
+    }
+
+    fn sidebar_hidden(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) -> bool {
+        window
+            .read_with(cx, |window, _| window.is_sidebar_hidden())
+            .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn the_next_session_opens_with_the_sidebar_shown_once_nothing_was_open(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let leaving = file(&daemon, "Leaving");
+        let next = file(&daemon, "Next");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        keep_pending_only(&queue, &daemon, &[&leaving], cx);
+        open_and_show(cx, window, &leaving);
+        hide_sidebar(cx, window);
+
+        keep_pending_only(&queue, &daemon, &[], cx);
+        wait_for(cx, window, "nothing is open", |open| {
+            matches!(open, OpenSession::Nothing)
+        });
+        open_and_show(cx, window, &next);
+
+        assert!(!sidebar_hidden(cx, window));
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_cannot_be_hidden_ahead_of_opening_a_session(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Plan");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+
+        hide_sidebar(cx, window);
+        open_and_show(cx, window, &id);
+
+        assert!(!sidebar_hidden(cx, window));
+    }
+
+    #[gpui_kit::test]
+    fn the_sidebar_stays_hidden_as_the_next_pending_session_opens(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let staying = file(&daemon, "Staying");
+        let leaving = file(&daemon, "Leaving");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &leaving);
+        hide_sidebar(cx, window);
+
+        keep_pending_only(&queue, &daemon, &[&staying], cx);
+        wait_for(
+            cx,
+            window,
+            "the staying session is shown",
+            |open| matches!(open, OpenSession::Showing { id, .. } if *id == staying),
+        );
+
+        assert!(sidebar_hidden(cx, window));
     }
 
     #[gpui_kit::test]

@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window, px};
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::Home;
@@ -110,6 +110,68 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
                 group("/repos/alpha", &["Alpha second", "Alpha first"]),
             ]
     });
+}
+
+fn open_session(cx: &mut TestAppContext, window: AnyWindowHandle, title: &str) {
+    wait_until(cx, window, "the session is listed", |window, _| {
+        window.try_find_by_label(title).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        let row = window.find_by_label(title).path().last().cloned().unwrap();
+        window.click(row, cx);
+    })
+    .unwrap();
+    wait_until(cx, window, "the session is open", |window, _| {
+        shown(window, "session-title")
+    });
+}
+
+#[gpui_kit::test]
+fn the_sidebar_toggle_hides_the_sidebar_and_brings_it_back(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home().clone(), cx);
+    open_session(cx, window, "Plan");
+    let content_left = |window: &Window| window.find("content").bounds().left();
+
+    cx.update_window(window, |_, window, cx| window.click("sidebar-toggle", cx))
+        .unwrap();
+    wait_until(
+        cx,
+        window,
+        "the open session takes the full width",
+        |window, _| {
+            sidebar(window).is_empty()
+                && content_left(window) == px(0.)
+                && shown(window, "session-title")
+                && window.try_find_by_label("Show sidebar").is_some()
+        },
+    );
+
+    cx.update_window(window, |_, window, cx| window.click("sidebar-toggle", cx))
+        .unwrap();
+    wait_until(cx, window, "the sidebar is back", |window, _| {
+        sidebar(window) == vec![group("/repos/alpha", &["Plan"])]
+            && content_left(window) > px(0.)
+            && window.try_find_by_label("Hide sidebar").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn the_sidebar_cannot_be_hidden_while_no_session_is_open(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home().clone(), cx);
+
+    wait_until(
+        cx,
+        window,
+        "the queue is listed without a sidebar toggle",
+        |window, _| {
+            sidebar(window) == vec![group("/repos/alpha", &["Plan"])]
+                && window.try_find("sidebar-toggle").is_none()
+        },
+    );
 }
 
 #[gpui_kit::test]

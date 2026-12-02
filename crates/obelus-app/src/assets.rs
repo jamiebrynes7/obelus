@@ -3,7 +3,15 @@ use std::borrow::Cow;
 use gpui_kit::assets::{Assets, icon_assets};
 use gpui_kit::{AssetSource, Result, SharedString};
 
-icon_assets!(AppIcons, [MessageSquare, MessageSquareText]);
+icon_assets!(
+    AppIcons,
+    [
+        MessageSquare,
+        MessageSquareText,
+        PanelLeftClose,
+        PanelLeftOpen
+    ]
+);
 
 pub struct AppAssets;
 
@@ -36,6 +44,8 @@ mod tests {
             IconName::MessageSquare,
             IconName::MessageSquareText,
             IconName::ChevronDown,
+            IconName::PanelLeftClose,
+            IconName::PanelLeftOpen,
         ] {
             let path = icon.path();
             assert!(

@@ -21,7 +21,12 @@ pub fn content_pane(
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
-    let pane = div().id("content").flex_1().min_h_0().w_full();
+    let pane = div()
+        .id("content")
+        .test_support()
+        .flex_1()
+        .min_h_0()
+        .w_full();
     match open_session {
         OpenSession::Nothing => pane.overflow_y_scroll().child(notice::notice(
             "no-open-session",
