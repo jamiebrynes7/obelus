@@ -20,7 +20,23 @@ impl From<ClientError> for Failure {
                 ..
             }
             | ClientError::NoHome(_) => Self::Usage(error.to_string()),
-            other => Self::Daemon(other),
+            ClientError::RequestRejected {
+                code:
+                    ErrorCode::UnknownSession
+                    | ErrorCode::AlreadyDecided
+                    | ErrorCode::MalformedRequest
+                    | ErrorCode::Storage,
+                ..
+            }
+            | ClientError::Unreachable { .. }
+            | ClientError::VersionMismatch(_)
+            | ClientError::HandshakeRejected { .. }
+            | ClientError::Connection(_)
+            | ClientError::TimedOut { .. }
+            | ClientError::Disconnected
+            | ClientError::UnencodableRequest(_)
+            | ClientError::MalformedResponse(_)
+            | ClientError::UnexpectedResponse(_) => Self::Daemon(error),
         }
     }
 }
