@@ -4,7 +4,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffEvent, DiffMode, DiffState};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window, div,
+    Pixels, Render, Styled, Subscription, Window, div, px,
 };
 use obelus_protocol::{SessionId, Verdict};
 
@@ -16,8 +16,10 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
-use crate::ui::sidebar::SidebarView;
+use crate::ui::sidebar::{SidebarView, SidebarWidth};
 use crate::ui::{content, sidebar};
+
+const NARROWEST_OPEN_SESSION: Pixels = px(360.);
 
 pub struct QueueWindow {
     link: Entity<Link>,
@@ -29,6 +31,7 @@ pub struct QueueWindow {
     diff_mode: DiffMode,
     sidebar_view: SidebarView,
     sidebar_hidden: bool,
+    sidebar_width: SidebarWidth,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
@@ -61,6 +64,7 @@ impl QueueWindow {
             diff_mode: DiffMode::Unified,
             sidebar_view: SidebarView::default(),
             sidebar_hidden: false,
+            sidebar_width: SidebarWidth::default(),
             annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
@@ -224,6 +228,13 @@ impl QueueWindow {
         cx.notify();
     }
 
+    pub fn resize_sidebar(&mut self, width: SidebarWidth, cx: &mut Context<Self>) {
+        if self.sidebar_width != width {
+            self.sidebar_width = width;
+            cx.notify();
+        }
+    }
+
     pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
@@ -303,6 +314,7 @@ impl Render for QueueWindow {
                 self.queue.read(cx),
                 self.open_session.open_id(),
                 self.sidebar_view,
+                self.sidebar_width,
                 cx,
             )
         });
@@ -357,7 +369,7 @@ impl Render for QueueWindow {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(NARROWEST_OPEN_SESSION)
                     .h_full()
                     .flex()
                     .flex_col()
