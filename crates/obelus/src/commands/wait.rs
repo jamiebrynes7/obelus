@@ -10,15 +10,30 @@ use crate::output::{Decided, Pending, Waited};
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const POLL_REPLY_FLOOR: Duration = Duration::from_secs(1);
 const POLL_REPLY_CEILING: Duration = Duration::from_secs(5);
+const RESTART_GRACE: Duration = Duration::from_secs(5);
+const RESTART_RETRY_INTERVAL: Duration = Duration::from_millis(250);
 
 pub fn wait(id: String, timeout: Option<Duration>) -> Result<Waited, Failure> {
     let id = SessionId::try_from(id).map_err(|error| Failure::Usage(error.to_string()))?;
     let deadline = timeout.and_then(|timeout| SystemTime::now().checked_add(timeout));
+    let mut restart_grace = RestartGrace::default();
     loop {
         let reply_timeout = poll_reply_timeout(deadline, SystemTime::now());
-        let mut client = Client::connect_with_options(
+        let connected = Client::connect_with_options(
             ConnectOptions::default().default_reply_timeout(reply_timeout),
-        )?;
+        );
+        let mut client = match connected {
+            Ok(client) => client,
+            Err(error) if error.is_not_running() => {
+                let Some(pause) = restart_grace.retry_pause(deadline, SystemTime::now()) else {
+                    return Err(error.into());
+                };
+                thread::sleep(pause);
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        restart_grace.connected();
         if let Some(decision) = client.decision(id.clone())? {
             return Ok(Waited::Decided(Decided::new(id, decision)));
         }
@@ -41,6 +56,27 @@ fn poll_reply_timeout(deadline: Option<SystemTime>, now: SystemTime) -> Duration
         .duration_since(now)
         .unwrap_or(Duration::ZERO)
         .clamp(POLL_REPLY_FLOOR, POLL_REPLY_CEILING)
+}
+
+#[derive(Default)]
+struct RestartGrace {
+    not_running_since: Option<SystemTime>,
+}
+
+impl RestartGrace {
+    fn retry_pause(&mut self, deadline: Option<SystemTime>, now: SystemTime) -> Option<Duration> {
+        let since = *self.not_running_since.get_or_insert(now);
+        let grace_ends = since.checked_add(RESTART_GRACE)?;
+        let give_up_at = deadline.map_or(grace_ends, |deadline| deadline.min(grace_ends));
+        match give_up_at.duration_since(now) {
+            Err(_) | Ok(Duration::ZERO) => None,
+            Ok(left) => Some(left.min(RESTART_RETRY_INTERVAL)),
+        }
+    }
+
+    fn connected(&mut self) {
+        self.not_running_since = None;
+    }
 }
 
 pub fn parse_timeout(text: &str) -> Result<Duration, String> {
@@ -94,6 +130,69 @@ mod tests {
         ] {
             assert_eq!(poll_reply_timeout(Some(deadline), now), POLL_REPLY_FLOOR);
         }
+    }
+
+    fn not_running_since(since: SystemTime) -> RestartGrace {
+        let mut grace = RestartGrace::default();
+        grace.retry_pause(None, since);
+        grace
+    }
+
+    #[test]
+    fn a_daemon_not_running_is_retried_at_the_retry_interval_within_the_grace() {
+        let since = SystemTime::UNIX_EPOCH;
+        let mut grace = RestartGrace::default();
+
+        assert_eq!(grace.retry_pause(None, since), Some(RESTART_RETRY_INTERVAL));
+        assert_eq!(
+            grace.retry_pause(None, since + RESTART_GRACE - Duration::from_millis(100)),
+            Some(Duration::from_millis(100))
+        );
+    }
+
+    #[test]
+    fn a_daemon_not_running_is_given_up_on_once_the_grace_runs_out() {
+        let since = SystemTime::UNIX_EPOCH;
+
+        for later in [RESTART_GRACE, RESTART_GRACE * 2] {
+            assert_eq!(
+                not_running_since(since).retry_pause(None, since + later),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_connect_between_outages_gives_the_next_outage_a_fresh_grace() {
+        let since = SystemTime::UNIX_EPOCH;
+        let mut grace = not_running_since(since);
+        grace.retry_pause(None, since + Duration::from_secs(4));
+
+        grace.connected();
+
+        assert_eq!(
+            grace.retry_pause(None, since + Duration::from_secs(8)),
+            Some(RESTART_RETRY_INTERVAL)
+        );
+    }
+
+    #[test]
+    fn the_grace_never_extends_the_deadline() {
+        let since = SystemTime::UNIX_EPOCH;
+        let deadline = since + Duration::from_millis(100);
+
+        assert_eq!(
+            RestartGrace::default().retry_pause(Some(since), since),
+            None
+        );
+        assert_eq!(
+            RestartGrace::default().retry_pause(Some(deadline), since),
+            Some(Duration::from_millis(100))
+        );
+        assert_eq!(
+            not_running_since(since).retry_pause(Some(deadline), deadline),
+            None
+        );
     }
 
     #[test]
