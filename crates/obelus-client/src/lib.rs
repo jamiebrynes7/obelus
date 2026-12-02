@@ -60,6 +60,18 @@ pub enum ClientError {
     UnexpectedResponse(Box<Response>),
 }
 
+impl ClientError {
+    pub fn is_not_running(&self) -> bool {
+        let Self::Unreachable { source, .. } = self else {
+            return false;
+        };
+        matches!(
+            source.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+    }
+}
+
 pub struct ConnectOptions {
     socket: Option<PathBuf>,
     default_reply_timeout: Duration,
@@ -265,6 +277,35 @@ mod tests {
 
     const SHORT_DEFAULT: Duration = Duration::from_millis(50);
     const SLOW_REPLY_DELAY: Duration = Duration::from_millis(500);
+
+    fn unreachable(kind: std::io::ErrorKind) -> ClientError {
+        ClientError::Unreachable {
+            socket: "/tmp/obelusd.sock".into(),
+            source: kind.into(),
+        }
+    }
+
+    #[test]
+    fn an_absent_or_refusing_socket_means_obelusd_is_not_running() {
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::ConnectionRefused,
+        ] {
+            assert!(unreachable(kind).is_not_running(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn any_other_failure_does_not_mean_obelusd_is_not_running() {
+        assert!(!unreachable(std::io::ErrorKind::PermissionDenied).is_not_running());
+        assert!(!ClientError::Disconnected.is_not_running());
+        assert!(
+            !ClientError::TimedOut {
+                after: SHORT_DEFAULT
+            }
+            .is_not_running()
+        );
+    }
 
     fn fake_daemon(
         stream: UnixStream,

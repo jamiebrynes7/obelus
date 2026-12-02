@@ -14,6 +14,8 @@ const LONGER_THAN_A_POLL: Duration = Duration::from_millis(1500);
 const SOONER_THAN_A_POLL: Duration = Duration::from_millis(900);
 const RELEASE_DEADLINE: Duration = Duration::from_secs(10);
 const SOONER_THAN_THE_POLL_REPLY_CEILING: Duration = Duration::from_secs(4);
+const SHORTER_THAN_THE_RESTART_GRACE: Duration = Duration::from_secs(2);
+const LONGER_THAN_THE_RESTART_GRACE: Duration = Duration::from_secs(9);
 const DECIDED_AT: &str = "2027-03-04T05:06:07Z";
 
 fn file(daemon: &TestDaemon) -> SessionId {
@@ -244,19 +246,64 @@ fn pending_and_decided_sessions_survive_a_daemon_restart() {
 }
 
 #[test]
-fn a_wait_open_when_the_daemon_dies_exits_two_and_a_rerun_after_restart_collects_the_decision() {
+fn a_wait_rides_out_a_daemon_restart_and_still_returns_the_decision() {
     let mut daemon = TestDaemon::start();
     let id = file(&daemon);
     let waiting = spawn_wait(&daemon, &id, &[]);
     thread::sleep(LONGER_THAN_A_POLL);
 
     daemon.stop();
+    thread::sleep(SHORTER_THAN_THE_RESTART_GRACE);
+    daemon.restart();
+    decide(&daemon, &id);
+    let output = output_within(waiting, RELEASE_DEADLINE);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout_json(&output), decision_json(&id));
+}
+
+#[test]
+fn a_daemon_down_past_the_grace_exits_two_and_a_rerun_collects_the_decision() {
+    let mut daemon = TestDaemon::start();
+    let id = file(&daemon);
+    let waiting = spawn_wait(&daemon, &id, &[]);
+    thread::sleep(LONGER_THAN_A_POLL);
+
+    daemon.stop();
+    let started = Instant::now();
     let output = output_within(waiting, RELEASE_DEADLINE);
 
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     assert!(output.stdout.is_empty());
+    assert!(
+        stderr(&output).contains("obelusd is not running"),
+        "{}",
+        stderr(&output)
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        (SHORTER_THAN_THE_RESTART_GRACE..LONGER_THAN_THE_RESTART_GRACE).contains(&elapsed),
+        "took {elapsed:?}"
+    );
     daemon.restart();
     released_by_a_decision_on(&daemon, &id, &[]);
+}
+
+#[test]
+fn the_restart_grace_never_extends_the_timeout() {
+    let mut daemon = TestDaemon::start();
+    let id = file(&daemon);
+    daemon.stop();
+
+    let (output, elapsed) = timed_wait(&daemon, &[id.as_str(), "--timeout", "500ms"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("obelusd is not running"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(elapsed < SHORTER_THAN_THE_RESTART_GRACE, "took {elapsed:?}");
 }
 
 fn assert_exits_two_within_the_poll_floor(daemon: ScriptedDaemon) {
