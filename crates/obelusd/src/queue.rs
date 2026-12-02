@@ -27,12 +27,9 @@ impl Queue {
 
     pub fn create(&self, new_session: NewSession) -> Result<SessionMetadata, StoreError> {
         let mut store = self.lock();
-        let metadata = store.create(new_session, self.clock.now())?;
-        let _undelivered_without_subscribers = self.events.send(Event::Created {
-            session: SessionSummary {
-                metadata: metadata.clone(),
-            },
-        });
+        let session = store.create(new_session, self.clock.now())?;
+        let metadata = session.metadata.clone();
+        let _undelivered_without_subscribers = self.events.send(Event::Created { session });
         Ok(metadata)
     }
 
@@ -42,7 +39,9 @@ impl Queue {
 
     pub fn decide(&self, id: &SessionId, ruling: Ruling) -> Result<Decision, StoreError> {
         let mut store = self.lock();
-        store.decide(id, ruling, self.clock.now())
+        let (decision, session) = store.decide(id, ruling, self.clock.now())?;
+        let _undelivered_without_subscribers = self.events.send(Event::Decided { session });
+        Ok(decision)
     }
 
     pub fn decision(&self, id: &SessionId) -> Result<Option<Decision>, StoreError> {

@@ -15,7 +15,9 @@ const EVENT_DEADLINE: Duration = Duration::from_secs(10);
 
 fn receive_within_deadline(mut events: Events) -> Result<Event, ClientError> {
     let (received, receiving) = mpsc::channel();
-    thread::spawn(move || received.send(events.receive()));
+    thread::spawn(move || {
+        let _receiver_gone = received.send(events.receive());
+    });
     receiving
         .recv_timeout(EVENT_DEADLINE)
         .expect("no event or disconnect arrived before the deadline")
@@ -42,7 +44,10 @@ fn subscribing_yields_the_filed_sessions_then_each_new_one() {
             .collect::<Vec<_>>(),
         [existing]
     );
-    let Event::Created { session } = receive_within_deadline(events).unwrap();
+    let event = receive_within_deadline(events).unwrap();
+    let Event::Created { session } = event else {
+        panic!("expected created, got {event:?}");
+    };
     assert_eq!(session.metadata.id, filed_later);
 }
 

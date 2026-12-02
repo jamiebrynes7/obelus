@@ -29,7 +29,7 @@ impl SessionQueue {
 
     pub fn record(&mut self, event: Event) {
         match event {
-            Event::Created { session } => self.insert(session),
+            Event::Created { session } | Event::Decided { session } => self.insert(session),
         }
     }
 
@@ -68,7 +68,7 @@ impl SessionQueue {
     }
 
     fn pending(&self) -> impl Iterator<Item = &SessionSummary> {
-        self.by_id.values()
+        self.by_id.values().filter(|session| session.is_pending())
     }
 
     fn insert(&mut self, session: SessionSummary) {
@@ -82,7 +82,7 @@ fn newest_first(session: &SessionSummary) -> (Reverse<jiff::Timestamp>, &Session
 
 #[cfg(test)]
 mod tests {
-    use obelus_protocol::test_support::{annotate_filing, summary};
+    use obelus_protocol::test_support::{annotate_decision, annotate_filing, decided, summary};
 
     use super::*;
 
@@ -224,5 +224,33 @@ mod tests {
         queue.replace([session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z")]);
 
         assert_eq!(layout(&queue), [("/b", vec!["ob-bbbbb1"])]);
+    }
+
+    #[test]
+    fn a_decided_session_leaves_the_pending_groups_and_the_count() {
+        let staying = session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z");
+        let leaving = session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z");
+        let mut queue = queue_of([staying.clone(), leaving.clone()]);
+
+        queue.record(Event::Decided {
+            session: decided(leaving.clone(), annotate_decision("2026-11-29T12:00:00Z")),
+        });
+
+        assert_eq!(layout(&queue), [("/a", vec!["ob-aaaaa1"])]);
+        assert_eq!(queue.pending_count(), 1);
+    }
+
+    #[test]
+    fn a_snapshot_lists_only_its_undecided_sessions_as_pending() {
+        let queue = queue_of([
+            session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
+            decided(
+                session("ob-bbbbb1", "/a", "2026-11-29T11:00:00Z"),
+                annotate_decision("2026-11-29T12:00:00Z"),
+            ),
+        ]);
+
+        assert_eq!(layout(&queue), [("/a", vec!["ob-aaaaa1"])]);
+        assert_eq!(queue.pending_count(), 1);
     }
 }
