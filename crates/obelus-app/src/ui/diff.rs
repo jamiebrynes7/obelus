@@ -14,8 +14,13 @@ use gpui_kit::{
     prelude::*,
 };
 
+use obelus_protocol::Decision;
+
 use crate::ui::QueueWindow;
+use crate::ui::annotation::{LineAnchor, recorded_location};
+use crate::ui::content::OpenDecision;
 use crate::ui::decision_bar::DecisionDraft;
+use crate::ui::recorded_decision::recorded_annotation;
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
@@ -66,7 +71,7 @@ struct AnnotationCard {
 pub fn diff(
     review: &ReviewDiff,
     mode: DiffMode,
-    draft: Option<&DecisionDraft>,
+    decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     div()
@@ -78,7 +83,7 @@ pub fn diff(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(annotated_diff(review, draft, cx)),
+                .child(annotated_diff(review, decision, cx)),
         )
         .into_any_element()
 }
@@ -110,13 +115,83 @@ fn mode_bar(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoElement + us
 
 fn annotated_diff(
     review: &ReviewDiff,
-    draft: Option<&DecisionDraft>,
+    decision: Option<&OpenDecision>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    match decision {
+        Some(OpenDecision::Drafting(draft)) => drafted_diff(review, draft, cx),
+        Some(OpenDecision::Decided(decision)) => recorded_diff(review, decision, cx),
+        None => Diff::new(&review.state).size_full().into_any_element(),
+    }
+}
+
+fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyElement {
+    let files = review.state.read(cx).files();
+    let mut placed = Vec::new();
+    let mut unplaced = Vec::new();
+    for (index, annotation) in decision.ruling.annotations.iter().enumerate() {
+        let id = ElementId::from(("recorded-annotation", index));
+        match LineAnchor::of_recorded(annotation, files) {
+            Some(anchor) => placed.push((id, anchor, annotation.comment.clone())),
+            None => unplaced.push(recorded_annotation(
+                id,
+                recorded_location(annotation),
+                &annotation.comment,
+                cx,
+            )),
+        }
+    }
+    let annotations: Vec<_> = placed
+        .iter()
+        .map(|(id, anchor, _)| DiffAnnotation::line(id.clone(), anchor.last_line()))
+        .collect();
+    let cards: HashMap<ElementId, (SharedString, String)> = placed
+        .into_iter()
+        .map(|(id, anchor, comment)| (id, (anchor.description(), comment)))
+        .collect();
+    let diff = Diff::new(&review.state)
+        .size_full()
+        .annotations(annotations)
+        .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
+            Some((description, comment)) => {
+                recorded_annotation(annotation.id().clone(), description.clone(), comment, cx)
+            }
+            None => div().into_any_element(),
+        });
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .when(!unplaced.is_empty(), |pane| {
+            pane.child(
+                div()
+                    .id("unplaced-annotations")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Comments on files this diff does not show"),
+                    )
+                    .children(unplaced),
+            )
+        })
+        .child(div().flex_1().min_h_0().child(diff))
+        .into_any_element()
+}
+
+fn drafted_diff(
+    review: &ReviewDiff,
+    draft: &DecisionDraft,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let diff = Diff::new(&review.state).size_full();
-    let Some(draft) = draft else {
-        return diff.into_any_element();
-    };
     let editable = draft.is_editable();
     let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
         draft

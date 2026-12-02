@@ -8,7 +8,7 @@ use gpui_kit::{
 use obelus_protocol::{Decision, Ruling, Verdict};
 
 use crate::ui::QueueWindow;
-use crate::ui::annotation_draft::{AnnotationDraft, LineAnchor};
+use crate::ui::annotation::{AnnotationDraft, LineAnchor};
 
 const COMMENT_ROWS: usize = 3;
 const ANNOTATION_ROWS: usize = 2;

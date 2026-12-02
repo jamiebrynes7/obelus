@@ -8,7 +8,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
-use obelus_protocol::{NewSession, SessionId};
+use obelus_protocol::{NewSession, Ruling, SessionId};
 use obelusd::test_support::TestDaemon;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -44,6 +44,13 @@ impl Harness {
         Client::connect_with_options(ConnectOptions::default().socket(self.daemon.home().socket()))
             .and_then(|mut client| client.create(session))
             .context("failed to file a session into the scenario daemon")
+    }
+
+    pub fn decide(&self, id: &SessionId, ruling: Ruling) -> anyhow::Result<()> {
+        Client::connect_with_options(ConnectOptions::default().socket(self.daemon.home().socket()))
+            .and_then(|mut client| client.decide(id.clone(), ruling))
+            .map(drop)
+            .context("failed to decide a session in the scenario daemon")
     }
 
     pub fn update_window<R>(

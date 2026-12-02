@@ -1,6 +1,7 @@
 mod content;
 mod decision_bar;
 mod diff;
+mod recorded_decision;
 mod sidebar;
 
 use crate::harness::Harness;
@@ -14,6 +15,7 @@ const GROUPS: &[&[Scenario]] = &[
     sidebar::SCENARIOS,
     content::SCENARIOS,
     decision_bar::SCENARIOS,
+    recorded_decision::SCENARIOS,
     diff::SCENARIOS,
 ];
 

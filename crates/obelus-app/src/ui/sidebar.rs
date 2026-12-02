@@ -1,41 +1,70 @@
 use std::path::Path;
 
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, ParentElement, Role, SharedString, Styled, TestSupportExt,
-    div, prelude::*, px,
+    AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
+    Styled, TestSupportExt, div, prelude::*, px,
 };
 use obelus_protocol::{SessionId, SessionSummary};
 
 use crate::daemon::Connection;
-use crate::queue::{SessionGroup, SessionQueue};
+use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
+use crate::ui::recorded_decision::{verdict_color, verdict_label};
 use crate::ui::{QueueWindow, notice, status};
 
 const SIDEBAR_WIDTH: f32 = 280.;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarView {
+    #[default]
+    Pending,
+    Done,
+}
 
 pub fn sidebar(
     connection: &Connection,
     queue: &SessionQueue,
     open_id: Option<&SessionId>,
+    view: SidebarView,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
-    let contents = match connection {
-        Connection::Connecting => status::connecting(cx),
-        Connection::Disconnected { reason } => status::disconnected(reason, cx),
-        Connection::Connected => pending_sessions(queue, open_id, cx),
-    };
     let theme = cx.theme();
-    div()
+    let frame = div()
         .id("sidebar")
         .w(px(SIDEBAR_WIDTH))
         .h_full()
         .flex()
         .flex_col()
-        .overflow_y_scroll()
         .bg(theme.sidebar)
         .text_color(theme.sidebar_foreground)
         .border_r_1()
-        .border_color(theme.sidebar_border)
+        .border_color(theme.sidebar_border);
+    match (connection, view) {
+        (Connection::Connecting, _) => {
+            frame.child(scrolling("status-scroll", status::connecting(cx)))
+        }
+        (Connection::Disconnected { reason }, _) => {
+            frame.child(scrolling("status-scroll", status::disconnected(reason, cx)))
+        }
+        (Connection::Connected, SidebarView::Pending) => frame
+            .child(scrolling(
+                "pending-scroll",
+                pending_sessions(queue, open_id, cx),
+            ))
+            .children(show_done(queue, cx)),
+        (Connection::Connected, SidebarView::Done) => frame
+            .child(done_header(cx))
+            .child(scrolling("done-scroll", done_sessions(queue, open_id, cx))),
+    }
+}
+
+fn scrolling(id: &'static str, contents: AnyElement) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
         .child(contents)
 }
 
@@ -86,12 +115,123 @@ fn session_group(
             group
                 .newest_first
                 .iter()
-                .map(|session| session_row(session, open_id, cx)),
+                .map(|session| session_row(session, None, open_id, cx)),
         )
+}
+
+fn show_done(queue: &SessionQueue, cx: &Context<QueueWindow>) -> Option<AnyElement> {
+    let decided = queue.decided_count();
+    if decided == 0 {
+        return None;
+    }
+    let theme = cx.theme();
+    Some(
+        div()
+            .id("show-done")
+            .role(Role::Button)
+            .test_support()
+            .aria_label("Done")
+            .flex()
+            .items_center()
+            .justify_between()
+            .p_2()
+            .border_t_1()
+            .border_color(theme.sidebar_border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
+                    .child("Done")
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_color(theme.muted_foreground)
+                            .child(SharedString::from(decided.to_string()))
+                            .child("›"),
+                    ),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.show_in_sidebar(SidebarView::Done, cx)))
+            .into_any_element(),
+    )
+}
+
+fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .p_2()
+        .border_b_1()
+        .border_color(cx.theme().sidebar_border)
+        .child(
+            Button::new("back-to-pending")
+                .ghost()
+                .xsmall()
+                .label("‹ Back")
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.show_in_sidebar(SidebarView::Pending, cx)
+                })),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Done"),
+        )
+}
+
+fn done_sessions(
+    queue: &SessionQueue,
+    open_id: Option<&SessionId>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    let decided = queue.decided_newest_first();
+    if decided.is_empty() {
+        return notice::notice("nothing-done", "No decided sessions", cx);
+    }
+    div()
+        .id("done")
+        .role(Role::List)
+        .test_support()
+        .aria_label("Done")
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2()
+        .children(decided.iter().map(|decided| done_row(decided, open_id, cx)))
+        .into_any_element()
+}
+
+fn done_row(
+    decided: &DecidedSession<'_>,
+    open_id: Option<&SessionId>,
+    cx: &Context<QueueWindow>,
+) -> impl IntoElement + use<> {
+    let verdict = decided.decision.ruling.verdict;
+    let detail = div()
+        .text_xs()
+        .text_color(verdict_color(verdict, cx))
+        .child(verdict_label(verdict));
+    session_row(
+        decided.session,
+        Some(detail.into_any_element()),
+        open_id,
+        cx,
+    )
 }
 
 fn session_row(
     session: &SessionSummary,
+    detail: Option<AnyElement>,
     open_id: Option<&SessionId>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
@@ -115,6 +255,7 @@ fn session_row(
         })
         .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)))
         .child(title)
+        .children(detail)
 }
 
 fn group_name(group: &Path) -> SharedString {
