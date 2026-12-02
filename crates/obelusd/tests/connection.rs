@@ -260,12 +260,12 @@ fn subscribe_answers_with_the_current_sessions_then_streams_new_ones() {
     let event: Event = subscriber.receive();
 
     assert_eq!(snapshot, [existing]);
-    match event {
-        Event::Created { session } => {
-            assert_eq!(session.metadata.id, filed_later);
-            assert_eq!(session.metadata.filing.title.as_str(), "Later");
-        }
-    }
+    let Event::Created { session } = event else {
+        panic!("expected created, got {event:?}");
+    };
+    assert_eq!(session.metadata.id, filed_later);
+    assert_eq!(session.metadata.filing.title.as_str(), "Later");
+    assert!(session.is_pending());
 }
 
 #[test]
@@ -288,9 +288,49 @@ fn every_subscriber_receives_each_created_session() {
     let id = filer.file("Spec");
 
     for subscriber in &mut subscribers {
-        let Event::Created { session } = subscriber.receive();
+        let event: Event = subscriber.receive();
+        let Event::Created { session } = event else {
+            panic!("expected created, got {event:?}");
+        };
         assert_eq!(session.metadata.id, id);
     }
+}
+
+#[test]
+fn a_decision_streams_to_subscribers_and_marks_the_session_decided_in_later_snapshots() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let id = filer.file("Spec");
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+    let Response::Subscribed { sessions } = subscriber.request(&Request::Subscribe) else {
+        panic!("expected subscribed");
+    };
+    assert!(sessions.iter().all(|session| session.is_pending()));
+    daemon.clock().set("2027-03-04T05:06:07Z".parse().unwrap());
+    let decision = review_decision("2027-03-04T05:06:07Z");
+
+    filer.request(&Request::Decide {
+        id: id.clone(),
+        ruling: decision.ruling.clone(),
+    });
+    let event: Event = subscriber.receive();
+    let mut resubscriber = connect(&daemon);
+    resubscriber.handshake();
+    let resubscribed = resubscriber.request(&Request::Subscribe);
+
+    let Event::Decided { session } = event else {
+        panic!("expected decided, got {event:?}");
+    };
+    assert_eq!(session.metadata.id, id);
+    assert_eq!(session.decision, Some(decision));
+    assert_eq!(
+        resubscribed,
+        Response::Subscribed {
+            sessions: vec![session]
+        }
+    );
 }
 
 #[test]

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::decision::Decision;
+
 const SESSION_ID_PREFIX: &str = "ob-";
 const SESSION_ID_SUFFIX_LEN: usize = 6;
 
@@ -132,6 +134,14 @@ pub struct SessionMetadata {
 pub struct SessionSummary {
     #[serde(flatten)]
     pub metadata: SessionMetadata,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<Decision>,
+}
+
+impl SessionSummary {
+    pub fn is_pending(&self) -> bool {
+        self.decision.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,7 +154,9 @@ pub struct Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{annotate_filing, review_filing, summary};
+    use crate::test_support::{
+        annotate_decision, annotate_filing, decided, review_filing, summary,
+    };
 
     #[test]
     fn session_id_accepts_prefix_and_six_lowercase_alphanumerics() {
@@ -235,6 +247,33 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<SessionSummary>(json).unwrap(),
             filed
+        );
+    }
+
+    #[test]
+    fn a_decided_summary_carries_its_decision_and_a_pending_one_omits_it() {
+        let pending = summary(
+            "ob-k3f9q2",
+            "2026-11-29T10:00:00Z",
+            review_filing("Diff", "/repo"),
+        );
+        let decided = decided(pending.clone(), annotate_decision("2026-11-29T12:00:00Z"));
+
+        let json = serde_json::to_value(&decided).unwrap();
+
+        assert!(pending.is_pending());
+        assert!(!decided.is_pending());
+        assert_eq!(
+            serde_json::to_value(&pending).unwrap().get("decision"),
+            None
+        );
+        assert_eq!(
+            json["decision"],
+            serde_json::to_value(annotate_decision("2026-11-29T12:00:00Z")).unwrap()
+        );
+        assert_eq!(
+            serde_json::from_value::<SessionSummary>(json).unwrap(),
+            decided
         );
     }
 }

@@ -60,6 +60,14 @@ pub fn metadata(id: &str, created_at: &str, filing: Filing) -> SessionMetadata {
 pub fn summary(id: &str, created_at: &str, filing: Filing) -> SessionSummary {
     SessionSummary {
         metadata: metadata(id, created_at, filing),
+        decision: None,
+    }
+}
+
+pub fn decided(summary: SessionSummary, decision: Decision) -> SessionSummary {
+    SessionSummary {
+        decision: Some(decision),
+        ..summary
     }
 }
 

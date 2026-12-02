@@ -22,6 +22,7 @@ impl dyn Notifier {
         loop {
             match events.recv().await {
                 Ok(Event::Created { session }) => Arc::clone(&self).notify_created(session).await,
+                Ok(Event::Decided { .. }) => {}
                 Err(RecvError::Lagged(missed)) => {
                     tracing::warn!(
                         missed,
@@ -134,7 +135,10 @@ mod tests {
 
         assert_eq!(
             read_backs.recv_timeout(PATIENCE).unwrap(),
-            SessionSummary { metadata: created }
+            SessionSummary {
+                metadata: created,
+                decision: None,
+            }
         );
     }
 
@@ -199,7 +203,8 @@ mod tests {
         assert_eq!(
             notifications.recv_timeout(PATIENCE).unwrap(),
             SessionSummary {
-                metadata: delivered
+                metadata: delivered,
+                decision: None,
             }
         );
     }

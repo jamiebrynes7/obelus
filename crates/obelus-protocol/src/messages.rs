@@ -73,6 +73,7 @@ pub enum Response {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Created { session: SessionSummary },
+    Decided { session: SessionSummary },
 }
 
 #[cfg(test)]
@@ -82,7 +83,8 @@ mod tests {
     use super::*;
     use crate::Verdict;
     use crate::test_support::{
-        MARKDOWN_SNAPSHOT, annotate_filing, annotate_session, review_decision, session_id, summary,
+        MARKDOWN_SNAPSHOT, annotate_decision, annotate_filing, annotate_session, decided,
+        review_decision, session_id, summary,
     };
 
     #[test]
@@ -307,6 +309,24 @@ mod tests {
                 },
             })
         );
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
+    }
+
+    #[test]
+    fn decided_event_carries_the_summary_with_its_decision() {
+        let session = decided(
+            summary(
+                "ob-abc123",
+                "2026-11-29T10:00:00Z",
+                annotate_filing("Spec", "/repo"),
+            ),
+            annotate_decision("2026-11-29T12:00:00Z"),
+        );
+        let event = Event::Decided { session };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["type"], json!("decided"));
+        assert_eq!(json["session"]["id"], json!("ob-abc123"));
+        assert_eq!(json["session"]["decision"]["decision"], json!("approved"));
         assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
     }
 

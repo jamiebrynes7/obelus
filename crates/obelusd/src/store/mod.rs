@@ -128,7 +128,7 @@ impl Store {
         &mut self,
         new_session: NewSession,
         created_at: Timestamp,
-    ) -> io::Result<SessionMetadata> {
+    ) -> io::Result<SessionSummary> {
         let metadata = SessionMetadata {
             id: self.unused_id()?,
             created_at,
@@ -150,24 +150,23 @@ impl Store {
                 },
             ],
         )?;
-        self.index.insert(
-            metadata.id.clone(),
-            IndexedSession {
-                metadata: metadata.clone(),
-                decision: None,
-            },
-        );
-        Ok(metadata)
+        let indexed = IndexedSession {
+            metadata,
+            decision: None,
+        };
+        let summary = indexed.summary();
+        self.index.insert(summary.metadata.id.clone(), indexed);
+        Ok(summary)
     }
 
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
-        let metadata = &self.indexed(id)?.metadata;
+        let indexed = self.indexed(id)?;
         let snapshot = fs::read_to_string(
             self.session_dir(id)
-                .join(snapshot_file_name(&metadata.filing.subject)),
+                .join(snapshot_file_name(&indexed.metadata.filing.subject)),
         )?;
         Ok(Session {
-            summary: summarize(metadata),
+            summary: indexed.summary(),
             snapshot,
         })
     }
@@ -177,7 +176,7 @@ impl Store {
         id: &SessionId,
         ruling: Ruling,
         decided_at: Timestamp,
-    ) -> Result<Decision, StoreError> {
+    ) -> Result<(Decision, SessionSummary), StoreError> {
         let session_dir = self.session_dir(id);
         let indexed = self.indexed_mut(id)?;
         if indexed.decision.is_some() {
@@ -189,7 +188,7 @@ impl Store {
             .map_err(io::Error::other)?;
         write_new_file_atomically(&session_dir.join(DECISION_FILE_NAME), &record_json)?;
         indexed.decision = Some(decision.clone());
-        Ok(decision)
+        Ok((decision, indexed.summary()))
     }
 
     pub fn decision(&self, id: &SessionId) -> Result<Option<&Decision>, StoreError> {
@@ -209,11 +208,7 @@ impl Store {
     }
 
     pub fn list(&self) -> Vec<SessionSummary> {
-        let mut summaries: Vec<_> = self
-            .index
-            .values()
-            .map(|indexed| summarize(&indexed.metadata))
-            .collect();
+        let mut summaries: Vec<_> = self.index.values().map(IndexedSession::summary).collect();
         summaries.sort_by(|a, b| {
             b.metadata
                 .created_at
@@ -254,9 +249,12 @@ fn load_indexed_session(
     })
 }
 
-fn summarize(metadata: &SessionMetadata) -> SessionSummary {
-    SessionSummary {
-        metadata: metadata.clone(),
+impl IndexedSession {
+    fn summary(&self) -> SessionSummary {
+        SessionSummary {
+            metadata: self.metadata.clone(),
+            decision: self.decision.clone(),
+        }
     }
 }
 
@@ -287,7 +285,8 @@ mod tests {
                 annotate_session("Spec", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
-            .unwrap();
+            .unwrap()
+            .metadata;
 
         let dir = root.path().join("sessions").join(metadata.id.as_str());
         let record =
@@ -308,7 +307,8 @@ mod tests {
 
         let metadata = store
             .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
-            .unwrap();
+            .unwrap()
+            .metadata;
 
         let dir = root.path().join("sessions").join(metadata.id.as_str());
         assert_eq!(
@@ -328,7 +328,8 @@ mod tests {
                 annotate_session("Spec", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
-            .unwrap();
+            .unwrap()
+            .metadata;
 
         let session = store.get(&metadata.id).unwrap();
 
@@ -355,6 +356,7 @@ mod tests {
                 at("2026-11-29T10:00:00Z"),
             )
             .unwrap()
+            .metadata
             .id
     }
 
@@ -374,13 +376,31 @@ mod tests {
         let id = filed(&mut store);
         let expected = review_decision("2026-11-29T12:00:00Z");
 
-        let decision = store
+        let (decision, _) = store
             .decide(&id, expected.ruling.clone(), expected.decided_at)
             .unwrap();
 
         assert_eq!(decision, expected);
         assert_eq!(store.decision(&id).unwrap(), Some(&expected));
         assert_eq!(read_stored_decision(root.path(), &id).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_decided_session_is_summarised_listed_and_got_with_its_decision() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = filed(&mut store);
+        let decision = review_decision("2026-11-29T12:00:00Z");
+        assert_eq!(store.get(&id).unwrap().summary.decision, None);
+
+        let (_, summary) = store
+            .decide(&id, decision.ruling.clone(), decision.decided_at)
+            .unwrap();
+
+        assert_eq!(summary.metadata.id, id);
+        assert_eq!(summary.decision, Some(decision));
+        assert_eq!(store.list(), std::slice::from_ref(&summary));
+        assert_eq!(store.get(&id).unwrap().summary, summary);
     }
 
     #[test]
@@ -430,16 +450,22 @@ mod tests {
                 annotate_session("Older", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
-            .unwrap();
+            .unwrap()
+            .metadata;
         let newer = store
             .create(
                 annotate_session("Newer", "/repo"),
                 at("2026-11-29T11:00:00Z"),
             )
-            .unwrap();
+            .unwrap()
+            .metadata;
 
         assert_ne!(older.id, newer.id);
-        assert_eq!(store.list(), [summarize(&newer), summarize(&older)]);
+        let pending = |metadata: SessionMetadata| SessionSummary {
+            metadata,
+            decision: None,
+        };
+        assert_eq!(store.list(), [pending(newer), pending(older)]);
     }
 
     #[test]
