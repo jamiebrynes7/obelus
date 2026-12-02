@@ -17,7 +17,7 @@ mod staging;
 use crate::instance_lock::InstanceLock;
 use crate::owner_only_dir::create_owner_only_dir;
 use decision_record::DecisionRecord;
-use loading::{CorruptSession, read_decision, read_session_metadata};
+use loading::{CorruptSession, ensure_snapshot_present, read_decision, read_session_metadata};
 use records::SessionRecord;
 use staging::{
     StagedFile, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
@@ -268,8 +268,10 @@ fn load_indexed_session(
     session_dir: &Path,
     id: &SessionId,
 ) -> Result<IndexedSession, CorruptSession> {
+    let metadata = read_session_metadata(session_dir, id)?;
+    ensure_snapshot_present(session_dir, &metadata.filing.subject)?;
     Ok(IndexedSession {
-        metadata: read_session_metadata(session_dir, id)?,
+        metadata,
         decision: read_decision(session_dir)?,
     })
 }
@@ -579,6 +581,48 @@ mod tests {
         assert!(reopened.list().is_empty());
         assert!(dir.join(".staging-decision.json").exists());
         assert_eq!(fs::read(dir.join("session.json")).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn reopening_skips_a_session_whose_snapshot_is_missing_or_not_a_file_and_leaves_it_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let intact = filed(&mut store);
+        let annotate = filed(&mut store);
+        let shadowed = filed(&mut store);
+        let review = store
+            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .unwrap()
+            .metadata
+            .id;
+        drop(store);
+        fs::remove_file(session_dir(root.path(), &annotate).join("content.md")).unwrap();
+        fs::remove_file(session_dir(root.path(), &review).join("snapshot.patch")).unwrap();
+        let shadowed_snapshot = session_dir(root.path(), &shadowed).join("content.md");
+        fs::remove_file(&shadowed_snapshot).unwrap();
+        fs::create_dir(&shadowed_snapshot).unwrap();
+
+        let reopened = open_store(root.path());
+
+        assert_eq!(
+            reopened
+                .list()
+                .into_iter()
+                .map(|summary| summary.metadata.id)
+                .collect::<Vec<_>>(),
+            [intact]
+        );
+        assert!(
+            session_dir(root.path(), &annotate)
+                .join("session.json")
+                .exists()
+        );
+        assert!(
+            session_dir(root.path(), &review)
+                .join("session.json")
+                .exists()
+        );
+        assert!(shadowed_snapshot.is_dir());
     }
 
     #[test]
