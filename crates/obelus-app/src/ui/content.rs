@@ -1,5 +1,4 @@
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::DiffMode;
 use gpui_kit::{
     AnyElement, App, Context, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
@@ -8,7 +7,7 @@ use obelus_protocol::Decision;
 
 use crate::content::OpenSession;
 use crate::ui::QueueWindow;
-use crate::ui::decision_bar::DecisionDraft;
+use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::shown_content::ShownContent;
 use crate::ui::{diff, markdown, notice};
 
@@ -19,7 +18,6 @@ pub enum OpenDecision<'a> {
 
 pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
-    diff_mode: DiffMode,
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
@@ -51,7 +49,7 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Diff(review),
             ..
-        } => pane.child(diff::diff(review, diff_mode, decision, cx)),
+        } => pane.child(diff::diff(review, decision, cx)),
         OpenSession::Showing {
             content: ShownContent::EmptyPatch,
             ..

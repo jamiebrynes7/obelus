@@ -1,13 +1,15 @@
 mod annotation;
 mod content;
-mod decision_bar;
+mod decision_draft;
 mod diff;
 mod markdown;
 mod notice;
 mod recorded_decision;
+mod session_header;
 mod shown_content;
 mod sidebar;
 mod status;
+mod verdict;
 mod window;
 
 pub use window::QueueWindow;

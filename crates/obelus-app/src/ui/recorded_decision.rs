@@ -1,30 +1,14 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, Hsla, IntoElement, ParentElement, Role, SharedString,
-    Styled, TestSupportExt, div, prelude::*,
+    AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled,
+    TestSupportExt, div, prelude::*,
 };
 use jiff::tz::TimeZone;
-use obelus_protocol::{Decision, Verdict};
+use obelus_protocol::Decision;
 
-pub fn verdict_label(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Approved => "Approved",
-        Verdict::ChangesRequested => "Changes requested",
-        Verdict::Dismissed => "Dismissed",
-    }
-}
+use crate::ui::verdict::{verdict_color, verdict_label};
 
-pub fn verdict_color(verdict: Verdict, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match verdict {
-        Verdict::Approved => theme.success,
-        Verdict::ChangesRequested => theme.warning,
-        Verdict::Dismissed => theme.muted_foreground,
-    }
-}
-
-pub fn recorded_decision(decision: &Decision, cx: &App) -> AnyElement {
-    let theme = cx.theme();
+pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
     let verdict = decision.ruling.verdict;
     let decided_at = decision
         .decided_at
@@ -38,50 +22,34 @@ pub fn recorded_decision(decision: &Decision, cx: &App) -> AnyElement {
         .aria_label(verdict_label(verdict))
         .flex()
         .flex_col()
-        .gap_2()
-        .p_3()
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.background)
+        .items_end()
         .child(
             div()
-                .flex()
-                .items_baseline()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(verdict_color(verdict, cx))
-                        .child(verdict_label(verdict)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(format!("Decided {decided_at}")),
-                ),
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(verdict_color(verdict, cx))
+                .child(verdict_label(verdict)),
         )
-        .child(overall_comment(decision.ruling.comment.as_deref(), cx))
+        .child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("Decided {decided_at}")),
+        )
         .into_any_element()
 }
 
-fn overall_comment(comment: Option<&str>, cx: &App) -> AnyElement {
-    let Some(comment) = comment else {
-        return div()
+pub fn recorded_comment(decision: &Decision) -> Option<AnyElement> {
+    let comment = SharedString::from(decision.ruling.comment.clone()?);
+    Some(
+        div()
+            .id("recorded-decision-comment")
+            .test_support()
+            .aria_label(comment.clone())
             .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child("No overall comment")
-            .into_any_element();
-    };
-    let comment = SharedString::from(comment.to_owned());
-    div()
-        .id("recorded-decision-comment")
-        .test_support()
-        .aria_label(comment.clone())
-        .text_sm()
-        .child(comment)
-        .into_any_element()
+            .child(comment)
+            .into_any_element(),
+    )
 }
 
 pub fn recorded_annotation(

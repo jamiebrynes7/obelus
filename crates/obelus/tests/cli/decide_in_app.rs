@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_protocol::SessionId;
 use obelus_protocol::test_support::annotate_session;
+use obelus_protocol::{SessionId, Verdict};
 use serde_json::{Value, json};
 
 use crate::support::{TestDaemon, TestDaemonExt, stderr};
@@ -51,21 +51,22 @@ impl Reviewer<'_> {
         }
     }
 
-    fn decide(&mut self, id: &SessionId, comment: &str, button: &'static str) {
+    fn decide(&mut self, id: &SessionId, comment: &str, verdict: Verdict) {
         let row = ElementId::Name(id.as_str().to_owned().into());
         self.wait_until("the session is listed", |window| {
             window.try_find(row.clone()).is_some()
         });
         self.act(|window, cx| window.click(row.clone(), cx));
-        self.wait_until("the decision bar is shown", |window| {
+        self.wait_until("the decision actions are shown", |window| {
             window
-                .try_find("decision-bar")
+                .try_find("decision-actions")
                 .is_some_and(|bar| bar.visible())
         });
         self.act(|window, cx| {
+            window.click("comment-toggle", cx);
             window.click("decision-comment", cx);
             window.input(comment, cx);
-            window.click(button, cx);
+            choose_verdict(window, cx, verdict);
         });
         self.wait_until("the session leaves the pending list", |window| {
             window.try_find(row.clone()).is_none()
@@ -117,16 +118,20 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
 ) {
     let daemon = TestDaemon::start();
     let decisions = [
-        ("approve", "approved", "Ship it"),
-        ("request-changes", "changes_requested", "Split the commit"),
-        ("dismiss", "dismissed", "Superseded"),
+        (Verdict::Approved, "approved", "Ship it"),
+        (
+            Verdict::ChangesRequested,
+            "changes_requested",
+            "Split the commit",
+        ),
+        (Verdict::Dismissed, "dismissed", "Superseded"),
     ];
     let filed: Vec<_> = decisions
         .iter()
-        .map(|(button, _, _)| {
+        .map(|(_, decision, _)| {
             let id = daemon
                 .client()
-                .create(annotate_session(button, "/repo"))
+                .create(annotate_session(decision, "/repo"))
                 .unwrap();
             let waiting = spawn_wait(&daemon, &id);
             (id, waiting)
@@ -141,13 +146,13 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
     let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
     let mut reviewer = Reviewer { cx, window };
 
-    for ((id, mut waiting), (button, decision, comment)) in filed.into_iter().zip(decisions) {
+    for ((id, mut waiting), (verdict, decision, comment)) in filed.into_iter().zip(decisions) {
         assert!(
             waiting.try_wait().unwrap().is_none(),
             "wait returned before a decision"
         );
         daemon.clock().set(DECIDED_AT.parse().unwrap());
-        reviewer.decide(&id, comment, button);
+        reviewer.decide(&id, comment, verdict);
 
         assert_eq!(
             printed_decision(waiting),
@@ -161,4 +166,16 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
         );
     }
     assert_eq!(reviewer.listed(), 0);
+}
+
+fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
+    let label = match verdict {
+        Verdict::Approved => return window.click("approve", cx),
+        Verdict::ChangesRequested => "Request changes",
+        Verdict::Dismissed => "Dismiss",
+    };
+    window.within("verdicts").click("popup", cx);
+    let mut menu = window.within("popup-menu");
+    let item = menu.find_by_label(label).path().last().cloned().unwrap();
+    menu.click(item, cx);
 }

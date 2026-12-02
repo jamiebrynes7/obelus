@@ -10,7 +10,7 @@ use obelus_protocol::{SessionId, SessionSummary};
 
 use crate::daemon::Connection;
 use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
-use crate::ui::recorded_decision::{verdict_color, verdict_label};
+use crate::ui::verdict::{verdict_color, verdict_label};
 use crate::ui::{QueueWindow, notice, status};
 
 const SIDEBAR_WIDTH: f32 = 280.;
