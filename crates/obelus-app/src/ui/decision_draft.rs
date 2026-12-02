@@ -1,6 +1,6 @@
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, AppContext, Context, ElementId, Entity, Window};
-use obelus_protocol::{Decision, Ruling, Verdict};
+use obelus_protocol::{Ruling, Verdict};
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, LineAnchor};
@@ -155,9 +155,9 @@ impl DecisionDraft {
         })
     }
 
-    pub fn sent(&mut self, outcome: anyhow::Result<Decision>) {
+    pub fn sent(&mut self, outcome: anyhow::Result<()>) {
         self.submission = match outcome {
-            Ok(_) => Submission::Recorded,
+            Ok(()) => Submission::Recorded,
             Err(error) => Submission::NotRecorded {
                 reason: error.to_string(),
             },

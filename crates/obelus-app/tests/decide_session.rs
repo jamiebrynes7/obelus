@@ -1,3 +1,6 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -5,13 +8,136 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
-use obelus_protocol::test_support::{annotate_session, review_session};
-use obelus_protocol::{Home, Ruling, SessionId, Verdict};
+use obelus_protocol::test_support::{
+    MARKDOWN_SNAPSHOT, annotate_decision, annotate_filing, annotate_session, decided,
+    review_session, summary,
+};
+use obelus_protocol::{
+    ClientHello, DaemonHello, ErrorCode, Event, Home, PROTOCOL_VERSION, Request, Response, Ruling,
+    Session, SessionId, SessionSummary, Verdict,
+};
 use obelusd::test_support::TestDaemon;
+use serde_json::{Value, json};
+use tempfile::TempDir;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
+const SETTLE: Duration = Duration::from_millis(200);
+
+struct DecideHoldingDaemon {
+    root: TempDir,
+    subscribers: Receiver<UnixStream>,
+    decides: Receiver<UnixStream>,
+}
+
+struct HeldDecide {
+    stream: UnixStream,
+}
+
+impl DecideHoldingDaemon {
+    fn serve(sessions: Vec<SessionSummary>) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(Home::new(root.path()).socket()).unwrap();
+        let (subscribed, subscribers) = mpsc::channel();
+        let (decided, decides) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let stream = stream.unwrap();
+                let sessions = sessions.clone();
+                let subscribed = subscribed.clone();
+                let decided = decided.clone();
+                thread::spawn(move || answer(stream, &sessions, &subscribed, &decided));
+            }
+        });
+        Self {
+            root,
+            subscribers,
+            decides,
+        }
+    }
+
+    fn home(&self) -> Home {
+        Home::new(self.root.path())
+    }
+
+    fn announce(&self, event: &Event) -> UnixStream {
+        let mut subscriber = self.subscribers.recv_timeout(UI_DEADLINE).unwrap();
+        send_line(&mut subscriber, &json!(event));
+        subscriber
+    }
+
+    fn held_decide(&self) -> HeldDecide {
+        HeldDecide {
+            stream: self.decides.recv_timeout(UI_DEADLINE).unwrap(),
+        }
+    }
+}
+
+impl HeldDecide {
+    fn reply_and_wait_for_close(mut self, response: &Response) {
+        self.stream.set_read_timeout(Some(UI_DEADLINE)).unwrap();
+        send_line(&mut self.stream, &json!(response));
+        let mut rest = Vec::new();
+        self.stream.read_to_end(&mut rest).unwrap();
+    }
+}
+
+fn answer(
+    stream: UnixStream,
+    sessions: &[SessionSummary],
+    subscribed: &Sender<UnixStream>,
+    decided: &Sender<UnixStream>,
+) {
+    let mut writer = stream.try_clone().unwrap();
+    let mut reader = BufReader::new(stream);
+    let ClientHello::Hello { .. } = serde_json::from_str(&read_line(&mut reader)).unwrap();
+    send_line(
+        &mut writer,
+        &json!(DaemonHello::Hello {
+            version: PROTOCOL_VERSION,
+        }),
+    );
+    match serde_json::from_str(&read_line(&mut reader)).unwrap() {
+        Request::Subscribe => {
+            send_line(
+                &mut writer,
+                &json!(Response::Subscribed {
+                    sessions: sessions.to_vec(),
+                }),
+            );
+            let _ = subscribed.send(writer);
+        }
+        Request::Get { id } => {
+            let summary = sessions
+                .iter()
+                .find(|session| session.metadata.id == id)
+                .unwrap()
+                .clone();
+            let session = Session {
+                summary,
+                snapshot: MARKDOWN_SNAPSHOT.to_owned(),
+            };
+            send_line(&mut writer, &json!(Response::Session { session }));
+        }
+        Request::Decide { .. } => {
+            let _ = decided.send(writer);
+        }
+        request => panic!("the decide-holding daemon does not answer {request:?}"),
+    }
+}
+
+fn read_line(reader: &mut BufReader<UnixStream>) -> String {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    line
+}
+
+fn send_line(stream: &mut UnixStream, message: &Value) {
+    let mut line = serde_json::to_vec(message).unwrap();
+    line.push(b'\n');
+    stream.write_all(&line).unwrap();
+}
 
 fn file(daemon: &TestDaemon, title: &str) -> SessionId {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
@@ -342,4 +468,55 @@ fn the_overall_comment_is_hidden_until_revealed_and_survives_being_hidden(cx: &m
             annotations: Vec::new(),
         })
     );
+}
+
+#[gpui_kit::test]
+fn a_decide_reply_that_lands_after_the_decided_event_leaves_the_next_session_alone(
+    cx: &mut TestAppContext,
+) {
+    let leaving = summary(
+        "ob-aaaaa1",
+        "2026-11-29T10:00:00Z",
+        annotate_filing("Leaving", "/repos/alpha"),
+    );
+    let staying = summary(
+        "ob-bbbbb1",
+        "2026-11-29T09:00:00Z",
+        annotate_filing("Staying", "/repos/alpha"),
+    );
+    let daemon = DecideHoldingDaemon::serve(vec![leaving.clone(), staying]);
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "both sessions are listed", |window, _| {
+        listed_titles(window).len() == 2
+    });
+    open(cx, window, &leaving.metadata.id);
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::Approved)
+    });
+    let held = daemon.held_decide();
+
+    let _subscriber = daemon.announce(&Event::Decided {
+        session: decided(leaving, annotate_decision("2026-11-29T12:00:00Z")),
+    });
+    wait_until(
+        cx,
+        window,
+        "the staying session is open and decidable",
+        |window, _| listed_titles(window) == ["Staying"] && shown(window, "decision-actions"),
+    );
+    held.reply_and_wait_for_close(&Response::Error {
+        code: ErrorCode::Storage,
+        message: "the disk is full".to_owned(),
+    });
+
+    let settled_at = Instant::now() + SETTLE;
+    while Instant::now() < settled_at {
+        cx.run_until_parked();
+        act(cx, window, |window, cx| {
+            window.render_frame(cx);
+            assert!(!shown(window, "decision-not-recorded"));
+            assert!(shown(window, "decision-actions"));
+        });
+        thread::sleep(UI_POLL);
+    }
 }
