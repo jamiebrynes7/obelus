@@ -32,7 +32,11 @@ struct RawConnection {
 
 impl RawConnection {
     fn exchange<T: DeserializeOwned>(&mut self, line: &str) -> T {
-        writeln!(self.writer, "{line}").unwrap();
+        self.exchange_bytes(format!("{line}\n").as_bytes())
+    }
+
+    fn exchange_bytes<T: DeserializeOwned>(&mut self, bytes: &[u8]) -> T {
+        self.writer.write_all(bytes).unwrap();
         let mut reply = String::new();
         self.reader.read_line(&mut reply).unwrap();
         serde_json::from_str(&reply).unwrap()
@@ -68,7 +72,7 @@ impl RawConnection {
         serde_json::from_str(&line).unwrap()
     }
 
-    fn send_bytes(&mut self, bytes: &[u8]) -> Response {
+    fn send_tolerating_close<T: DeserializeOwned>(&mut self, bytes: &[u8]) -> T {
         let mut writer = self.writer.try_clone().unwrap();
         let bytes = bytes.to_vec();
         let sender = std::thread::spawn(move || {
@@ -137,7 +141,7 @@ fn an_oversized_hello_is_rejected_and_closed() {
     let daemon = TestDaemon::start();
     let mut connection = connect(&daemon);
 
-    let (code, message) = expect_hello_error(connection.exchange(&"a".repeat(4096)));
+    let (code, message) = expect_hello_error(connection.send_tolerating_close(&[b'a'; 4096]));
 
     assert_eq!(code, ErrorCode::RequestTooLarge);
     assert!(message.starts_with("hello exceeds"), "{message}");
@@ -188,7 +192,8 @@ fn a_request_over_the_size_limit_is_rejected_and_closed() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let (code, message) = expect_error(connection.send_bytes(&vec![b'a'; MAX_REQUEST_BYTES + 1]));
+    let (code, message) =
+        expect_error(connection.send_tolerating_close(&vec![b'a'; MAX_REQUEST_BYTES + 1]));
 
     assert_eq!(code, ErrorCode::RequestTooLarge);
     assert_eq!(
@@ -204,7 +209,7 @@ fn a_non_utf8_request_is_answered_and_the_connection_stays_usable() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let (code, message) = expect_error(connection.send_bytes(b"\xff\xfe\n"));
+    let (code, message) = expect_error(connection.exchange_bytes(b"\xff\xfe\n"));
     let list: Response = connection.exchange(r#"{"type":"list"}"#);
 
     assert_eq!(code, ErrorCode::MalformedRequest);
