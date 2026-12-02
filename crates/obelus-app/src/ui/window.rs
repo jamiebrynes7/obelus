@@ -11,9 +11,9 @@ use obelus_protocol::{SessionId, Verdict};
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::annotation::LineAnchor;
+use crate::ui::annotation::{AnnotationDraft, Cancelled, LineAnchor};
 use crate::ui::content::OpenDecision;
-use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::ReviewDiff;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
@@ -100,16 +100,19 @@ impl QueueWindow {
         .detach();
     }
 
-    pub fn decide(&mut self, verdict: Verdict, cx: &mut Context<Self>) {
+    pub fn decide(&mut self, verdict: Verdict, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
-        let Some(ruling) = self
-            .decision_drafts
-            .get_mut(&id)
-            .and_then(|draft| draft.begin_sending(verdict, cx))
-        else {
+        let Some(draft) = self.decision_drafts.get_mut(&id) else {
             return;
+        };
+        let ruling = match draft.begin_sending(verdict, cx) {
+            Ok(ruling) => ruling,
+            Err(Unsendable::AlreadySent) => return,
+            Err(Unsendable::UnsavedAnnotation(unsaved)) => {
+                return self.reveal_annotation(&unsaved, window, cx);
+            }
         };
         cx.notify();
         let decided = self.link.read(cx).decide(id.clone(), ruling);
@@ -280,6 +283,92 @@ impl QueueWindow {
             self.sidebar_width = width;
             cx.notify();
         }
+    }
+
+    fn reveal_annotation(
+        &mut self,
+        annotation: &ElementId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        let Some(unsaved) = self.decision_drafts.get(&id).and_then(|decision| {
+            decision
+                .annotations()
+                .iter()
+                .find(|annotation_draft| annotation_draft.id == *annotation)
+        }) else {
+            return;
+        };
+        let last_line = unsaved.anchor.last_line();
+        let comment = unsaved.comment.focus_handle(cx);
+        if let Some(review) = self.shown_diff_mut() {
+            review
+                .state()
+                .clone()
+                .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
+        }
+        window.focus(&comment, cx);
+        cx.notify();
+    }
+
+    pub fn save_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
+        if let Some(annotation_draft) = self.editable_annotation(annotation, cx)
+            && annotation_draft.save(cx)
+        {
+            cx.notify();
+        }
+    }
+
+    pub fn edit_annotation(
+        &mut self,
+        annotation: &ElementId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(annotation_draft) = self.editable_annotation(annotation, cx) else {
+            return;
+        };
+        if annotation_draft.edit(cx) {
+            let comment = annotation_draft.comment.focus_handle(cx);
+            window.focus(&comment, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_annotation(
+        &mut self,
+        annotation: &ElementId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(annotation_draft) = self.editable_annotation(annotation, cx) else {
+            return;
+        };
+        match annotation_draft.cancel() {
+            Cancelled::Nothing => {}
+            Cancelled::Discard => self.remove_annotation(annotation, cx),
+            Cancelled::Restore(saved) => {
+                annotation_draft
+                    .comment
+                    .clone()
+                    .update(cx, |comment, cx| comment.set_value(saved, window, cx));
+                cx.notify();
+            }
+        }
+    }
+
+    fn editable_annotation(
+        &mut self,
+        annotation: &ElementId,
+        cx: &App,
+    ) -> Option<&mut AnnotationDraft> {
+        let id = self.decidable_session(cx)?;
+        self.decision_drafts
+            .get_mut(&id)?
+            .annotation_mut(annotation)
     }
 
     pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {

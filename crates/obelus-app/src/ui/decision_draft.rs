@@ -24,6 +24,12 @@ pub enum Submission {
     NotRecorded { reason: String },
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsendable {
+    AlreadySent,
+    UnsavedAnnotation(ElementId),
+}
+
 impl Submission {
     fn can_send(&self) -> bool {
         matches!(self, Self::Editing | Self::NotRecorded { .. })
@@ -86,7 +92,7 @@ impl DecisionDraft {
         let blank_draft_moves = self
             .annotations
             .last()
-            .is_some_and(|draft| draft.is_blank(cx));
+            .is_some_and(|draft| draft.is_fresh_and_blank(cx));
         if blank_draft_moves {
             let draft = self.annotations.last_mut()?;
             draft.anchor = anchor;
@@ -99,11 +105,8 @@ impl DecisionDraft {
         });
         let id = ElementId::from(("annotation", self.annotation_ids_issued));
         self.annotation_ids_issued += 1;
-        self.annotations.push(AnnotationDraft {
-            id,
-            anchor,
-            comment,
-        });
+        self.annotations
+            .push(AnnotationDraft::new(id, anchor, comment));
         self.annotations.last()
     }
 
@@ -113,9 +116,29 @@ impl DecisionDraft {
         }
     }
 
-    pub fn begin_sending(&mut self, verdict: Verdict, cx: &Context<QueueWindow>) -> Option<Ruling> {
-        if !self.submission.can_send() {
+    pub fn annotation_mut(&mut self, id: &ElementId) -> Option<&mut AnnotationDraft> {
+        if !self.is_editable() {
             return None;
+        }
+        self.annotations
+            .iter_mut()
+            .find(|annotation| annotation.id == *id)
+    }
+
+    pub fn begin_sending(
+        &mut self,
+        verdict: Verdict,
+        cx: &Context<QueueWindow>,
+    ) -> Result<Ruling, Unsendable> {
+        if !self.submission.can_send() {
+            return Err(Unsendable::AlreadySent);
+        }
+        if let Some(unsaved) = self
+            .annotations
+            .iter()
+            .find(|annotation| annotation.holds_unsaved_work(cx))
+        {
+            return Err(Unsendable::UnsavedAnnotation(unsaved.id.clone()));
         }
         self.submission = Submission::Sending;
         let typed = self.overall_comment.read(cx).value();
@@ -125,7 +148,7 @@ impl DecisionDraft {
             .iter()
             .filter_map(|annotation| annotation.annotation(cx))
             .collect();
-        Some(Ruling {
+        Ok(Ruling {
             verdict,
             comment,
             annotations,

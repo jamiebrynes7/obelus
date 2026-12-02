@@ -242,6 +242,28 @@ fn type_comment(
     });
 }
 
+fn click_in_comment(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    annotation: usize,
+    button: &'static str,
+) {
+    act(cx, window, |window, cx| {
+        window.within(("annotation", annotation)).click(button, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn write_comment(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    annotation: usize,
+    comment: &str,
+) {
+    type_comment(cx, window, annotation, comment);
+    click_in_comment(cx, window, annotation, "save-annotation");
+}
+
 fn comment_on(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -251,7 +273,16 @@ fn comment_on(
     comment: &str,
 ) {
     select(cx, window, from, to, annotation);
-    type_comment(cx, window, annotation, comment);
+    write_comment(cx, window, annotation, comment);
+}
+
+fn saved_comment(window: &Window, annotation: usize) -> Option<String> {
+    let scope = ElementId::from(("annotation", annotation));
+    window
+        .find_all("saved-comment")
+        .into_iter()
+        .find(|saved| saved.path().contains(&scope))
+        .and_then(|saved| saved.label().map(str::to_owned))
 }
 
 fn request_changes(cx: &mut TestAppContext, window: AnyWindowHandle) {
@@ -354,11 +385,11 @@ fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: D
     );
 }
 
-fn comment_box_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
+fn comment_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
     let scope = ElementId::from(("annotation", annotation));
     let row = ElementId::from((last_line.side.row(), last_line.number - 1));
     window
-        .find_all("annotation-comment")
+        .find_all("saved-comment")
         .iter()
         .any(|comment_box| comment_box.path().contains(&scope) && comment_box.path().contains(&row))
 }
@@ -415,8 +446,8 @@ fn comments_stay_beneath_their_lines_as_the_diff_switches_mode(cx: &mut TestAppC
     for layout in [DiffMode::Unified, DiffMode::Split, DiffMode::Unified] {
         show_as(cx, window, layout);
         act(cx, window, |window, _| {
-            assert!(comment_box_beneath(window, 0, line(Gutter::Old, 5)));
-            assert!(comment_box_beneath(window, 1, line(Gutter::New, 7)));
+            assert!(comment_beneath(window, 0, line(Gutter::Old, 5)));
+            assert!(comment_beneath(window, 1, line(Gutter::New, 7)));
         });
     }
     request_changes(cx, window);
@@ -588,7 +619,7 @@ fn a_removed_comment_and_a_blank_one_are_left_out_of_the_decision(cx: &mut TestA
             .click("remove-annotation", cx);
     });
     wait_until(cx, window, "the removed comment is gone", |window, _| {
-        !has_comment_box(window, 0)
+        saved_comment(window, 0).is_none()
     });
     request_changes(cx, window);
 
@@ -643,7 +674,7 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
     });
     wait_until(cx, window, "the comment is shown again", |window, _| {
-        has_comment_box(window, 0)
+        saved_comment(window, 0).as_deref() == Some("kept")
     });
     act(cx, window, |window, cx| {
         choose_verdict(window, cx, Verdict::ChangesRequested)
@@ -708,7 +739,7 @@ fn dragging_from_the_start_comment_button_anchors_a_comment_to_the_lines_passed_
     let (window, id) = start_reviewing(&daemon, cx);
 
     pick_from_start_comment(cx, window, line(Gutter::New, 5), line(Gutter::New, 7));
-    type_comment(cx, window, 0, "return the error");
+    write_comment(cx, window, 0, "return the error");
     request_changes(cx, window);
 
     assert_eq!(
@@ -731,7 +762,7 @@ fn dragging_upwards_from_the_start_comment_button_anchors_the_lines_in_order(
     let (window, id) = start_reviewing(&daemon, cx);
 
     pick_from_start_comment(cx, window, line(Gutter::Old, 5), line(Gutter::Old, 4));
-    type_comment(cx, window, 0, "the old body");
+    write_comment(cx, window, 0, "the old body");
     request_changes(cx, window);
 
     assert_eq!(
@@ -752,7 +783,7 @@ fn pressing_the_start_comment_button_without_dragging_anchors_that_line(cx: &mut
     let (window, id) = start_reviewing(&daemon, cx);
 
     pick_from_start_comment(cx, window, line(Gutter::New, 7), line(Gutter::New, 7));
-    type_comment(cx, window, 0, "drop the braces");
+    write_comment(cx, window, 0, "drop the braces");
     request_changes(cx, window);
 
     assert_eq!(
@@ -815,11 +846,217 @@ fn shift_pressing_the_start_comment_button_extends_the_selection_to_that_line(
         window.pointer_up(pressed, MouseButton::Left, cx);
         window.change_modifiers(Modifiers::default(), cx);
     });
-    type_comment(cx, window, 0, "return the error");
+    write_comment(cx, window, 0, "return the error");
     request_changes(cx, window);
 
     assert_eq!(
         decision_json(&daemon, &id)["annotations"][0]["lines"],
         json!([5, 7])
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_comment_is_unsaved_until_saved_and_then_reads_as_finished(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "return the error");
+
+    act(cx, window, |window, _| {
+        let comment = window.within(("annotation", 0usize));
+        assert_eq!(comment.find("unsaved-comment").label(), Some("Unsaved"));
+        assert!(comment.try_find("saved-comment").is_none());
+    });
+    click_in_comment(cx, window, 0, "save-annotation");
+
+    act(cx, window, |window, _| {
+        assert_eq!(
+            saved_comment(window, 0).as_deref(),
+            Some("return the error")
+        );
+        let comment = window.within(("annotation", 0usize));
+        assert!(comment.try_find("annotation-comment").is_none());
+        assert!(comment.try_find("unsaved-comment").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_reopened_comment_is_sent_as_edited_once_saved_again(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 5),
+        line(Gutter::New, 5),
+        0,
+        "return the error",
+    );
+
+    click_in_comment(cx, window, 0, "edit-annotation");
+    act(cx, window, |window, cx| {
+        window.within(("annotation", 0usize)).input(", please", cx);
+    });
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("return the error, please")
+    );
+}
+
+#[gpui_kit::test]
+fn cancelling_an_edit_restores_the_saved_comment(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 5),
+        line(Gutter::New, 5),
+        0,
+        "return the error",
+    );
+
+    click_in_comment(cx, window, 0, "edit-annotation");
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .input(" never mind", cx);
+    });
+    click_in_comment(cx, window, 0, "cancel-annotation");
+    wait_until(
+        cx,
+        window,
+        "the saved comment is shown again",
+        |window, _| saved_comment(window, 0).as_deref() == Some("return the error"),
+    );
+    click_in_comment(cx, window, 0, "edit-annotation");
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("return the error")
+    );
+}
+
+#[gpui_kit::test]
+fn cancelling_a_new_comment_discards_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "never mind");
+
+    click_in_comment(cx, window, 0, "cancel-annotation");
+    wait_until(cx, window, "the comment is gone", |window, _| {
+        !has_comment_box(window, 0)
+    });
+    request_changes(cx, window);
+
+    assert_eq!(decision_json(&daemon, &id)["annotations"], json!([]));
+}
+
+#[gpui_kit::test]
+fn choosing_a_verdict_with_an_unsaved_comment_takes_the_reviewer_to_it_instead(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 4),
+        line(Gutter::New, 4),
+        0,
+        "saved",
+    );
+    select(cx, window, line(Gutter::New, 7), line(Gutter::New, 7), 1);
+    type_comment(cx, window, 1, "drop the braces");
+    act(cx, window, |window, cx| {
+        window.within(("new", 0usize)).click("source", cx)
+    });
+
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
+    cx.run_until_parked();
+
+    act(cx, window, |window, cx| {
+        assert!(is_listed(window, "Socket errors"));
+        window.within(("annotation", 1usize)).input(", please", cx);
+    });
+    click_in_comment(cx, window, 1, "save-annotation");
+    request_changes(cx, window);
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|annotation| annotation["comment"].clone())
+            .collect::<Vec<_>>(),
+        [json!("saved"), json!("drop the braces, please")]
+    );
+}
+
+#[gpui_kit::test]
+fn choosing_a_verdict_while_a_reopened_comment_is_cleared_still_takes_the_reviewer_to_it(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 4),
+        line(Gutter::New, 4),
+        0,
+        "saved",
+    );
+    click_in_comment(cx, window, 0, "edit-annotation");
+    act(cx, window, |window, cx| {
+        let mut comment = window.within(("annotation", 0usize));
+        comment.press("secondary-a", cx);
+        comment.press("backspace", cx);
+    });
+
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::Approved)
+    });
+    cx.run_until_parked();
+
+    act(cx, window, |window, _| {
+        assert!(is_listed(window, "Socket errors"));
+        assert_eq!(
+            window
+                .within(("annotation", 0usize))
+                .find("unsaved-comment")
+                .label(),
+            Some("Unsaved")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn typing_after_saving_a_comment_leaves_it_as_saved(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 5),
+        line(Gutter::New, 5),
+        0,
+        "return the error",
+    );
+
+    act(cx, window, |window, cx| window.input(" and more", cx));
+    cx.run_until_parked();
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("return the error")
     );
 }

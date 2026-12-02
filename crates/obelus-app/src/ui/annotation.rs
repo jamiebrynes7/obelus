@@ -108,22 +108,90 @@ fn without_final_line_ending(text: &str) -> &str {
     text.strip_suffix('\r').unwrap_or(text)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CommentStage {
+    Unsaved { last_saved: Option<String> },
+    Saved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cancelled {
+    Nothing,
+    Discard,
+    Restore(String),
+}
+
 pub struct AnnotationDraft {
     pub id: ElementId,
     pub anchor: LineAnchor,
     pub comment: Entity<TextareaState>,
+    stage: CommentStage,
 }
 
 impl AnnotationDraft {
+    pub fn new(id: ElementId, anchor: LineAnchor, comment: Entity<TextareaState>) -> Self {
+        Self {
+            id,
+            anchor,
+            comment,
+            stage: CommentStage::Unsaved { last_saved: None },
+        }
+    }
+
+    pub fn is_saved(&self) -> bool {
+        self.stage == CommentStage::Saved
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.comment.read(cx).value().to_string()
+    }
+
     pub fn is_blank(&self, cx: &App) -> bool {
         self.comment.read(cx).value().trim().is_empty()
     }
 
+    pub fn is_fresh_and_blank(&self, cx: &App) -> bool {
+        matches!(self.stage, CommentStage::Unsaved { last_saved: None }) && self.is_blank(cx)
+    }
+
+    pub fn holds_unsaved_work(&self, cx: &App) -> bool {
+        self.stage != CommentStage::Saved && !self.is_fresh_and_blank(cx)
+    }
+
+    pub fn save(&mut self, cx: &App) -> bool {
+        if self.stage == CommentStage::Saved || self.is_blank(cx) {
+            return false;
+        }
+        self.stage = CommentStage::Saved;
+        true
+    }
+
+    pub fn edit(&mut self, cx: &App) -> bool {
+        if self.stage != CommentStage::Saved {
+            return false;
+        }
+        self.stage = CommentStage::Unsaved {
+            last_saved: Some(self.text(cx)),
+        };
+        true
+    }
+
+    pub fn cancel(&mut self) -> Cancelled {
+        match &self.stage {
+            CommentStage::Saved => Cancelled::Nothing,
+            CommentStage::Unsaved { last_saved: None } => Cancelled::Discard,
+            CommentStage::Unsaved {
+                last_saved: Some(saved),
+            } => {
+                let saved = saved.clone();
+                self.stage = CommentStage::Saved;
+                Cancelled::Restore(saved)
+            }
+        }
+    }
+
     pub fn annotation(&self, cx: &App) -> Option<Annotation> {
-        (!self.is_blank(cx)).then(|| {
-            self.anchor
-                .annotated(self.comment.read(cx).value().to_string())
-        })
+        (self.stage == CommentStage::Saved).then(|| self.anchor.annotated(self.text(cx)))
     }
 }
 

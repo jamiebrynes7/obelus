@@ -58,6 +58,16 @@ pub fn recorded_annotation(
     comment: &str,
     cx: &App,
 ) -> AnyElement {
+    finished_annotation(id, description, comment, None, cx)
+}
+
+pub fn finished_annotation(
+    id: impl Into<ElementId>,
+    description: SharedString,
+    comment: &str,
+    actions: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let comment = SharedString::from(comment.to_owned());
     let theme = cx.theme();
     div()
@@ -75,9 +85,16 @@ pub fn recorded_annotation(
         .bg(theme.muted)
         .child(
             div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(description),
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(description),
+                )
+                .children(actions),
         )
         .child(div().text_sm().child(comment))
         .into_any_element()

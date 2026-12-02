@@ -22,7 +22,7 @@ use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::marker_selection::MarkerSelection;
-use crate::ui::recorded_decision::recorded_annotation;
+use crate::ui::recorded_decision::{finished_annotation, recorded_annotation};
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
@@ -126,6 +126,10 @@ type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 struct AnnotationCard {
     description: SharedString,
     comment: Entity<TextareaState>,
+    is_saved: bool,
+    save: ClickHandler,
+    edit: ClickHandler,
+    cancel: ClickHandler,
     remove: ClickHandler,
 }
 
@@ -247,7 +251,27 @@ fn drafted_diff(
                     AnnotationCard {
                         description: annotation.anchor.description(),
                         comment: annotation.comment.clone(),
-                        remove: remove_listener(annotation.id.clone(), cx),
+                        is_saved: annotation.is_saved(),
+                        save: annotation_listener(
+                            annotation.id.clone(),
+                            |queue_window, id, _, cx| queue_window.save_annotation(id, cx),
+                            cx,
+                        ),
+                        edit: annotation_listener(
+                            annotation.id.clone(),
+                            QueueWindow::edit_annotation,
+                            cx,
+                        ),
+                        cancel: annotation_listener(
+                            annotation.id.clone(),
+                            QueueWindow::cancel_annotation,
+                            cx,
+                        ),
+                        remove: annotation_listener(
+                            annotation.id.clone(),
+                            |queue_window, id, _, cx| queue_window.remove_annotation(id, cx),
+                            cx,
+                        ),
                     },
                 )
             })
@@ -345,10 +369,16 @@ fn start_comment_button(
         })
 }
 
-fn remove_listener(id: ElementId, cx: &Context<QueueWindow>) -> ClickHandler {
-    Rc::new(cx.listener(move |queue_window, _: &ClickEvent, _, cx| {
-        queue_window.remove_annotation(&id, cx)
-    }))
+fn annotation_listener(
+    id: ElementId,
+    act: fn(&mut QueueWindow, &ElementId, &mut Window, &mut Context<QueueWindow>),
+    cx: &Context<QueueWindow>,
+) -> ClickHandler {
+    Rc::new(
+        cx.listener(move |queue_window, _: &ClickEvent, window, cx| {
+            act(queue_window, &id, window, cx)
+        }),
+    )
 }
 
 fn annotation_card(
@@ -360,7 +390,16 @@ fn annotation_card(
     let Some(card) = cards.get(id) else {
         return div().into_any_element();
     };
-    let remove = card.remove.clone();
+    if card.is_saved {
+        saved_card(card, editable, cx)
+    } else {
+        unsaved_card(card, editable, cx)
+    }
+}
+
+fn unsaved_card(card: &AnnotationCard, editable: bool, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (save, cancel) = (card.save.clone(), card.cancel.clone());
     div()
         .flex()
         .flex_col()
@@ -369,20 +408,23 @@ fn annotation_card(
             div()
                 .flex()
                 .items_center()
-                .justify_between()
+                .gap_2()
+                .text_xs()
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(theme.muted_foreground)
                         .child(card.description.clone()),
                 )
                 .child(
-                    Button::new("remove-annotation")
-                        .label("Remove")
-                        .ghost()
-                        .xsmall()
-                        .disabled(!editable)
-                        .on_click(move |event, window, cx| remove(event, window, cx)),
+                    div()
+                        .id("unsaved-comment")
+                        .test_support()
+                        .aria_label("Unsaved")
+                        .px_1()
+                        .rounded_sm()
+                        .bg(theme.warning.opacity(0.25))
+                        .text_color(theme.foreground)
+                        .child("Unsaved"),
                 ),
         )
         .child(
@@ -392,7 +434,59 @@ fn annotation_card(
                     .disabled(!editable),
             ),
         )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("cancel-annotation")
+                        .label("Cancel")
+                        .ghost()
+                        .small()
+                        .disabled(!editable)
+                        .on_click(move |event, window, cx| cancel(event, window, cx)),
+                )
+                .child(
+                    Button::new("save-annotation")
+                        .label("Save")
+                        .primary()
+                        .small()
+                        .disabled(!editable)
+                        .on_click(move |event, window, cx| save(event, window, cx)),
+                ),
+        )
         .into_any_element()
+}
+
+fn saved_card(card: &AnnotationCard, editable: bool, cx: &App) -> AnyElement {
+    let (edit, remove) = (card.edit.clone(), card.remove.clone());
+    let actions = div()
+        .flex()
+        .gap_1()
+        .child(
+            Button::new("edit-annotation")
+                .label("Edit")
+                .ghost()
+                .xsmall()
+                .disabled(!editable)
+                .on_click(move |event, window, cx| edit(event, window, cx)),
+        )
+        .child(
+            Button::new("remove-annotation")
+                .label("Remove")
+                .ghost()
+                .xsmall()
+                .disabled(!editable)
+                .on_click(move |event, window, cx| remove(event, window, cx)),
+        );
+    finished_annotation(
+        "saved-comment",
+        card.description.clone(),
+        card.comment.read(cx).value().as_ref(),
+        Some(actions.into_any_element()),
+        cx,
+    )
 }
 
 pub fn unparsed_patch(source: &SharedString, error: &SharedString, cx: &App) -> AnyElement {

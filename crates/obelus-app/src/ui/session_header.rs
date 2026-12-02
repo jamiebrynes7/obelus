@@ -171,7 +171,9 @@ fn verdict_menu(locked: bool, cx: &Context<QueueWindow>) -> DropdownButton {
         .button(
             Button::new("approve")
                 .label(verdict_action(Verdict::Approved))
-                .on_click(cx.listener(|this, _, _, cx| this.decide(Verdict::Approved, cx))),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.decide(Verdict::Approved, window, cx)
+                })),
         )
         .primary()
         .small()
@@ -183,9 +185,9 @@ fn verdict_menu(locked: bool, cx: &Context<QueueWindow>) -> DropdownButton {
                 .fold(menu, |menu, verdict| {
                     let queue_window = queue_window.clone();
                     menu.item(PopupMenuItem::new(verdict_action(verdict)).on_click(
-                        move |_, _, cx| {
-                            if let Err(error) =
-                                queue_window.update(cx, |this, cx| this.decide(verdict, cx))
+                        move |_, window, cx| {
+                            if let Err(error) = queue_window
+                                .update(cx, |this, cx| this.decide(verdict, window, cx))
                             {
                                 tracing::warn!(%error, "a verdict was chosen after its window closed");
                             }

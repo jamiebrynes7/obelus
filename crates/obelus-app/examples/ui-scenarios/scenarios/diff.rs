@@ -50,6 +50,7 @@ fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
 fn diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
     comment_on(harness, "old", 3, 4, 0, "Keep the panic message.")?;
+    save_comment(harness, 0)?;
     comment_on(
         harness,
         "new",
@@ -139,4 +140,17 @@ fn comment_on(
         window.input(comment, cx);
     })?;
     harness.wait_until("a frame is rendered after typing the comment", |_, _| true)
+}
+
+fn save_comment(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {
+    let scope = ElementId::from(("annotation", annotation));
+    harness.update_window(|window, cx| {
+        window.within(scope.clone()).click("save-annotation", cx);
+    })?;
+    harness.wait_until("the comment is saved", |window, _| {
+        window
+            .find_all("saved-comment")
+            .iter()
+            .any(|saved| saved.path().contains(&scope))
+    })
 }
