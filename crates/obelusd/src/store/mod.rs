@@ -20,8 +20,8 @@ use decision_record::DecisionRecord;
 use loading::{CorruptSession, read_decision, read_session_metadata};
 use records::SessionRecord;
 use staging::{
-    StagedFile, StrayStaging, discard_stray_staging_in, write_directory_atomically,
-    write_new_file_atomically,
+    StagedFile, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
+    write_directory_atomically, write_new_file_atomically,
 };
 
 const SESSIONS_DIR_NAME: &str = "sessions";
@@ -195,6 +195,31 @@ impl Store {
         Ok(self.indexed(id)?.decision.as_ref())
     }
 
+    pub fn prune_decided_before(&mut self, cutoff: Timestamp) -> Vec<SessionId> {
+        let expired: Vec<SessionId> = self
+            .index
+            .iter()
+            .filter(|(_, indexed)| indexed.was_decided_before(cutoff))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut pruned = Vec::new();
+        for id in expired {
+            match remove_directory_atomically(&self.session_dir(&id)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    tracing::warn!(session = %id, "pruning a decided session whose directory is already gone");
+                }
+                Err(error) => {
+                    tracing::warn!(session = %id, %error, "failed to prune a decided session");
+                    continue;
+                }
+            }
+            self.index.remove(&id);
+            pruned.push(id);
+        }
+        pruned
+    }
+
     fn indexed(&self, id: &SessionId) -> Result<&IndexedSession, StoreError> {
         self.index
             .get(id)
@@ -250,6 +275,12 @@ fn load_indexed_session(
 }
 
 impl IndexedSession {
+    fn was_decided_before(&self, cutoff: Timestamp) -> bool {
+        self.decision
+            .as_ref()
+            .is_some_and(|decision| decision.decided_at < cutoff)
+    }
+
     fn summary(&self) -> SessionSummary {
         SessionSummary {
             metadata: self.metadata.clone(),
@@ -264,6 +295,8 @@ mod tests {
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_decision, annotate_session, review_decision,
         review_session, session_id,
     };
+
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -566,5 +599,97 @@ mod tests {
             reopened.decision(&decided),
             Err(StoreError::UnknownSession(_))
         ));
+    }
+
+    #[test]
+    fn pruning_deletes_only_sessions_decided_before_the_cutoff() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let pending = filed(&mut store);
+        let expired = filed(&mut store);
+        let at_cutoff = filed(&mut store);
+        let cutoff = at("2026-12-01T00:00:00Z");
+        let ruling = review_decision("2026-11-29T12:00:00Z").ruling;
+        store
+            .decide(
+                &expired,
+                ruling.clone(),
+                cutoff - SignedDuration::from_secs(1),
+            )
+            .unwrap();
+        store.decide(&at_cutoff, ruling, cutoff).unwrap();
+
+        let pruned = store.prune_decided_before(cutoff);
+
+        assert_eq!(pruned, std::slice::from_ref(&expired));
+        assert!(!session_dir(root.path(), &expired).exists());
+        assert!(matches!(
+            store.get(&expired),
+            Err(StoreError::UnknownSession(_))
+        ));
+        let mut kept: Vec<_> = store
+            .list()
+            .into_iter()
+            .map(|summary| summary.metadata.id)
+            .collect();
+        kept.sort();
+        let mut expected = vec![pending, at_cutoff];
+        expected.sort();
+        assert_eq!(kept, expected);
+        assert_eq!(sessions_dir(root.path()).read_dir().unwrap().count(), 2);
+    }
+
+    #[test]
+    fn pruning_never_deletes_a_pending_session_however_old() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let pending = filed(&mut store);
+
+        let pruned = store.prune_decided_before(Timestamp::MAX);
+
+        assert!(pruned.is_empty());
+        assert_eq!(store.decision(&pending).unwrap(), None);
+    }
+
+    fn decided_session(store: &mut Store) -> SessionId {
+        let id = filed(store);
+        let decision = review_decision("2026-11-29T12:00:00Z");
+        store
+            .decide(&id, decision.ruling, decision.decided_at)
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn a_session_whose_directory_cannot_be_removed_stays_listed_until_a_later_prune() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let decided = decided_session(&mut store);
+        let sessions = sessions_dir(root.path());
+        let writable = fs::metadata(&sessions).unwrap().permissions();
+        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let refused = store.prune_decided_before(Timestamp::MAX);
+        fs::set_permissions(&sessions, writable).unwrap();
+        let retried = store.prune_decided_before(Timestamp::MAX);
+
+        assert!(refused.is_empty());
+        assert_eq!(retried, std::slice::from_ref(&decided));
+        assert!(!session_dir(root.path(), &decided).exists());
+    }
+
+    #[test]
+    fn a_decided_session_whose_directory_is_already_gone_is_pruned() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let decided = decided_session(&mut store);
+        fs::remove_dir_all(session_dir(root.path(), &decided)).unwrap();
+
+        let pruned = store.prune_decided_before(Timestamp::MAX);
+
+        assert_eq!(pruned, std::slice::from_ref(&decided));
+        assert!(store.list().is_empty());
     }
 }

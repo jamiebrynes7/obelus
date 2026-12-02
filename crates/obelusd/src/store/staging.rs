@@ -24,6 +24,17 @@ pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<(
     result
 }
 
+pub fn remove_directory_atomically(target: &Path) -> io::Result<()> {
+    let staging = staging_path(target)?;
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    fs::rename(target, &staging)?;
+    sync_parent_after_commit(target);
+    discard_staging(&staging);
+    Ok(())
+}
+
 const STAGING_PREFIX: &str = ".staging-";
 
 fn is_staging_entry(name: &OsStr) -> bool {
@@ -295,6 +306,41 @@ mod tests {
             .collect();
         entries.sort();
         assert_eq!(entries, ["decision.json", "ob-def456"]);
+    }
+
+    #[test]
+    fn removing_a_directory_leaves_nothing_behind() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("ob-abc123");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("a.json"), b"{}").unwrap();
+
+        remove_directory_atomically(&target).unwrap();
+
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn removing_a_directory_replaces_a_stray_staging_directory_of_the_same_name() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("ob-abc123");
+        fs::create_dir(&target).unwrap();
+        let stray = parent.path().join(".staging-ob-abc123");
+        fs::create_dir(&stray).unwrap();
+        fs::write(stray.join("half-written"), b"x").unwrap();
+
+        remove_directory_atomically(&target).unwrap();
+
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn removing_a_missing_directory_is_an_error() {
+        let parent = tempfile::tempdir().unwrap();
+
+        let result = remove_directory_atomically(&parent.path().join("ob-abc123"));
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

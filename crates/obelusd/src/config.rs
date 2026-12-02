@@ -22,3 +22,16 @@ impl Config {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decided_sessions_are_kept_thirty_days_and_pruned_daily_by_default() {
+        let config = Config::new(Home::new("/home"));
+
+        assert_eq!(config.retention, Duration::from_secs(30 * 24 * 60 * 60));
+        assert_eq!(config.prune_every, Duration::from_secs(24 * 60 * 60));
+    }
+}

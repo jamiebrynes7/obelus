@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::UnixListener;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::clock::Clock;
 use crate::config::Config;
@@ -21,6 +22,8 @@ pub struct Daemon {
     _instance: InstanceLock,
     listener: UnixListener,
     queue: Arc<Queue>,
+    retention: Duration,
+    prune_every: Duration,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -76,16 +79,24 @@ impl Daemon {
                 source,
             })?;
         let queue = Arc::new(Queue::new(store, clock));
+        queue.prune_decided_longer_ago_than(config.retention);
         notifier.subscribe_to(queue.events());
         let listener = replace_stale_socket_and_bind(&instance, home.socket())?;
         Ok(Self {
             _instance: instance,
             listener,
             queue,
+            retention: config.retention,
+            prune_every: config.prune_every,
         })
     }
 
     pub async fn serve(self) -> Infallible {
+        tokio::spawn(prune_periodically(
+            Arc::clone(&self.queue),
+            self.retention,
+            self.prune_every,
+        ));
         loop {
             match self.listener.accept().await {
                 Ok((stream, _)) => {
@@ -101,6 +112,21 @@ impl Daemon {
                     tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
                 }
             }
+        }
+    }
+}
+
+async fn prune_periodically(queue: Arc<Queue>, retention: Duration, every: Duration) {
+    let mut ticks = tokio::time::interval_at(Instant::now() + every, every);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        let queue = Arc::clone(&queue);
+        let pruned =
+            tokio::task::spawn_blocking(move || queue.prune_decided_longer_ago_than(retention))
+                .await;
+        if let Err(error) = pruned {
+            tracing::error!(%error, "pruning decided sessions failed");
         }
     }
 }

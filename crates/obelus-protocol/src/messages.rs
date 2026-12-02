@@ -74,6 +74,7 @@ pub enum Response {
 pub enum Event {
     Created { session: SessionSummary },
     Decided { session: SessionSummary },
+    Pruned { id: SessionId },
 }
 
 #[cfg(test)]
@@ -327,6 +328,16 @@ mod tests {
         assert_eq!(json["type"], json!("decided"));
         assert_eq!(json["session"]["id"], json!("ob-abc123"));
         assert_eq!(json["session"]["decision"]["decision"], json!("approved"));
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
+    }
+
+    #[test]
+    fn pruned_event_names_the_session_that_was_deleted() {
+        let event = Event::Pruned {
+            id: session_id("ob-abc123"),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json, json!({"type": "pruned", "id": "ob-abc123"}));
         assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
     }
 

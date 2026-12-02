@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use obelus_protocol::{
     Decision, Event, NewSession, Ruling, Session, SessionId, SessionMetadata, SessionSummary,
@@ -48,6 +49,19 @@ impl Queue {
         Ok(self.lock().decision(id)?.cloned())
     }
 
+    pub fn prune_decided_longer_ago_than(&self, retention: Duration) {
+        let mut store = self.lock();
+        let now = self.clock.now();
+        let Ok(cutoff) = now.checked_sub(retention) else {
+            tracing::warn!(%now, ?retention, "skipping a prune: the retention reaches before the earliest timestamp");
+            return;
+        };
+        for id in store.prune_decided_before(cutoff) {
+            tracing::info!(session = %id, "pruned a decided session");
+            let _undelivered_without_subscribers = self.events.send(Event::Pruned { id });
+        }
+    }
+
     pub fn list(&self) -> Vec<SessionSummary> {
         self.lock().list()
     }
@@ -63,5 +77,64 @@ impl Queue {
 
     fn lock(&self) -> MutexGuard<'_, Store> {
         self.store.lock().expect("store lock poisoned")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::{SignedDuration, Timestamp};
+    use obelus_protocol::test_support::{annotate_session, review_decision};
+    use tokio::sync::broadcast::error::TryRecvError;
+
+    use super::*;
+    use crate::instance_lock::InstanceLock;
+    use crate::test_support::TestClock;
+
+    const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+    fn queue_on(root: &std::path::Path, clock: Arc<TestClock>) -> Queue {
+        let store = Store::open(root, &InstanceLock::acquire(root).unwrap()).unwrap();
+        Queue::new(store, clock)
+    }
+
+    #[test]
+    fn pruning_tells_subscribers_which_decided_sessions_outlived_the_retention() {
+        let root = tempfile::tempdir().unwrap();
+        let clock = Arc::new(TestClock::new());
+        let queue = queue_on(root.path(), Arc::clone(&clock));
+        let decided_at: Timestamp = "2027-01-01T00:00:00Z".parse().unwrap();
+        clock.set(decided_at);
+        let pending = queue
+            .create(annotate_session("Pending", "/repo"))
+            .unwrap()
+            .id;
+        let expired = queue
+            .create(annotate_session("Expired", "/repo"))
+            .unwrap()
+            .id;
+        let recent = queue
+            .create(annotate_session("Recent", "/repo"))
+            .unwrap()
+            .id;
+        let ruling = review_decision("2027-01-01T00:00:00Z").ruling;
+        queue.decide(&expired, ruling.clone()).unwrap();
+        clock.set(decided_at + SignedDuration::from_hours(24));
+        queue.decide(&recent, ruling).unwrap();
+        let (_, mut events) = queue.subscribe();
+        clock.set(
+            decided_at
+                + SignedDuration::try_from(RETENTION).unwrap()
+                + SignedDuration::from_hours(1),
+        );
+
+        queue.prune_decided_longer_ago_than(RETENTION);
+
+        assert_eq!(events.try_recv().unwrap(), Event::Pruned { id: expired });
+        assert_eq!(events.try_recv().unwrap_err(), TryRecvError::Empty);
+        let mut listed: Vec<_> = queue.list().into_iter().map(|s| s.metadata.id).collect();
+        listed.sort();
+        let mut kept = vec![pending, recent];
+        kept.sort();
+        assert_eq!(listed, kept);
     }
 }
