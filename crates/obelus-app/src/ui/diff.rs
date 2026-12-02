@@ -21,12 +21,14 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::recorded_decision::{finished_annotation, recorded_annotation};
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
     marker_selection: MarkerSelection,
+    line_number_selection: LineNumberSelection,
     _selection_kept_on_one_side: Subscription,
 }
 
@@ -51,6 +53,7 @@ impl ReviewDiff {
         Self {
             state,
             marker_selection: MarkerSelection::default(),
+            line_number_selection: LineNumberSelection::default(),
             _selection_kept_on_one_side: selection_kept_on_one_side,
         }
     }
@@ -79,7 +82,7 @@ impl ReviewDiff {
         true
     }
 
-    pub fn start_selecting_lines(
+    pub fn start_marker_selection(
         &mut self,
         line: &DiffLinePosition,
         extending: bool,
@@ -98,8 +101,36 @@ impl ReviewDiff {
         }
     }
 
-    pub fn finish_selecting_lines(&mut self) -> bool {
-        self.marker_selection.finish()
+    pub fn finish_marker_selection(&mut self, cx: &App) -> Option<LineAnchor> {
+        if !self.marker_selection.finish() {
+            return None;
+        }
+        self.selected_anchor(cx)
+    }
+
+    pub fn abandon_marker_selection(&mut self) {
+        self.marker_selection.abandon();
+    }
+
+    pub fn follow_line_number_selection(
+        &mut self,
+        event: &DiffEvent,
+        cx: &App,
+    ) -> Option<LineAnchor> {
+        if !self.line_number_selection.follow(event) {
+            return None;
+        }
+        self.selected_anchor(cx)
+    }
+
+    fn selected_anchor(&self, cx: &App) -> Option<LineAnchor> {
+        let diff = self.state.read(cx);
+        let selected = diff.selected_lines()?;
+        let file = diff
+            .files()
+            .iter()
+            .find(|file| file.path() == selected.path())?;
+        LineAnchor::of(&selected, file, &diff.selected_text(cx))
     }
 
     fn select_lines(&self, lines: DiffLineRange, cx: &mut App) {
@@ -312,7 +343,7 @@ fn drafted_diff(
                       _: &MouseUpEvent,
                       window: &mut Window,
                       cx: &mut Context<QueueWindow>| {
-            queue_window.finish_selecting_lines(window, cx)
+            queue_window.finish_marker_selection(window, cx)
         };
         div()
             .size_full()
@@ -320,7 +351,7 @@ fn drafted_diff(
             .on_mouse_up_out(MouseButton::Left, cx.listener(finish))
             .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, _| {
                 if event.pressed_button != Some(MouseButton::Left) {
-                    queue_window.abandon_selecting_lines()
+                    queue_window.abandon_marker_selection()
                 }
             }))
             .child(diff)
@@ -363,7 +394,7 @@ fn start_comment_button(
             let extending = event.modifiers.shift;
             queue_window
                 .update(cx, |queue_window, cx| {
-                    queue_window.start_selecting_lines(&line, extending, cx)
+                    queue_window.start_marker_selection(&line, extending, cx)
                 })
                 .ok();
         })
