@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffEvent, DiffMode, DiffState};
@@ -11,9 +11,12 @@ use obelus_protocol::{SessionId, Verdict};
 use crate::content::{OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::annotation_draft::LineAnchor;
+use crate::ui::annotation::LineAnchor;
+use crate::ui::content::OpenDecision;
 use crate::ui::decision_bar::{self, DecisionDraft};
+use crate::ui::recorded_decision;
 use crate::ui::shown_content::{ParsedContent, ShownContent};
+use crate::ui::sidebar::SidebarView;
 use crate::ui::{content, sidebar};
 
 pub struct QueueWindow {
@@ -21,8 +24,10 @@ pub struct QueueWindow {
     queue: Entity<SessionQueue>,
     open_session: OpenSession<ShownContent>,
     pending_order: PendingOrder,
+    decided_ids: BTreeSet<SessionId>,
     decision_drafts: HashMap<SessionId, DecisionDraft>,
     diff_mode: DiffMode,
+    sidebar_view: SidebarView,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
@@ -40,16 +45,20 @@ impl QueueWindow {
             this.decision_drafts
                 .retain(|id, _| queue.read(cx).is_pending(id));
             this.follow_open_session_out_of_pending(cx);
+            this.close_open_session_once_pruned(cx);
             cx.notify();
         });
         let pending_order = PendingOrder::of(queue.read(cx));
+        let decided_ids = decided_ids(queue.read(cx));
         Self {
             link,
             queue,
             open_session: OpenSession::default(),
             pending_order,
+            decided_ids,
             decision_drafts: HashMap::new(),
             diff_mode: DiffMode::Unified,
+            sidebar_view: SidebarView::default(),
             annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
@@ -185,6 +194,11 @@ impl QueueWindow {
         cx.notify();
     }
 
+    pub fn show_in_sidebar(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+        self.sidebar_view = view;
+        cx.notify();
+    }
+
     pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
@@ -221,11 +235,29 @@ impl QueueWindow {
         }
     }
 
+    fn close_open_session_once_pruned(&mut self, cx: &mut Context<Self>) {
+        let previous = std::mem::replace(&mut self.decided_ids, decided_ids(self.queue.read(cx)));
+        let Some(open) = self.open_session.open_id() else {
+            return;
+        };
+        if previous.contains(open) && !self.decided_ids.contains(open) {
+            self.open_session.close();
+        }
+    }
+
     fn retry_unavailable_session(&mut self, cx: &mut Context<Self>) {
         if let OpenSession::Unavailable { id, .. } = &self.open_session {
             self.open(id.clone(), cx);
         }
     }
+}
+
+fn decided_ids(queue: &SessionQueue) -> BTreeSet<SessionId> {
+    queue
+        .decided_newest_first()
+        .into_iter()
+        .map(|decided| decided.session.metadata.id.clone())
+        .collect()
 }
 
 impl Render for QueueWindow {
@@ -234,6 +266,7 @@ impl Render for QueueWindow {
             self.link.read(cx).connection(),
             self.queue.read(cx),
             self.open_session.open_id(),
+            self.sidebar_view,
             cx,
         );
         self.annotate_selections_of_the_open_diff(window, cx);
@@ -244,9 +277,23 @@ impl Render for QueueWindow {
             let draft = DecisionDraft::new(window, cx);
             self.decision_drafts.insert(id.clone(), draft);
         }
-        let draft = decidable.as_ref().map(|id| &self.decision_drafts[id]);
-        let content = content::content_pane(&self.open_session, self.diff_mode, draft, cx);
-        let decision_bar = draft.map(|draft| decision_bar::decision_bar(draft, cx));
+        let open_decision = match (&decidable, &self.open_session) {
+            (Some(id), _) => Some(OpenDecision::Drafting(&self.decision_drafts[id])),
+            (None, OpenSession::Showing { id, .. }) => {
+                self.queue.read(cx).decision(id).map(OpenDecision::Decided)
+            }
+            (None, _) => None,
+        };
+        let content = content::content_pane(
+            &self.open_session,
+            self.diff_mode,
+            open_decision.as_ref(),
+            cx,
+        );
+        let decision_bar = open_decision.map(|decision| match decision {
+            OpenDecision::Drafting(draft) => decision_bar::decision_bar(draft, cx),
+            OpenDecision::Decided(decision) => recorded_decision::recorded_decision(decision, cx),
+        });
         let theme = cx.theme();
         div()
             .size_full()
@@ -275,6 +322,7 @@ mod tests {
     use gpui_kit::{TestAppContext, WindowHandle};
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::annotate_session;
+    use obelus_protocol::{Ruling, Verdict};
     use obelusd::test_support::TestDaemon;
 
     use super::*;
@@ -484,5 +532,39 @@ mod tests {
             .read_with(cx, |window, _| window.open_session.open_id().cloned())
             .unwrap();
         assert_eq!(open, Some(never_pending));
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_open_once_the_open_decided_session_is_pruned(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let pruned = file(&daemon, "Pruned");
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .decide(
+                pruned.clone(),
+                Ruling {
+                    verdict: Verdict::Approved,
+                    comment: None,
+                    annotations: Vec::new(),
+                },
+            )
+            .unwrap();
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        let give_up_at = Instant::now() + DEADLINE;
+        while queue.read_with(cx, |queue, _| queue.decision(&pruned).is_none()) {
+            assert!(
+                Instant::now() < give_up_at,
+                "timed out waiting for the decided session"
+            );
+            thread::sleep(RECONNECT_INTERVAL);
+            cx.run_until_parked();
+        }
+        open_and_show(cx, window, &pruned);
+
+        keep_pending_only(&queue, &daemon, &[], cx);
+
+        wait_for(cx, window, "nothing is open", |open| {
+            matches!(open, OpenSession::Nothing)
+        });
     }
 }

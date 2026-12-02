@@ -1,0 +1,306 @@
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use obelus_app::Config;
+use obelus_client::{Client, ConnectOptions};
+use obelus_protocol::test_support::{annotate_filing, annotate_session, lines, review_filing};
+use obelus_protocol::{Annotation, Home, NewSession, Ruling, SessionId, Side, Verdict};
+use obelusd::test_support::TestDaemon;
+
+const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
+const PLAN: &str = "# Plan\n\nShip the queue first.\n\n- then the diff\n";
+const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
+const UI_DEADLINE: Duration = Duration::from_secs(10);
+const UI_POLL: Duration = Duration::from_millis(10);
+
+fn client(daemon: &TestDaemon) -> Client {
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
+}
+
+fn file(daemon: &TestDaemon, session: NewSession) -> SessionId {
+    client(daemon).create(session).unwrap()
+}
+
+fn decide(daemon: &TestDaemon, id: &SessionId, ruling: Ruling) {
+    client(daemon).decide(id.clone(), ruling).unwrap();
+}
+
+fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.executor().allow_parking();
+    let config = Config {
+        home,
+        reconnect_interval: RECONNECT_INTERVAL,
+    };
+    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+}
+
+fn wait_until(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
+) {
+    let give_up_at = Instant::now() + UI_DEADLINE;
+    loop {
+        cx.run_until_parked();
+        let met = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                condition(window, cx)
+            })
+            .unwrap();
+        if met {
+            return;
+        }
+        assert!(
+            Instant::now() < give_up_at,
+            "timed out waiting until {what}"
+        );
+        thread::sleep(UI_POLL);
+    }
+}
+
+fn act(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    action: impl FnOnce(&mut Window, &mut App),
+) {
+    cx.update_window(window, |_, window, cx| action(window, cx))
+        .unwrap();
+}
+
+fn shown(window: &Window, id: &'static str) -> bool {
+    window.try_find(id).is_some_and(|element| element.visible())
+}
+
+fn labelled(window: &Window, label: &str) -> bool {
+    window
+        .try_find_by_label(label)
+        .is_some_and(|element| element.visible())
+}
+
+fn listed_titles(window: &Window) -> Vec<String> {
+    window
+        .find_all_by_role(Role::ListItem)
+        .into_iter()
+        .map(|row| row.label().unwrap().to_owned())
+        .collect()
+}
+
+fn notes(window: &Window) -> Vec<String> {
+    window
+        .find_all_by_role(Role::Note)
+        .into_iter()
+        .filter(|note| note.visible())
+        .map(|note| note.label().unwrap().to_owned())
+        .collect()
+}
+
+fn click_row(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
+    act(cx, window, |window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    });
+}
+
+fn show_done(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, |window, cx| window.click("show-done", cx));
+}
+
+fn back_to_pending(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, |window, cx| window.click("back-to-pending", cx));
+}
+
+fn annotation(file: &str, side: Option<Side>, first: u32, last: u32, comment: &str) -> Annotation {
+    Annotation {
+        file: PathBuf::from(file),
+        side,
+        lines: lines(first, last),
+        quote: String::new(),
+        comment: comment.to_owned(),
+    }
+}
+
+#[gpui_kit::test]
+fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    file(&daemon, annotate_session("Waiting", "/repos/alpha"));
+    let decided = file(
+        &daemon,
+        NewSession {
+            filing: annotate_filing("Plan", "/repos/alpha"),
+            snapshot: PLAN.to_owned(),
+        },
+    );
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: Some("Reorder the steps".to_owned()),
+            annotations: vec![annotation("/repos/alpha/plan.md", None, 3, 3, "Why first?")],
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(
+        cx,
+        window,
+        "only the waiting session is listed, with Done offered below it",
+        |window, _| listed_titles(window) == ["Waiting"] && shown(window, "show-done"),
+    );
+
+    show_done(cx, window);
+    wait_until(
+        cx,
+        window,
+        "only the decided session is listed",
+        |window, _| listed_titles(window) == ["Plan"],
+    );
+    click_row(cx, window, &decided);
+
+    wait_until(
+        cx,
+        window,
+        "the doc is shown with its decision, comment and annotation",
+        |window, _| {
+            labelled(window, "Changes requested")
+                && labelled(window, "Reorder the steps")
+                && notes(window) == ["Why first?"]
+        },
+    );
+    act(cx, window, |window, _| {
+        assert!(!shown(window, "decision-bar"));
+        let note = window.find_by_label("Why first?").bounds();
+        let annotated = window.find(("block", 1usize)).bounds();
+        let following = window.find(("block", 2usize)).bounds();
+        assert!(annotated.bottom() <= note.top() && note.bottom() <= following.top());
+    });
+}
+
+#[gpui_kit::test]
+fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let decided = file(
+        &daemon,
+        NewSession {
+            filing: review_filing("Socket errors", "/repos/beta"),
+            snapshot: SOCKET_PATCH.to_owned(),
+        },
+    );
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: vec![
+                annotation("src/socket.rs", Some(Side::New), 4, 5, "Nice"),
+                annotation("src/gone.rs", Some(Side::New), 1, 1, "Elsewhere"),
+            ],
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "nothing is waiting", |window, _| {
+        shown(window, "empty-queue") && shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "Done lists the decided session", |window, _| {
+        listed_titles(window) == ["Socket errors"]
+    });
+
+    click_row(cx, window, &decided);
+
+    wait_until(
+        cx,
+        window,
+        "the diff is shown with its decision and both annotations",
+        |window, _| {
+            labelled(window, "Approved")
+                && labelled(window, "Collapse src/socket.rs")
+                && notes(window).len() == 2
+        },
+    );
+    act(cx, window, |window, _| {
+        let mut notes = notes(window);
+        notes.sort();
+        assert_eq!(notes, ["Elsewhere", "Nice"]);
+        let unplaced: Vec<_> = window
+            .within("unplaced-annotations")
+            .find_all_by_role(Role::Note)
+            .into_iter()
+            .map(|note| note.label().unwrap().to_owned())
+            .collect();
+        assert_eq!(unplaced, ["Elsewhere"]);
+        assert!(!shown(window, "decision-bar"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_session_decided_in_the_app_moves_to_done_and_the_next_pending_one_opens(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let staying = file(&daemon, annotate_session("Staying", "/repos/alpha"));
+    let leaving = file(&daemon, annotate_session("Leaving", "/repos/alpha"));
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "both sessions are listed", |window, _| {
+        listed_titles(window).len() == 2
+    });
+    click_row(cx, window, &leaving);
+    wait_until(cx, window, "the decision bar is shown", |window, _| {
+        shown(window, "decision-bar")
+    });
+
+    act(cx, window, |window, cx| {
+        window.click("decision-comment", cx);
+        window.input("Not now", cx);
+        window.click("dismiss", cx);
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the staying session is open and decidable and Done is offered",
+        |window, _| {
+            listed_titles(window) == ["Staying"]
+                && shown(window, "decision-bar")
+                && shown(window, "show-done")
+        },
+    );
+    show_done(cx, window);
+    wait_until(
+        cx,
+        window,
+        "Done lists the dismissed session",
+        |window, _| listed_titles(window) == ["Leaving"],
+    );
+    click_row(cx, window, &leaving);
+    wait_until(
+        cx,
+        window,
+        "the dismissed session opens read-only",
+        |window, _| {
+            labelled(window, "Dismissed")
+                && labelled(window, "Not now")
+                && !shown(window, "decision-bar")
+        },
+    );
+    back_to_pending(cx, window);
+    wait_until(
+        cx,
+        window,
+        "the pending sessions are listed again",
+        |window, _| listed_titles(window) == ["Staying"],
+    );
+    click_row(cx, window, &staying);
+    wait_until(
+        cx,
+        window,
+        "the pending session is decidable again",
+        |window, _| shown(window, "decision-bar") && !shown(window, "recorded-decision"),
+    );
+}

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
@@ -19,9 +19,9 @@ impl LineAnchor {
         if range.side() != range.end_side() {
             return None;
         }
-        let (side, path_on_side) = match range.side() {
-            DiffSide::Original => (Side::Old, file.original_path()),
-            DiffSide::Modified => (Side::New, file.modified_path()),
+        let side = match range.side() {
+            DiffSide::Original => Side::Old,
+            DiffSide::Modified => Side::New,
         };
         let (first, last) = (
             range.start().min(range.end()),
@@ -33,10 +33,24 @@ impl LineAnchor {
         let (first, last) = (u32::try_from(first).ok()?, u32::try_from(last).ok()?);
         Some(Self {
             shown_as: range.path().clone(),
-            file: PathBuf::from(path_on_side.unwrap_or(file.path()).as_str()),
+            file: PathBuf::from(path_on(side, file).as_str()),
             side,
             lines: LineRange::try_from([first, last]).ok()?,
             quote: without_final_line_ending(quoted_lines).to_owned(),
+        })
+    }
+
+    pub fn of_recorded(annotation: &Annotation, files: &[DiffFile]) -> Option<Self> {
+        let side = annotation.side?;
+        let file = files
+            .iter()
+            .find(|file| Path::new(path_on(side, file).as_str()) == annotation.file)?;
+        Some(Self {
+            shown_as: file.path().clone(),
+            file: annotation.file.clone(),
+            side,
+            lines: annotation.lines,
+            quote: annotation.quote.clone(),
         })
     }
 
@@ -50,15 +64,7 @@ impl LineAnchor {
     }
 
     pub fn description(&self) -> SharedString {
-        let side = match self.side {
-            Side::Old => "old",
-            Side::New => "new",
-        };
-        let lines = match <[u32; 2]>::from(self.lines) {
-            [first, last] if first == last => format!("line {first}"),
-            [first, last] => format!("lines {first}–{last}"),
-        };
-        format!("{} · {side} {lines}", self.file.display()).into()
+        location(&self.file, Some(self.side), self.lines)
     }
 
     fn annotated(&self, comment: String) -> Annotation {
@@ -70,6 +76,31 @@ impl LineAnchor {
             comment,
         }
     }
+}
+
+fn path_on(side: Side, file: &DiffFile) -> &SharedString {
+    let path_on_side = match side {
+        Side::Old => file.original_path(),
+        Side::New => file.modified_path(),
+    };
+    path_on_side.unwrap_or(file.path())
+}
+
+pub fn recorded_location(annotation: &Annotation) -> SharedString {
+    location(&annotation.file, annotation.side, annotation.lines)
+}
+
+fn location(file: &Path, side: Option<Side>, lines: LineRange) -> SharedString {
+    let side = match side {
+        Some(Side::Old) => "old ",
+        Some(Side::New) => "new ",
+        None => "",
+    };
+    let lines = match <[u32; 2]>::from(lines) {
+        [first, last] if first == last => format!("line {first}"),
+        [first, last] => format!("lines {first}–{last}"),
+    };
+    format!("{} · {side}{lines}", file.display()).into()
 }
 
 fn without_final_line_ending(text: &str) -> &str {
@@ -173,6 +204,72 @@ mod tests {
             LineAnchor::of(&range, &renamed_file(), "a\nb\nc\nD\ne\nf\n"),
             None
         );
+    }
+
+    #[test]
+    fn a_recorded_annotation_anchors_where_the_range_it_came_from_did() {
+        let files = [renamed_file()];
+        for (range, quoted) in [
+            (
+                DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6),
+                "D\ne\nf\n",
+            ),
+            (
+                DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4),
+                "d\n",
+            ),
+        ] {
+            let anchor = LineAnchor::of(&range, &files[0], quoted).unwrap();
+
+            let recorded = anchor.annotated("why".to_owned());
+
+            assert_eq!(LineAnchor::of_recorded(&recorded, &files), Some(anchor));
+        }
+    }
+
+    #[test]
+    fn a_recorded_annotation_on_a_file_the_patch_does_not_touch_anchors_nothing() {
+        let annotation = Annotation {
+            file: PathBuf::from("src/elsewhere.rs"),
+            side: Some(Side::New),
+            lines: lines(1, 1),
+            quote: "a".to_owned(),
+            comment: "lost".to_owned(),
+        };
+
+        assert_eq!(
+            LineAnchor::of_recorded(&annotation, &[renamed_file()]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_recorded_annotation_without_a_side_anchors_nothing_in_a_diff() {
+        let annotation = Annotation {
+            file: PathBuf::from("src/new.rs"),
+            side: None,
+            lines: lines(1, 1),
+            quote: "a".to_owned(),
+            comment: "doc comment".to_owned(),
+        };
+
+        assert_eq!(
+            LineAnchor::of_recorded(&annotation, &[renamed_file()]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_recorded_annotation_without_a_side_is_located_by_its_file_and_lines() {
+        let annotation = Annotation {
+            file: PathBuf::from("/repo/doc.md"),
+            side: None,
+            lines: lines(3, 5),
+            quote: "a".to_owned(),
+            comment: "why".to_owned(),
+        };
+
+        assert_eq!(recorded_location(&annotation), "/repo/doc.md · lines 3–5");
     }
 
     #[test]

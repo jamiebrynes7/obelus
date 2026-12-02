@@ -4,6 +4,7 @@ use gpui_kit::{
     AnyElement, App, Context, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
 };
+use obelus_protocol::Decision;
 
 use crate::content::OpenSession;
 use crate::ui::QueueWindow;
@@ -11,10 +12,15 @@ use crate::ui::decision_bar::DecisionDraft;
 use crate::ui::shown_content::ShownContent;
 use crate::ui::{diff, markdown, notice};
 
+pub enum OpenDecision<'a> {
+    Drafting(&'a DecisionDraft),
+    Decided(&'a Decision),
+}
+
 pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
     diff_mode: DiffMode,
-    draft: Option<&DecisionDraft>,
+    decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let pane = div().id("content").flex_1().min_h_0().w_full();
@@ -34,11 +40,18 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Markdown(doc),
             ..
-        } => pane.overflow_y_scroll().child(markdown::markdown_doc(doc)),
+        } => {
+            let recorded = match decision {
+                Some(OpenDecision::Decided(decision)) => decision.ruling.annotations.as_slice(),
+                Some(OpenDecision::Drafting(_)) | None => &[],
+            };
+            pane.overflow_y_scroll()
+                .child(markdown::markdown_doc(doc, recorded, cx))
+        }
         OpenSession::Showing {
             content: ShownContent::Diff(review),
             ..
-        } => pane.child(diff::diff(review, diff_mode, draft, cx)),
+        } => pane.child(diff::diff(review, diff_mode, decision, cx)),
         OpenSession::Showing {
             content: ShownContent::EmptyPatch,
             ..

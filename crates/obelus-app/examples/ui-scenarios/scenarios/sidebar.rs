@@ -1,14 +1,25 @@
 use gpui_kit::Role;
-use gpui_kit::test::TestQueryExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use obelus_protocol::test_support::{annotate_session, review_session};
+use obelus_protocol::{Ruling, Verdict};
 
 use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
-pub const SCENARIOS: &[Scenario] = &[Scenario {
-    name: "queue-across-groups",
-    run: queue_across_groups,
-}];
+pub const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "queue-across-groups",
+        run: queue_across_groups,
+    },
+    Scenario {
+        name: "done-offered",
+        run: done_offered,
+    },
+    Scenario {
+        name: "done-view",
+        run: done_view,
+    },
+];
 
 fn queue_across_groups(harness: &mut Harness) -> anyhow::Result<()> {
     harness.file(annotate_session("Draft the release notes", "/repos/alpha"))?;
@@ -24,4 +35,42 @@ fn queue_across_groups(harness: &mut Harness) -> anyhow::Result<()> {
                 && window.find_all_by_role(Role::ListItem).len() == 3
         },
     )
+}
+
+fn done_offered(harness: &mut Harness) -> anyhow::Result<()> {
+    file_decided_sessions(harness)?;
+    harness.wait_until("Done is offered below the queue", |window, _| {
+        window.try_find("show-done").is_some() && window.find_all_by_role(Role::ListItem).len() == 1
+    })
+}
+
+fn done_view(harness: &mut Harness) -> anyhow::Result<()> {
+    file_decided_sessions(harness)?;
+    harness.wait_until("Done is offered below the queue", |window, _| {
+        window.try_find("show-done").is_some()
+    })?;
+    harness.update_window(|window, cx| window.click("show-done", cx))?;
+    harness.wait_until("Done lists the decided sessions", |window, _| {
+        window.find_all_by_role(Role::ListItem).len() == 3
+    })
+}
+
+fn file_decided_sessions(harness: &mut Harness) -> anyhow::Result<()> {
+    harness.file(annotate_session("Draft the release notes", "/repos/alpha"))?;
+    for (title, verdict) in [
+        ("Rename the queue module", Verdict::Approved),
+        ("Tighten socket error handling", Verdict::ChangesRequested),
+        ("Spike a tray icon", Verdict::Dismissed),
+    ] {
+        let id = harness.file(annotate_session(title, "/repos/beta"))?;
+        harness.decide(
+            &id,
+            Ruling {
+                verdict,
+                comment: None,
+                annotations: Vec::new(),
+            },
+        )?;
+    }
+    Ok(())
 }

@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use obelus_protocol::{Event, SessionId, SessionSummary};
+use obelus_protocol::{Decision, Event, SessionId, SessionSummary};
 
 mod pending_order;
 
@@ -17,6 +17,11 @@ pub struct SessionQueue {
 pub struct SessionGroup<'a> {
     pub group: &'a Path,
     pub newest_first: Vec<&'a SessionSummary>,
+}
+
+pub struct DecidedSession<'a> {
+    pub session: &'a SessionSummary,
+    pub decision: &'a Decision,
 }
 
 impl SessionQueue {
@@ -72,6 +77,37 @@ impl SessionQueue {
             .collect();
         groups.sort_by_key(|(order, _)| *order);
         groups.into_iter().map(|(_, group)| group).collect()
+    }
+
+    pub fn decided_count(&self) -> usize {
+        self.by_id
+            .values()
+            .filter(|session| !session.is_pending())
+            .count()
+    }
+
+    pub fn decision(&self, id: &SessionId) -> Option<&Decision> {
+        self.by_id.get(id)?.decision.as_ref()
+    }
+
+    pub fn decided_newest_first(&self) -> Vec<DecidedSession<'_>> {
+        let mut decided: Vec<_> = self
+            .by_id
+            .values()
+            .filter_map(|session| {
+                Some(DecidedSession {
+                    session,
+                    decision: session.decision.as_ref()?,
+                })
+            })
+            .collect();
+        decided.sort_by_key(|decided| {
+            (
+                Reverse(decided.decision.decided_at),
+                &decided.session.metadata.id,
+            )
+        });
+        decided
     }
 
     fn pending(&self) -> impl Iterator<Item = &SessionSummary> {
@@ -277,6 +313,68 @@ mod tests {
 
         assert_eq!(layout(&queue), [("/a", vec!["ob-aaaaa1"])]);
         assert_eq!(queue.pending_count(), 1);
+    }
+
+    fn decided_ids(queue: &SessionQueue) -> Vec<&str> {
+        queue
+            .decided_newest_first()
+            .into_iter()
+            .map(|decided| decided.session.metadata.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn decided_sessions_are_listed_newest_decision_first_with_ties_broken_by_id() {
+        let queue = queue_of([
+            decided(
+                session("ob-ccccc1", "/a", "2026-11-29T09:00:00Z"),
+                annotate_decision("2026-11-29T12:00:00Z"),
+            ),
+            session("ob-ddddd1", "/a", "2026-11-29T10:00:00Z"),
+            decided(
+                session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z"),
+                annotate_decision("2026-11-29T13:00:00Z"),
+            ),
+            decided(
+                session("ob-aaaaa1", "/a", "2026-11-29T08:00:00Z"),
+                annotate_decision("2026-11-29T12:00:00Z"),
+            ),
+        ]);
+
+        assert_eq!(decided_ids(&queue), ["ob-bbbbb1", "ob-aaaaa1", "ob-ccccc1"]);
+    }
+
+    #[test]
+    fn a_session_decided_after_it_was_listed_joins_the_decided_with_its_decision() {
+        let filed = session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z");
+        let decision = annotate_decision("2026-11-29T12:00:00Z");
+        let mut queue = queue_of([filed.clone()]);
+        assert_eq!(queue.decision(&filed.metadata.id), None);
+        assert_eq!(decided_ids(&queue), Vec::<&str>::new());
+
+        queue.record(Event::Decided {
+            session: decided(filed.clone(), decision.clone()),
+        });
+
+        assert_eq!(queue.decision(&filed.metadata.id), Some(&decision));
+        assert_eq!(decided_ids(&queue), ["ob-aaaaa1"]);
+        assert_eq!(queue.decided_count(), 1);
+    }
+
+    #[test]
+    fn a_pruned_session_leaves_the_decided() {
+        let pruned = decided(
+            session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
+            annotate_decision("2026-11-29T12:00:00Z"),
+        );
+        let mut queue = queue_of([pruned.clone()]);
+
+        queue.record(Event::Pruned {
+            id: pruned.metadata.id.clone(),
+        });
+
+        assert_eq!(queue.decision(&pruned.metadata.id), None);
+        assert_eq!(decided_ids(&queue), Vec::<&str>::new());
     }
 
     #[test]
