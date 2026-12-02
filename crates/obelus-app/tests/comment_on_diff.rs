@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Pixels, Point, TestAppContext, Window,
+    AnyWindowHandle, App, AppContext, ElementId, Pixels, Point, Role, TestAppContext, Window,
 };
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
@@ -78,7 +78,7 @@ fn start_reviewing(daemon: &TestDaemon, cx: &mut TestAppContext) -> (AnyWindowHa
     };
     let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
     wait_until(cx, window, "the session is listed", |window, _| {
-        window.try_find_by_label("Socket errors").is_some()
+        is_listed(window, "Socket errors")
     });
     act(cx, window, |window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
@@ -87,6 +87,13 @@ fn start_reviewing(daemon: &TestDaemon, cx: &mut TestAppContext) -> (AnyWindowHa
         window.find_all("source").len() == 13
     });
     (window, id)
+}
+
+fn is_listed(window: &Window, title: &str) -> bool {
+    window
+        .find_all_by_role(Role::ListItem)
+        .iter()
+        .any(|row| row.label() == Some(title))
 }
 
 fn wait_until(
@@ -382,7 +389,7 @@ fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
             })
             .unwrap();
     wait_until(cx, window, "the second session is listed", |window, _| {
-        window.try_find_by_label("Socket errors, again").is_some()
+        is_listed(window, "Socket errors, again")
     });
 
     show_as(cx, window, DiffMode::Split);
@@ -564,7 +571,7 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
             .create(annotate_session("Other", "/repos/alpha"))
             .unwrap();
     wait_until(cx, window, "the other session is listed", |window, _| {
-        window.try_find_by_label("Other").is_some()
+        is_listed(window, "Other")
     });
     comment_on(
         cx,
@@ -591,7 +598,7 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
     wait_until(cx, window, "the session is decided", |window, _| {
-        window.try_find_by_label("Socket errors").is_none()
+        !is_listed(window, "Socket errors")
     });
 
     assert_eq!(
