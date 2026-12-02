@@ -17,6 +17,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "diff-line-comments",
         run: diff_line_comments,
     },
+    Scenario {
+        name: "split-diff-line-comments",
+        run: split_diff_line_comments,
+    },
 ];
 
 fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
@@ -46,6 +50,17 @@ fn diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
         1,
         "Return the error rather than logging it here.",
     )
+}
+
+fn split_diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
+    diff_line_comments(harness)?;
+    harness.update_window(|window, cx| window.click("split-diff", cx))?;
+    harness.wait_until("the diff is shown in split mode", |window, _| {
+        window
+            .within(("old", 0usize))
+            .try_find(("line", 0usize))
+            .is_some()
+    })
 }
 
 fn comment_on(

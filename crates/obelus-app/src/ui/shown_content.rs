@@ -1,4 +1,4 @@
-use gpui_kit::component::diff::DiffFile;
+use gpui_kit::component::diff::{DiffFile, DiffMode};
 use gpui_kit::{App, SharedString};
 
 use crate::content::{MarkdownDoc, SessionContent};
@@ -31,10 +31,10 @@ impl ParsedContent {
         }
     }
 
-    pub fn show(self, cx: &mut App) -> ShownContent {
+    pub fn show(self, diff_mode: DiffMode, cx: &mut App) -> ShownContent {
         match self {
             Self::Markdown(doc) => ShownContent::Markdown(doc),
-            Self::Diff(files) => ShownContent::Diff(ReviewDiff::new(files, cx)),
+            Self::Diff(files) => ShownContent::Diff(ReviewDiff::new(files, diff_mode, cx)),
             Self::EmptyPatch => ShownContent::EmptyPatch,
             Self::UnparsedPatch { source, error } => ShownContent::UnparsedPatch { source, error },
         }
@@ -65,7 +65,7 @@ mod tests {
             let review = SessionContent::Review {
                 patch: patch.to_owned(),
             };
-            match ParsedContent::parse(review).show(cx) {
+            match ParsedContent::parse(review).show(DiffMode::default(), cx) {
                 ShownContent::Diff(review) => Outline::Files(
                     review
                         .state()

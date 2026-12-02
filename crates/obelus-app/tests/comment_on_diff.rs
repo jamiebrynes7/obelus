@@ -1,6 +1,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Pixels, Point, TestAppContext, Window,
@@ -201,13 +202,7 @@ fn decision_json(daemon: &TestDaemon, id: &SessionId) -> serde_json::Value {
     serde_json::to_value(ruling).unwrap()
 }
 
-#[gpui_kit::test]
-fn dragging_across_line_numbers_on_each_side_anchors_a_comment_to_that_side(
-    cx: &mut TestAppContext,
-) {
-    let daemon = TestDaemon::start();
-    let (window, id) = start_reviewing(&daemon, cx);
-
+fn comment_on_both_sides(cx: &mut TestAppContext, window: AnyWindowHandle) {
     comment_on(
         cx,
         window,
@@ -224,30 +219,165 @@ fn dragging_across_line_numbers_on_each_side_anchors_a_comment_to_that_side(
         1,
         "return the error instead",
     );
+}
+
+fn decision_on_both_sides() -> serde_json::Value {
+    json!({
+        "decision": "changes_requested",
+        "annotations": [
+            {
+                "file": "src/socket.rs",
+                "side": "old",
+                "lines": [4, 5],
+                "quote": "pub fn bind(path: &Path) -> UnixListener {\n    UnixListener::bind(path).unwrap()",
+                "comment": "keep the panic message",
+            },
+            {
+                "file": "src/socket.rs",
+                "side": "new",
+                "lines": [4, 7],
+                "quote": "pub fn bind(path: &Path) -> std::io::Result<UnixListener> {\n    UnixListener::bind(path).inspect_err(|error| {\n        tracing::error!(%error, \"failed to bind the socket\");\n    })",
+                "comment": "return the error instead",
+            },
+        ],
+    })
+}
+
+fn mode_button(mode: DiffMode) -> &'static str {
+    match mode {
+        DiffMode::Split => "split-diff",
+        DiffMode::Unified => "unified-diff",
+        mode => panic!("no button shows the diff in {mode:?} mode"),
+    }
+}
+
+fn first_old_line(mode: DiffMode) -> Line {
+    match mode {
+        DiffMode::Split => line(Gutter::Old, 1),
+        DiffMode::Unified => context_line(1, 1),
+        mode => panic!("no row layout is known for {mode:?} mode"),
+    }
+}
+
+fn show_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: DiffMode) {
+    act(cx, window, |window, cx| window.click(mode_button(mode), cx));
+    wait_until_shown_as(cx, window, mode);
+}
+
+fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: DiffMode) {
+    let first = first_old_line(mode);
+    let (row_side, row) = first.row;
+    let row = ElementId::from((row_side.row(), row));
+    let gutter = ElementId::from(first.side.gutter());
+    wait_until(
+        cx,
+        window,
+        "the diff is shown in the chosen mode",
+        |window, _| {
+            window
+                .find_all(("line", 0usize))
+                .iter()
+                .any(|number| number.path().contains(&row) && number.path().contains(&gutter))
+        },
+    );
+}
+
+fn comment_box_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
+    let scope = ElementId::from(("annotation", annotation));
+    let row = ElementId::from((last_line.side.row(), last_line.number - 1));
+    window
+        .find_all("annotation-comment")
+        .iter()
+        .any(|comment_box| comment_box.path().contains(&scope) && comment_box.path().contains(&row))
+}
+
+#[gpui_kit::test]
+fn dragging_across_line_numbers_on_each_side_anchors_a_comment_to_that_side(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+
+    comment_on_both_sides(cx, window);
     request_changes(cx, window);
 
-    assert_eq!(
-        decision_json(&daemon, &id),
-        json!({
-            "decision": "changes_requested",
-            "annotations": [
-                {
-                    "file": "src/socket.rs",
-                    "side": "old",
-                    "lines": [4, 5],
-                    "quote": "pub fn bind(path: &Path) -> UnixListener {\n    UnixListener::bind(path).unwrap()",
-                    "comment": "keep the panic message",
-                },
-                {
-                    "file": "src/socket.rs",
-                    "side": "new",
-                    "lines": [4, 7],
-                    "quote": "pub fn bind(path: &Path) -> std::io::Result<UnixListener> {\n    UnixListener::bind(path).inspect_err(|error| {\n        tracing::error!(%error, \"failed to bind the socket\");\n    })",
-                    "comment": "return the error instead",
-                },
-            ],
-        })
+    assert_eq!(decision_json(&daemon, &id), decision_on_both_sides());
+}
+
+#[gpui_kit::test]
+fn comments_made_side_by_side_reach_the_decision_as_they_do_from_the_unified_diff(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    show_as(cx, window, DiffMode::Split);
+
+    comment_on_both_sides(cx, window);
+    request_changes(cx, window);
+
+    assert_eq!(decision_json(&daemon, &id), decision_on_both_sides());
+}
+
+#[gpui_kit::test]
+fn comments_stay_beneath_their_lines_as_the_diff_switches_mode(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::Old, 4),
+        line(Gutter::Old, 5),
+        0,
+        "keep the panic message",
     );
+    show_as(cx, window, DiffMode::Split);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 4),
+        line(Gutter::New, 7),
+        1,
+        "return the error instead",
+    );
+
+    for layout in [DiffMode::Unified, DiffMode::Split, DiffMode::Unified] {
+        show_as(cx, window, layout);
+        act(cx, window, |window, _| {
+            assert!(comment_box_beneath(window, 0, line(Gutter::Old, 5)));
+            assert!(comment_box_beneath(window, 1, line(Gutter::New, 7)));
+        });
+    }
+    request_changes(cx, window);
+
+    assert_eq!(decision_json(&daemon, &id), decision_on_both_sides());
+}
+
+#[gpui_kit::test]
+fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, first) = start_reviewing(&daemon, cx);
+    wait_until_shown_as(cx, window, DiffMode::Unified);
+    let second =
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .create(NewSession {
+                filing: review_filing("Socket errors, again", "/repos/alpha"),
+                snapshot: SOCKET_PATCH.to_owned(),
+            })
+            .unwrap();
+    wait_until(cx, window, "the second session is listed", |window, _| {
+        window.try_find_by_label("Socket errors, again").is_some()
+    });
+
+    show_as(cx, window, DiffMode::Split);
+    for session in [&second, &first] {
+        act(cx, window, |window, cx| {
+            window.click(ElementId::Name(session.as_str().to_owned().into()), cx);
+        });
+        wait_until_shown_as(cx, window, DiffMode::Split);
+    }
 }
 
 #[gpui_kit::test]

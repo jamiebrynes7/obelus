@@ -1,4 +1,5 @@
 use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::diff::DiffMode;
 use gpui_kit::{
     AnyElement, App, Context, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
@@ -12,6 +13,7 @@ use crate::ui::{diff, markdown, notice};
 
 pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
+    diff_mode: DiffMode,
     draft: Option<&DecisionDraft>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
@@ -36,7 +38,7 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Diff(review),
             ..
-        } => pane.child(diff::diff(review, draft, cx)),
+        } => pane.child(diff::diff(review, diff_mode, draft, cx)),
         OpenSession::Showing {
             content: ShownContent::EmptyPatch,
             ..

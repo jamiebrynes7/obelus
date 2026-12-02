@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffEvent, DiffState};
+use gpui_kit::component::diff::{DiffEvent, DiffMode, DiffState};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
     Render, Styled, Subscription, Window, div,
@@ -22,6 +22,7 @@ pub struct QueueWindow {
     open_session: OpenSession<ShownContent>,
     pending_order: PendingOrder,
     decision_drafts: HashMap<SessionId, DecisionDraft>,
+    diff_mode: DiffMode,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
@@ -48,6 +49,7 @@ impl QueueWindow {
             open_session: OpenSession::default(),
             pending_order,
             decision_drafts: HashMap::new(),
+            diff_mode: DiffMode::Unified,
             annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
@@ -73,8 +75,9 @@ impl QueueWindow {
                 }
             };
             this.update(cx, |this, cx| {
+                let diff_mode = this.diff_mode;
                 this.open_session
-                    .resolve(&id, loaded, |parsed| parsed.show(cx));
+                    .resolve(&id, loaded, |parsed| parsed.show(diff_mode, cx));
                 cx.notify();
             })
         })
@@ -170,6 +173,18 @@ impl QueueWindow {
         cx.notify();
     }
 
+    pub fn show_diffs_as(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
+        self.diff_mode = mode;
+        if let OpenSession::Showing {
+            content: ShownContent::Diff(review),
+            ..
+        } = &self.open_session
+        {
+            review.show_as(mode, cx);
+        }
+        cx.notify();
+    }
+
     pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
@@ -230,7 +245,7 @@ impl Render for QueueWindow {
             self.decision_drafts.insert(id.clone(), draft);
         }
         let draft = decidable.as_ref().map(|id| &self.decision_drafts[id]);
-        let content = content::content_pane(&self.open_session, draft, cx);
+        let content = content::content_pane(&self.open_session, self.diff_mode, draft, cx);
         let decision_bar = draft.map(|draft| decision_bar::decision_bar(draft, cx));
         let theme = cx.theme();
         div()
