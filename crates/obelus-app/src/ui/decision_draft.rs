@@ -1,10 +1,5 @@
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable};
-use gpui_kit::{
-    AnyElement, AppContext, Context, ElementId, Entity, IntoElement, ParentElement, Role,
-    SharedString, Styled, TestSupportExt, Window, div, prelude::*,
-};
+use gpui_kit::component::input::TextareaState;
+use gpui_kit::{App, AppContext, Context, ElementId, Entity, Window};
 use obelus_protocol::{Decision, Ruling, Verdict};
 
 use crate::ui::QueueWindow;
@@ -14,14 +9,15 @@ const COMMENT_ROWS: usize = 3;
 const ANNOTATION_ROWS: usize = 2;
 
 pub struct DecisionDraft {
-    comment: Entity<TextareaState>,
+    overall_comment: Entity<TextareaState>,
     annotations: Vec<AnnotationDraft>,
     annotation_ids_issued: usize,
+    overall_comment_revealed: bool,
     submission: Submission,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Submission {
+pub enum Submission {
     Editing,
     Sending,
     Recorded,
@@ -36,21 +32,42 @@ impl Submission {
 
 impl DecisionDraft {
     pub fn new(window: &mut Window, cx: &mut Context<QueueWindow>) -> Self {
-        let comment = cx.new(|cx| {
+        let overall_comment = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder("Overall comment (optional)")
                 .rows(COMMENT_ROWS)
         });
         Self {
-            comment,
+            overall_comment,
             annotations: Vec::new(),
             annotation_ids_issued: 0,
+            overall_comment_revealed: false,
             submission: Submission::Editing,
         }
     }
 
     pub fn is_editable(&self) -> bool {
         self.submission.can_send()
+    }
+
+    pub fn submission(&self) -> &Submission {
+        &self.submission
+    }
+
+    pub fn overall_comment(&self) -> &Entity<TextareaState> {
+        &self.overall_comment
+    }
+
+    pub fn has_overall_comment(&self, cx: &App) -> bool {
+        !self.overall_comment.read(cx).value().trim().is_empty()
+    }
+
+    pub fn is_overall_comment_revealed(&self) -> bool {
+        self.overall_comment_revealed
+    }
+
+    pub fn toggle_overall_comment(&mut self) {
+        self.overall_comment_revealed = !self.overall_comment_revealed;
     }
 
     pub fn annotations(&self) -> &[AnnotationDraft] {
@@ -101,7 +118,7 @@ impl DecisionDraft {
             return None;
         }
         self.submission = Submission::Sending;
-        let typed = self.comment.read(cx).value();
+        let typed = self.overall_comment.read(cx).value();
         let comment = (!typed.trim().is_empty()).then(|| typed.to_string());
         let annotations = self
             .annotations
@@ -123,91 +140,4 @@ impl DecisionDraft {
             },
         };
     }
-}
-
-pub fn decision_bar(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> AnyElement {
-    let theme = cx.theme();
-    let locked = !draft.is_editable();
-    div()
-        .id("decision-bar")
-        .test_support()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.background)
-        .when_some(not_recorded(&draft.submission, cx), |bar, not_recorded| {
-            bar.child(not_recorded)
-        })
-        .child(
-            div().id("decision-comment").test_support().child(
-                Textarea::new(&draft.comment)
-                    .aria_label("Overall comment")
-                    .disabled(locked),
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(verdict_button(
-                    "dismiss",
-                    "Dismiss",
-                    Verdict::Dismissed,
-                    locked,
-                    cx,
-                ))
-                .child(verdict_button(
-                    "request-changes",
-                    "Request changes",
-                    Verdict::ChangesRequested,
-                    locked,
-                    cx,
-                ))
-                .child(
-                    verdict_button("approve", "Approve", Verdict::Approved, locked, cx).primary(),
-                ),
-        )
-        .into_any_element()
-}
-
-fn verdict_button(
-    id: &'static str,
-    label: &'static str,
-    verdict: Verdict,
-    locked: bool,
-    cx: &Context<QueueWindow>,
-) -> Button {
-    Button::new(id)
-        .label(label)
-        .disabled(locked)
-        .on_click(cx.listener(move |this, _, _, cx| this.decide(verdict, cx)))
-}
-
-fn not_recorded(submission: &Submission, cx: &Context<QueueWindow>) -> Option<AnyElement> {
-    let Submission::NotRecorded { reason } = submission else {
-        return None;
-    };
-    let reason = SharedString::from(reason.clone());
-    Some(
-        div()
-            .id("decision-not-recorded")
-            .role(Role::Alert)
-            .test_support()
-            .aria_label(reason.clone())
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().text_sm().child("The decision was not recorded."))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(reason),
-            )
-            .into_any_element(),
-    )
 }

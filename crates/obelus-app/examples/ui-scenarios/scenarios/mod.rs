@@ -1,7 +1,7 @@
 mod content;
-mod decision_bar;
 mod diff;
 mod recorded_decision;
+mod session_header;
 mod sidebar;
 
 use crate::harness::Harness;
@@ -14,7 +14,7 @@ pub struct Scenario {
 const GROUPS: &[&[Scenario]] = &[
     sidebar::SCENARIOS,
     content::SCENARIOS,
-    decision_bar::SCENARIOS,
+    session_header::SCENARIOS,
     recorded_decision::SCENARIOS,
     diff::SCENARIOS,
 ];

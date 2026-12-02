@@ -72,6 +72,18 @@ fn act(
         .unwrap();
 }
 
+fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
+    let label = match verdict {
+        Verdict::Approved => return window.click("approve", cx),
+        Verdict::ChangesRequested => "Request changes",
+        Verdict::Dismissed => "Dismiss",
+    };
+    window.within("verdicts").click("popup", cx);
+    let mut menu = window.within("popup-menu");
+    let item = menu.find_by_label(label).path().last().cloned().unwrap();
+    menu.click(item, cx);
+}
+
 fn shown(window: &Window, id: &'static str) -> bool {
     window.try_find(id).is_some_and(|element| element.visible())
 }
@@ -173,7 +185,7 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
         },
     );
     act(cx, window, |window, _| {
-        assert!(!shown(window, "decision-bar"));
+        assert!(!shown(window, "decision-actions"));
         let note = window.find_by_label("Why first?").bounds();
         let annotated = window.find(("block", 1usize)).bounds();
         let following = window.find(("block", 2usize)).bounds();
@@ -235,7 +247,7 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
             .map(|note| note.label().unwrap().to_owned())
             .collect();
         assert_eq!(unplaced, ["Elsewhere"]);
-        assert!(!shown(window, "decision-bar"));
+        assert!(!shown(window, "decision-actions"));
     });
 }
 
@@ -251,14 +263,15 @@ fn a_session_decided_in_the_app_moves_to_done_and_the_next_pending_one_opens(
         listed_titles(window).len() == 2
     });
     click_row(cx, window, &leaving);
-    wait_until(cx, window, "the decision bar is shown", |window, _| {
-        shown(window, "decision-bar")
+    wait_until(cx, window, "the decision actions are shown", |window, _| {
+        shown(window, "decision-actions")
     });
 
     act(cx, window, |window, cx| {
+        window.click("comment-toggle", cx);
         window.click("decision-comment", cx);
         window.input("Not now", cx);
-        window.click("dismiss", cx);
+        choose_verdict(window, cx, Verdict::Dismissed);
     });
 
     wait_until(
@@ -267,7 +280,7 @@ fn a_session_decided_in_the_app_moves_to_done_and_the_next_pending_one_opens(
         "the staying session is open and decidable and Done is offered",
         |window, _| {
             listed_titles(window) == ["Staying"]
-                && shown(window, "decision-bar")
+                && shown(window, "decision-actions")
                 && shown(window, "show-done")
         },
     );
@@ -286,9 +299,15 @@ fn a_session_decided_in_the_app_moves_to_done_and_the_next_pending_one_opens(
         |window, _| {
             labelled(window, "Dismissed")
                 && labelled(window, "Not now")
-                && !shown(window, "decision-bar")
+                && !shown(window, "decision-actions")
         },
     );
+    act(cx, window, |window, _| {
+        let label_of = |id: &'static str| window.find(id).label().unwrap().to_owned();
+        assert_eq!(label_of("session-title"), "Leaving");
+        assert_eq!(label_of("session-group"), "/repos/alpha");
+        assert_eq!(label_of("session-kind"), "Annotate");
+    });
     back_to_pending(cx, window);
     wait_until(
         cx,
@@ -301,6 +320,6 @@ fn a_session_decided_in_the_app_moves_to_done_and_the_next_pending_one_opens(
         cx,
         window,
         "the pending session is decidable again",
-        |window, _| shown(window, "decision-bar") && !shown(window, "recorded-decision"),
+        |window, _| shown(window, "decision-actions") && !shown(window, "recorded-decision"),
     );
 }

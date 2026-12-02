@@ -19,7 +19,7 @@ use obelus_protocol::Decision;
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
-use crate::ui::decision_bar::DecisionDraft;
+use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::recorded_decision::recorded_annotation;
 
 pub struct ReviewDiff {
@@ -70,25 +70,16 @@ struct AnnotationCard {
 
 pub fn diff(
     review: &ReviewDiff,
-    mode: DiffMode,
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     div()
         .size_full()
-        .flex()
-        .flex_col()
-        .child(mode_bar(mode, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(annotated_diff(review, decision, cx)),
-        )
+        .child(annotated_diff(review, decision, cx))
         .into_any_element()
 }
 
-fn mode_bar(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+pub fn mode_toggle(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
     let mode_button = |id: &'static str, label: &'static str, mode: DiffMode| {
         Button::new(id)
             .label(label)
@@ -97,20 +88,11 @@ fn mode_bar(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoElement + us
                 queue_window.show_diffs_as(mode, cx)
             }))
     };
-    div()
-        .flex()
-        .justify_end()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(
-            ButtonGroup::new("diff-mode")
-                .outline()
-                .xsmall()
-                .child(mode_button("unified-diff", "Unified", DiffMode::Unified))
-                .child(mode_button("split-diff", "Split", DiffMode::Split)),
-        )
+    ButtonGroup::new("diff-mode")
+        .outline()
+        .small()
+        .child(mode_button("unified-diff", "Unified", DiffMode::Unified))
+        .child(mode_button("split-diff", "Split", DiffMode::Split))
 }
 
 fn annotated_diff(

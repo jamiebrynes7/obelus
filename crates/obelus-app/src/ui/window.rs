@@ -13,8 +13,8 @@ use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::LineAnchor;
 use crate::ui::content::OpenDecision;
-use crate::ui::decision_bar::{self, DecisionDraft};
-use crate::ui::recorded_decision;
+use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::session_header::session_header;
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::sidebar::SidebarView;
 use crate::ui::{content, sidebar};
@@ -182,6 +182,21 @@ impl QueueWindow {
         cx.notify();
     }
 
+    pub fn toggle_overall_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        let Some(draft) = self.decision_drafts.get_mut(&id) else {
+            return;
+        };
+        draft.toggle_overall_comment();
+        if draft.is_overall_comment_revealed() {
+            let comment = draft.overall_comment().focus_handle(cx);
+            window.focus(&comment, cx);
+        }
+        cx.notify();
+    }
+
     pub fn show_diffs_as(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.diff_mode = mode;
         if let OpenSession::Showing {
@@ -284,16 +299,17 @@ impl Render for QueueWindow {
             }
             (None, _) => None,
         };
-        let content = content::content_pane(
-            &self.open_session,
-            self.diff_mode,
-            open_decision.as_ref(),
-            cx,
-        );
-        let decision_bar = open_decision.map(|decision| match decision {
-            OpenDecision::Drafting(draft) => decision_bar::decision_bar(draft, cx),
-            OpenDecision::Decided(decision) => recorded_decision::recorded_decision(decision, cx),
-        });
+        let header = match &self.open_session {
+            OpenSession::Showing { id, content } => {
+                self.queue.read(cx).summary(id).map(|session| {
+                    let diff_mode =
+                        matches!(content, ShownContent::Diff(_)).then_some(self.diff_mode);
+                    session_header(session, diff_mode, open_decision.as_ref(), cx)
+                })
+            }
+            _ => None,
+        };
+        let content = content::content_pane(&self.open_session, open_decision.as_ref(), cx);
         let theme = cx.theme();
         div()
             .size_full()
@@ -308,8 +324,8 @@ impl Render for QueueWindow {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(content)
-                    .children(decision_bar),
+                    .children(header)
+                    .child(content),
             )
     }
 }

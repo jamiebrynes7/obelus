@@ -9,7 +9,7 @@ use gpui_kit::{
 use obelus_app::Config;
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_session, review_filing};
-use obelus_protocol::{NewSession, Ruling, SessionId};
+use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
 use serde_json::json;
 
@@ -115,6 +115,18 @@ fn wait_until(
     }
 }
 
+fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
+    let label = match verdict {
+        Verdict::Approved => return window.click("approve", cx),
+        Verdict::ChangesRequested => "Request changes",
+        Verdict::Dismissed => "Dismiss",
+    };
+    window.within("verdicts").click("popup", cx);
+    let mut menu = window.within("popup-menu");
+    let item = menu.find_by_label(label).path().last().cloned().unwrap();
+    menu.click(item, cx);
+}
+
 fn act(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -185,7 +197,9 @@ fn comment_on(
 }
 
 fn request_changes(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    act(cx, window, |window, cx| window.click("request-changes", cx));
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
     wait_until(cx, window, "the session is decided", |window, _| {
         window.try_find("empty-queue").is_some()
     });
@@ -573,7 +587,9 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
     wait_until(cx, window, "the comment is shown again", |window, _| {
         has_comment_box(window, 0)
     });
-    act(cx, window, |window, cx| window.click("request-changes", cx));
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
     wait_until(cx, window, "the session is decided", |window, _| {
         window.try_find_by_label("Socket errors").is_none()
     });

@@ -86,6 +86,10 @@ impl SessionQueue {
             .count()
     }
 
+    pub fn summary(&self, id: &SessionId) -> Option<&SessionSummary> {
+        self.by_id.get(id)
+    }
+
     pub fn decision(&self, id: &SessionId) -> Option<&Decision> {
         self.by_id.get(id)?.decision.as_ref()
     }
