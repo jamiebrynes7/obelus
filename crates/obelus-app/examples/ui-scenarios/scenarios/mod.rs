@@ -1,5 +1,6 @@
 mod content;
 mod decision_bar;
+mod diff;
 mod sidebar;
 
 use crate::harness::Harness;
@@ -13,6 +14,7 @@ const GROUPS: &[&[Scenario]] = &[
     sidebar::SCENARIOS,
     content::SCENARIOS,
     decision_bar::SCENARIOS,
+    diff::SCENARIOS,
 ];
 
 pub fn all() -> impl Iterator<Item = &'static Scenario> {

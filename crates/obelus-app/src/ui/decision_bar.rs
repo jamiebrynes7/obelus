@@ -2,17 +2,21 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable};
 use gpui_kit::{
-    AnyElement, AppContext, Context, Entity, IntoElement, ParentElement, Role, SharedString,
-    Styled, TestSupportExt, Window, div, prelude::*,
+    AnyElement, AppContext, Context, ElementId, Entity, IntoElement, ParentElement, Role,
+    SharedString, Styled, TestSupportExt, Window, div, prelude::*,
 };
 use obelus_protocol::{Decision, Ruling, Verdict};
 
 use crate::ui::QueueWindow;
+use crate::ui::annotation_draft::{AnnotationDraft, LineAnchor};
 
 const COMMENT_ROWS: usize = 3;
+const ANNOTATION_ROWS: usize = 2;
 
 pub struct DecisionDraft {
     comment: Entity<TextareaState>,
+    annotations: Vec<AnnotationDraft>,
+    annotation_ids_issued: usize,
     submission: Submission,
 }
 
@@ -39,7 +43,56 @@ impl DecisionDraft {
         });
         Self {
             comment,
+            annotations: Vec::new(),
+            annotation_ids_issued: 0,
             submission: Submission::Editing,
+        }
+    }
+
+    pub fn is_editable(&self) -> bool {
+        self.submission.can_send()
+    }
+
+    pub fn annotations(&self) -> &[AnnotationDraft] {
+        &self.annotations
+    }
+
+    pub fn annotate(
+        &mut self,
+        anchor: LineAnchor,
+        window: &mut Window,
+        cx: &mut Context<QueueWindow>,
+    ) -> Option<&AnnotationDraft> {
+        if !self.is_editable() {
+            return None;
+        }
+        let blank_draft_moves = self
+            .annotations
+            .last()
+            .is_some_and(|draft| draft.is_blank(cx));
+        if blank_draft_moves {
+            let draft = self.annotations.last_mut()?;
+            draft.anchor = anchor;
+            return Some(draft);
+        }
+        let comment = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Comment")
+                .rows(ANNOTATION_ROWS)
+        });
+        let id = ElementId::from(("annotation", self.annotation_ids_issued));
+        self.annotation_ids_issued += 1;
+        self.annotations.push(AnnotationDraft {
+            id,
+            anchor,
+            comment,
+        });
+        self.annotations.last()
+    }
+
+    pub fn remove_annotation(&mut self, id: &ElementId) {
+        if self.is_editable() {
+            self.annotations.retain(|annotation| annotation.id != *id);
         }
     }
 
@@ -50,10 +103,15 @@ impl DecisionDraft {
         self.submission = Submission::Sending;
         let typed = self.comment.read(cx).value();
         let comment = (!typed.trim().is_empty()).then(|| typed.to_string());
+        let annotations = self
+            .annotations
+            .iter()
+            .filter_map(|annotation| annotation.annotation(cx))
+            .collect();
         Some(Ruling {
             verdict,
             comment,
-            annotations: Vec::new(),
+            annotations,
         })
     }
 
@@ -69,7 +127,7 @@ impl DecisionDraft {
 
 pub fn decision_bar(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> AnyElement {
     let theme = cx.theme();
-    let locked = !draft.submission.can_send();
+    let locked = !draft.is_editable();
     div()
         .id("decision-bar")
         .test_support()

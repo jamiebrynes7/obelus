@@ -1,16 +1,19 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement, Role, SharedString, Styled, TestSupportExt, div,
-    prelude::*,
+    AnyElement, App, Context, IntoElement, ParentElement, Role, SharedString, Styled,
+    TestSupportExt, div, prelude::*,
 };
 
 use crate::content::OpenSession;
+use crate::ui::QueueWindow;
+use crate::ui::decision_bar::DecisionDraft;
 use crate::ui::shown_content::ShownContent;
 use crate::ui::{diff, markdown, notice};
 
 pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
-    cx: &App,
+    draft: Option<&DecisionDraft>,
+    cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let pane = div().id("content").flex_1().min_h_0().w_full();
     match open_session {
@@ -31,9 +34,9 @@ pub fn content_pane(
             ..
         } => pane.overflow_y_scroll().child(markdown::markdown_doc(doc)),
         OpenSession::Showing {
-            content: ShownContent::Diff(state),
+            content: ShownContent::Diff(review),
             ..
-        } => pane.child(diff::diff(state)),
+        } => pane.child(diff::diff(review, draft, cx)),
         OpenSession::Showing {
             content: ShownContent::EmptyPatch,
             ..
