@@ -3,9 +3,12 @@
 title: As a reviewer, I want a diff review to show its file tree and title
 status: todo
 type: feature
+priority: normal
 created_at: 2026-12-02T11:51:40Z
-updated_at: 2026-12-02T11:51:40Z
+updated_at: 2026-12-02T13:13:15Z
 parent: obelus-255b
+blocked_by:
+    - obelus-tdx5
 ---
 
 Raised in the end-to-end review of session ob-as7ec3 on 2026-12-02 (review of #47-#49).
