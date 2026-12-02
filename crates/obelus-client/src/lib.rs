@@ -58,11 +58,18 @@ pub enum ClientError {
 
 impl Client {
     pub fn connect(socket: &Path) -> Result<Self, ClientError> {
+        Self::connect_with_default_reply_timeout(socket, DEFAULT_REPLY_TIMEOUT)
+    }
+
+    pub fn connect_with_default_reply_timeout(
+        socket: &Path,
+        default_reply_timeout: Duration,
+    ) -> Result<Self, ClientError> {
         let stream = UnixStream::connect(socket).map_err(|source| ClientError::Unreachable {
             socket: socket.to_path_buf(),
             source,
         })?;
-        Self::handshake(stream, DEFAULT_REPLY_TIMEOUT)
+        Self::handshake(stream, default_reply_timeout)
     }
 
     fn handshake(stream: UnixStream, default_reply_timeout: Duration) -> Result<Self, ClientError> {
@@ -134,15 +141,7 @@ impl Client {
     }
 
     fn request(&mut self, request: &Request) -> Result<Response, ClientError> {
-        self.request_within(request, self.default_timeout())
-    }
-
-    fn request_within(
-        &mut self,
-        request: &Request,
-        timeout: ReplyTimeout,
-    ) -> Result<Response, ClientError> {
-        match self.exchange(request, timeout)? {
+        match self.exchange(request, self.default_timeout())? {
             Response::Error { code, message } => Err(ClientError::Rejected { code, message }),
             response => Ok(response),
         }
@@ -227,9 +226,9 @@ mod tests {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    use obelus_protocol::{DaemonHello, ErrorCode, PROTOCOL_VERSION, Request, Response};
+    use obelus_protocol::{DaemonHello, ErrorCode, PROTOCOL_VERSION, Response};
 
-    use super::{Client, ClientError, ReplyTimeout};
+    use super::{Client, ClientError};
 
     const SHORT_DEFAULT: Duration = Duration::from_millis(50);
     const SLOW_REPLY_DELAY: Duration = Duration::from_millis(500);
@@ -295,23 +294,17 @@ mod tests {
     }
 
     #[test]
-    fn a_request_that_opts_out_of_the_timeout_receives_a_slow_reply() {
-        let (mut client, daemon) = client_of_slow_daemon();
+    fn a_client_whose_default_outlasts_a_slow_reply_receives_it() {
+        let (client_end, daemon_end) = UnixStream::pair().unwrap();
+        let daemon = fake_daemon(daemon_end, |writer| {
+            thread::sleep(SLOW_REPLY_DELAY);
+            reply(writer, &Response::Sessions { sessions: vec![] });
+        });
+        let mut client = Client::handshake(client_end, SLOW_REPLY_DELAY * 10).unwrap();
 
-        let reply = client.request_within(&Request::List, ReplyTimeout::Never);
+        let sessions = client.list();
 
-        assert!(matches!(reply, Ok(Response::Sessions { sessions }) if sessions.is_empty()));
-        daemon.join().unwrap();
-    }
-
-    #[test]
-    fn a_request_with_a_caller_chosen_timeout_longer_than_the_reply_receives_it() {
-        let (mut client, daemon) = client_of_slow_daemon();
-
-        let reply =
-            client.request_within(&Request::List, ReplyTimeout::After(SLOW_REPLY_DELAY * 10));
-
-        assert!(matches!(reply, Ok(Response::Sessions { sessions }) if sessions.is_empty()));
+        assert!(matches!(sessions, Ok(sessions) if sessions.is_empty()));
         daemon.join().unwrap();
     }
 

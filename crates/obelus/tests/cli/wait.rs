@@ -6,11 +6,12 @@ use obelus_protocol::SessionId;
 use obelus_protocol::test_support::{annotate_session, review_decision};
 use serde_json::{Value, json};
 
-use crate::support::{TestDaemon, TestDaemonExt, obelus, stderr};
+use crate::support::{ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, stderr};
 
 const LONGER_THAN_A_POLL: Duration = Duration::from_millis(1500);
 const SOONER_THAN_A_POLL: Duration = Duration::from_millis(900);
 const RELEASE_DEADLINE: Duration = Duration::from_secs(10);
+const SOONER_THAN_THE_POLL_REPLY_CEILING: Duration = Duration::from_secs(4);
 const DECIDED_AT: &str = "2027-03-04T05:06:07Z";
 
 fn file(daemon: &TestDaemon) -> SessionId {
@@ -239,4 +240,39 @@ fn a_wait_open_when_the_daemon_dies_exits_two_and_a_rerun_after_restart_collects
     assert!(output.stdout.is_empty());
     daemon.restart();
     released_by_a_decision_on(&daemon, &id, &[]);
+}
+
+fn assert_exits_two_within_the_poll_floor(daemon: ScriptedDaemon) {
+    let workdir = tempfile::tempdir().unwrap();
+
+    let started = Instant::now();
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &["wait", "ob-aaaaaa", "--timeout", "0"],
+    );
+    let elapsed = started.elapsed();
+
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(output.stdout.is_empty());
+    assert!(
+        stderr(&output).contains("did not reply within"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        elapsed < SOONER_THAN_THE_POLL_REPLY_CEILING,
+        "took {elapsed:?}"
+    );
+    daemon.finish();
+}
+
+#[test]
+fn a_zero_timeout_against_a_daemon_that_never_answers_the_handshake_exits_two_within_the_floor() {
+    assert_exits_two_within_the_poll_floor(ScriptedDaemon::never_replying());
+}
+
+#[test]
+fn a_zero_timeout_against_a_daemon_that_never_answers_the_decision_exits_two_within_the_floor() {
+    assert_exits_two_within_the_poll_floor(ScriptedDaemon::silent_after_the_handshake());
 }
