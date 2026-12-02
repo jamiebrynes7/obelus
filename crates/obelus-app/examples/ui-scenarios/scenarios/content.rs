@@ -14,6 +14,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: open_annotate_session,
     },
     Scenario {
+        name: "session-opened-as-obelusd-stops",
+        run: session_opened_as_obelusd_stops,
+    },
+    Scenario {
         name: "sidebar-hidden",
         run: sidebar_hidden,
     },
@@ -40,6 +44,24 @@ fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     })?;
     harness.wait_until("the markdown document is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
+    })
+}
+
+fn session_opened_as_obelusd_stops(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: annotate_filing("Draft the release plan", "/repos/alpha"),
+        snapshot: RELEASE_PLAN.to_owned(),
+    })?;
+    harness.wait_until("the filed session is listed", |window, _| {
+        window.find_all_by_role(Role::ListItem).len() == 1
+    })?;
+    harness.stop_daemon();
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("the open session waits for obelusd", |window, _| {
+        window.try_find("session-waiting-for-obelusd").is_some()
+            && window.find_all_by_role(Role::ListItem).is_empty()
     })
 }
 

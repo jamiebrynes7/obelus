@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use obelus_protocol::{SessionId, Verdict};
 
-use crate::content::{OpenSession, SessionContent};
+use crate::content::{LoadFailure, OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, LineAnchor};
@@ -42,7 +42,7 @@ impl QueueWindow {
     pub fn new(link: Entity<Link>, queue: Entity<SessionQueue>, cx: &mut Context<Self>) -> Self {
         let rerender_on_link_change = cx.observe(&link, |this, link, cx| {
             if *link.read(cx).connection() == Connection::Connected {
-                this.retry_unavailable_session(cx);
+                this.retry_session_waiting_for_daemon(cx);
             }
             cx.notify();
         });
@@ -77,7 +77,9 @@ impl QueueWindow {
             return;
         }
         cx.notify();
-        let fetched = self.link.read(cx).fetch_session(id.clone());
+        let link = self.link.read(cx);
+        let connected_before_fetch = link.times_connected();
+        let fetched = link.fetch_session(id.clone());
         cx.spawn(async move |this, cx| {
             let loaded = match fetched.await {
                 Ok(session) => Ok(cx
@@ -87,17 +89,32 @@ impl QueueWindow {
                     .await),
                 Err(error) => {
                     tracing::warn!(%id, %error, "failed to load a session");
-                    Err(error.to_string())
+                    Err(LoadFailure::of(&error))
                 }
             };
             this.update(cx, |this, cx| {
-                let diff_mode = this.diff_mode;
-                this.open_session
-                    .resolve(&id, loaded, |parsed| parsed.show(diff_mode, cx));
-                cx.notify();
+                this.settle_fetch(&id, loaded, connected_before_fetch, cx);
             })
         })
         .detach();
+    }
+
+    fn settle_fetch(
+        &mut self,
+        id: &SessionId,
+        loaded: Result<ParsedContent, LoadFailure>,
+        connected_before_fetch: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let reconnected_during_fetch =
+            self.link.read(cx).times_connected() != connected_before_fetch;
+        let diff_mode = self.diff_mode;
+        self.open_session
+            .resolve(id, loaded, |parsed| parsed.show(diff_mode, cx));
+        cx.notify();
+        if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
+            self.open(id.clone(), cx);
+        }
     }
 
     pub fn decide(&mut self, verdict: Verdict, window: &mut Window, cx: &mut Context<Self>) {
@@ -406,8 +423,8 @@ impl QueueWindow {
         self.sidebar_hidden = false;
     }
 
-    fn retry_unavailable_session(&mut self, cx: &mut Context<Self>) {
-        if let OpenSession::Unavailable { id, .. } = &self.open_session {
+    fn retry_session_waiting_for_daemon(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.open_session.id_waiting_for_daemon() {
             self.open(id.clone(), cx);
         }
     }
@@ -474,7 +491,12 @@ impl Render for QueueWindow {
                 None => header_without_summary(sidebar_toggle, cx),
             }
         });
-        let content = content::content_pane(&self.open_session, open_decision.as_ref(), cx);
+        let content = content::content_pane(
+            &self.open_session,
+            self.link.read(cx).connection(),
+            open_decision.as_ref(),
+            cx,
+        );
         let theme = cx.theme();
         div()
             .size_full()
@@ -500,10 +522,11 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::{annotate_filing, annotate_session, session_id, summary};
-    use obelus_protocol::{Ruling, Verdict};
+    use obelus_protocol::{ErrorCode, Ruling, Verdict};
     use obelusd::test_support::TestDaemon;
 
     use super::*;
@@ -638,10 +661,133 @@ mod tests {
             "the session is fetched again",
             |open| match open {
                 OpenSession::Showing { id: shown, .. } => *shown == id,
-                OpenSession::Unavailable { reason, .. } => reason.contains("unknown session"),
+                OpenSession::Unavailable {
+                    failure:
+                        LoadFailure::Rejected {
+                            code: ErrorCode::UnknownSession,
+                            ..
+                        },
+                    ..
+                } => true,
+                OpenSession::Unavailable { .. } => false,
                 OpenSession::Nothing | OpenSession::Loading { .. } => false,
             },
         );
+    }
+
+    fn begin_fetch(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &SessionId) {
+        window
+            .update(cx, |window, _, _| {
+                let _ = window.open_session.open(id.clone());
+            })
+            .unwrap();
+    }
+
+    fn settle_fetch_the_daemon_dropped(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        id: &SessionId,
+        connections_since_fetch: u64,
+    ) {
+        window
+            .update(cx, |window, _, cx| {
+                let connected_before_fetch =
+                    window.link.read(cx).times_connected() - connections_since_fetch;
+                window.settle_fetch(
+                    id,
+                    Err(LoadFailure::DaemonGone {
+                        reason: "obelusd closed the connection".to_owned(),
+                    }),
+                    connected_before_fetch,
+                    cx,
+                );
+            })
+            .unwrap();
+    }
+
+    fn open_session_waits_for_daemon(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        id: &SessionId,
+    ) -> bool {
+        window
+            .read_with(cx, |window, _| {
+                window.open_session.id_waiting_for_daemon() == Some(id)
+            })
+            .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_fetch_that_could_not_reach_the_daemon_across_a_reconnect_is_fetched_again(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Spec");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+
+        begin_fetch(cx, window, &id);
+        settle_fetch_the_daemon_dropped(cx, window, &id, 1);
+
+        wait_for(
+            cx,
+            window,
+            "the session is fetched again",
+            |open| matches!(open, OpenSession::Showing { id: shown, .. } if *shown == id),
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_fetch_the_daemon_dropped_with_no_reconnect_since_waits_for_one(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Spec");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+
+        begin_fetch(cx, window, &id);
+        settle_fetch_the_daemon_dropped(cx, window, &id, 0);
+
+        assert!(open_session_waits_for_daemon(cx, window, &id));
+    }
+
+    #[gpui_kit::test]
+    fn a_stale_fetch_settling_across_a_reconnect_leaves_the_open_session_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let stale = file(&daemon, "Stale");
+        let open = file(&daemon, "Open");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        begin_fetch(cx, window, &stale);
+        begin_fetch(cx, window, &open);
+        settle_fetch_the_daemon_dropped(cx, window, &open, 0);
+
+        settle_fetch_the_daemon_dropped(cx, window, &stale, 1);
+
+        assert!(open_session_waits_for_daemon(cx, window, &open));
+    }
+
+    #[gpui_kit::test]
+    fn a_fetch_the_daemon_dropped_while_the_link_is_up_says_why(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Spec");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+
+        begin_fetch(cx, window, &id);
+        settle_fetch_the_daemon_dropped(cx, window, &id, 0);
+        cx.run_until_parked();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("session-waiting-for-obelusd").is_none());
+            assert_eq!(
+                window.find("session-unavailable").label(),
+                Some("obelusd closed the connection")
+            );
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

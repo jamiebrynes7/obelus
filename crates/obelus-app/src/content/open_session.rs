@@ -1,4 +1,5 @@
-use obelus_protocol::{Session, SessionId, Subject};
+use obelus_client::ClientError;
+use obelus_protocol::{ErrorCode, Session, SessionId, Subject};
 
 use crate::content::MarkdownDoc;
 
@@ -21,8 +22,32 @@ pub enum OpenSession<Content> {
     },
     Unavailable {
         id: SessionId,
-        reason: String,
+        failure: LoadFailure,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadFailure {
+    DaemonGone { reason: String },
+    Rejected { code: ErrorCode, reason: String },
+    Failed { reason: String },
+}
+
+impl LoadFailure {
+    pub fn of(error: &anyhow::Error) -> Self {
+        match error.downcast_ref::<ClientError>() {
+            Some(gone) if gone.means_daemon_gone() => Self::DaemonGone {
+                reason: error.to_string(),
+            },
+            Some(ClientError::RequestRejected { code, .. }) => Self::Rejected {
+                code: *code,
+                reason: error.to_string(),
+            },
+            _ => Self::Failed {
+                reason: error.to_string(),
+            },
+        }
+    }
 }
 
 impl SessionContent {
@@ -50,6 +75,16 @@ impl<Content> OpenSession<Content> {
         matches!(self, Self::Loading { id: current } if current == id)
     }
 
+    pub fn id_waiting_for_daemon(&self) -> Option<&SessionId> {
+        match self {
+            Self::Unavailable {
+                id,
+                failure: LoadFailure::DaemonGone { .. },
+            } => Some(id),
+            _ => None,
+        }
+    }
+
     #[must_use = "an opened session that needs loading has to be fetched"]
     pub fn open(&mut self, id: SessionId) -> bool {
         let already_has_it = matches!(
@@ -70,7 +105,7 @@ impl<Content> OpenSession<Content> {
     pub fn resolve<Loaded>(
         &mut self,
         id: &SessionId,
-        loaded: Result<Loaded, String>,
+        loaded: Result<Loaded, LoadFailure>,
         show: impl FnOnce(Loaded) -> Content,
     ) {
         if !self.is_loading(id) {
@@ -82,7 +117,7 @@ impl<Content> OpenSession<Content> {
                 id,
                 content: show(loaded),
             },
-            Err(reason) => Self::Unavailable { id, reason },
+            Err(failure) => Self::Unavailable { id, failure },
         };
     }
 }
@@ -90,6 +125,7 @@ impl<Content> OpenSession<Content> {
 #[cfg(test)]
 mod tests {
     use std::convert::identity;
+    use std::time::Duration;
 
     use obelus_protocol::test_support::{
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_filing, review_filing, session_id, summary,
@@ -176,19 +212,101 @@ mod tests {
         let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
 
-        open_session.resolve(
-            &session_id("ob-aaaaa1"),
-            Err("obelusd is gone".to_owned()),
-            identity,
-        );
+        open_session.resolve(&session_id("ob-aaaaa1"), Err(unknown_session()), identity);
 
         assert_eq!(
             open_session,
             OpenSession::Unavailable {
                 id: session_id("ob-aaaaa1"),
-                reason: "obelusd is gone".to_owned()
+                failure: unknown_session()
             }
         );
+    }
+
+    fn unknown_session() -> LoadFailure {
+        LoadFailure::Rejected {
+            code: ErrorCode::UnknownSession,
+            reason: "obelusd: unknown session ob-aaaaa1".to_owned(),
+        }
+    }
+
+    fn failure_of(error: ClientError) -> LoadFailure {
+        LoadFailure::of(&anyhow::Error::from(error))
+    }
+
+    fn daemon_gone() -> LoadFailure {
+        LoadFailure::DaemonGone {
+            reason: "obelusd closed the connection".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_daemon_that_went_away_says_why() {
+        assert_eq!(failure_of(ClientError::Disconnected), daemon_gone());
+    }
+
+    #[test]
+    fn a_rejected_request_keeps_its_error_code() {
+        let rejection = ClientError::RequestRejected {
+            code: ErrorCode::UnknownSession,
+            message: "unknown session ob-aaaaa1".to_owned(),
+        };
+
+        assert_eq!(failure_of(rejection), unknown_session());
+    }
+
+    #[test]
+    fn a_rejected_handshake_is_not_about_the_session() {
+        let rejection = ClientError::HandshakeRejected {
+            code: ErrorCode::Storage,
+            message: "store unavailable".to_owned(),
+        };
+
+        assert_eq!(
+            failure_of(rejection),
+            LoadFailure::Failed {
+                reason: "obelusd rejected the handshake: store unavailable".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn any_other_failure_says_why() {
+        let timed_out = ClientError::TimedOut {
+            after: Duration::from_secs(5),
+        };
+
+        assert_eq!(
+            failure_of(timed_out),
+            LoadFailure::Failed {
+                reason: "obelusd did not reply within 5s".to_owned()
+            }
+        );
+        assert_eq!(
+            LoadFailure::of(&anyhow::anyhow!("the fetch call stopped before it replied")),
+            LoadFailure::Failed {
+                reason: "the fetch call stopped before it replied".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn only_a_session_the_daemon_could_not_be_reached_for_waits_for_it() {
+        let waiting: OpenSession<SessionContent> = OpenSession::Unavailable {
+            id: session_id("ob-aaaaa1"),
+            failure: daemon_gone(),
+        };
+        let rejected: OpenSession<SessionContent> = OpenSession::Unavailable {
+            id: session_id("ob-aaaaa1"),
+            failure: unknown_session(),
+        };
+
+        assert_eq!(
+            waiting.id_waiting_for_daemon(),
+            Some(&session_id("ob-aaaaa1"))
+        );
+        assert_eq!(rejected.id_waiting_for_daemon(), None);
+        assert_eq!(showing("ob-aaaaa1", "# A\n").id_waiting_for_daemon(), None);
     }
 
     #[test]
@@ -251,7 +369,7 @@ mod tests {
     fn reopening_an_unavailable_session_retries_it() {
         let mut open_session: OpenSession<SessionContent> = OpenSession::Unavailable {
             id: session_id("ob-aaaaa1"),
-            reason: "obelusd is gone".to_owned(),
+            failure: daemon_gone(),
         };
 
         assert!(open_session.open(session_id("ob-aaaaa1")));
