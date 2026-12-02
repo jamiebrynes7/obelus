@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
-use obelus_app::Config;
+use obelus_app::{AppAssets, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{NewSession, Ruling, SessionId};
 use obelusd::test_support::TestDaemon;
@@ -26,7 +26,7 @@ impl Harness {
         let daemon = TestDaemon::start();
         let mut cx = HeadlessAppContext::with_platform(
             text_system,
-            Arc::new(()),
+            Arc::new(AppAssets),
             gpui_platform::current_headless_renderer,
         );
         cx.allow_parking();
