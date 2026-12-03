@@ -93,7 +93,7 @@ mod tests {
     const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
     fn queue_on(root: &std::path::Path, clock: Arc<TestClock>) -> Queue {
-        let store = Store::open(root, &InstanceLock::acquire(root).unwrap()).unwrap();
+        let store = Store::open(root, Arc::new(InstanceLock::acquire(root).unwrap())).unwrap();
         Queue::new(store, clock)
     }
 
