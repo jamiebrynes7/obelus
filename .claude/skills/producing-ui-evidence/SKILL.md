@@ -23,7 +23,8 @@ Render some of them:
 direnv exec . cargo run -q -p obelus-app --example ui-scenarios -- queue-across-groups open-annotate-session --out target/ui-evidence/scratch
 ```
 
-- `--out` is created if missing; each scenario writes `<out>/<scenario>.png` at 1920×1280 (the window's 960×640 at scale 2, light appearance).
+- `--out` is created if missing; each scenario writes `<out>/<scenario>.png` at 1920×1280 (the window's 960×640 at scale 2).
+- `--appearance dark` renders the app as it looks with the system in dark mode; the default is `light`. The file names do not change, so render each appearance into its own `--out` directory (e.g. `.../after` and `.../after-dark`).
 - An unknown name fails the run before anything renders and lists the valid names.
 - A scenario that fails — returns an error, panics (e.g. `click` on an id that is missing or unmarked), or has a `wait_until` miss its 10s deadline — leaves no PNG, removing any from an earlier run. The rest still run, and the process exits non-zero listing each failure with its reason.
 - Only gpui content is rendered: there is no title bar or traffic lights. Text uses system fonts, so renders differ across macOS versions.

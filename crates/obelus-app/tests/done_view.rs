@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use obelus_app::Config;
+use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, lines, review_filing};
 use obelus_protocol::{Annotation, Home, NewSession, Ruling, SessionId, Side, Verdict};
@@ -33,6 +34,7 @@ fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
     let config = Config {
         home,
         reconnect_interval: RECONNECT_INTERVAL,
+        appearance: Appearance::Fixed(ThemeMode::Light),
     };
     cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
 }

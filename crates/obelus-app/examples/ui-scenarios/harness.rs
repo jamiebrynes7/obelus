@@ -4,9 +4,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
+use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
-use obelus_app::{AppAssets, Config};
+use obelus_app::{AppAssets, Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{NewSession, Ruling, SessionId};
 use obelusd::test_support::TestDaemon;
@@ -22,7 +23,10 @@ pub struct Harness {
 }
 
 impl Harness {
-    pub fn start(text_system: Arc<dyn PlatformTextSystem>) -> anyhow::Result<Self> {
+    pub fn start(
+        text_system: Arc<dyn PlatformTextSystem>,
+        appearance: ThemeMode,
+    ) -> anyhow::Result<Self> {
         let daemon = TestDaemon::start();
         let mut cx = HeadlessAppContext::with_platform(
             text_system,
@@ -33,6 +37,7 @@ impl Harness {
         let config = Config {
             home: daemon.home(),
             reconnect_interval: RECONNECT_INTERVAL,
+            appearance: Appearance::Fixed(appearance),
         };
         let window = cx
             .update(|cx| obelus_app::start(&config, cx))

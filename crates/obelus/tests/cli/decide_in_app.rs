@@ -2,9 +2,10 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use obelus_app::Config;
+use obelus_app::{Appearance, Config};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{SessionId, Verdict};
 use serde_json::{Value, json};
@@ -142,6 +143,7 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
     let config = Config {
         home: daemon.home(),
         reconnect_interval: RECONNECT_INTERVAL,
+        appearance: Appearance::Fixed(ThemeMode::Light),
     };
     let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
     let mut reviewer = Reviewer { cx, window };
