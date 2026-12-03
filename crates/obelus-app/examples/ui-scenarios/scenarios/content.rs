@@ -35,6 +35,7 @@ fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: RELEASE_PLAN.to_owned(),
+        description: None,
     })?;
     harness.wait_until("the filed sessions are listed", |window, _| {
         window.find_all_by_role(Role::ListItem).len() == 2
@@ -51,6 +52,7 @@ fn session_opened_as_obelusd_stops(harness: &mut Harness) -> anyhow::Result<()> 
     let id = harness.file(NewSession {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: RELEASE_PLAN.to_owned(),
+        description: None,
     })?;
     harness.wait_until("the filed session is listed", |window, _| {
         window.find_all_by_role(Role::ListItem).len() == 1

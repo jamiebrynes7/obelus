@@ -23,6 +23,7 @@ fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
         .create(NewSession {
             filing: review_filing(title, "/repos/alpha"),
             snapshot: patch.to_owned(),
+            description: None,
         })
         .unwrap()
 }

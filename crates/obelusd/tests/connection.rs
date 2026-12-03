@@ -3,11 +3,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use obelus_protocol::test_support::{
-    annotate_decision, annotate_session, review_decision, session_id,
+    annotate_decision, annotate_session, review_decision, review_session, session_id,
 };
 use obelus_protocol::{
-    DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request, Response,
-    SessionId, VersionMismatch,
+    DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
+    Response, SessionId, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
@@ -184,6 +184,51 @@ fn a_malformed_request_is_answered_and_the_connection_stays_usable() {
     assert_eq!(code, ErrorCode::MalformedRequest);
     assert!(message.starts_with("malformed request"), "{message}");
     assert_eq!(list, Response::Sessions { sessions: vec![] });
+}
+
+#[test]
+fn only_a_review_is_filed_with_a_description() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+
+    let (code, message) = expect_error(connection.request(&Request::Create(NewSession {
+        description: Some("Read the intro first.\n".to_owned()),
+        ..annotate_session("Spec", "/repo")
+    })));
+    let reviewed = connection.request(&Request::Create(NewSession {
+        description: Some("Start with `a.txt`.\n".to_owned()),
+        ..review_session("Diff", "/repo")
+    }));
+
+    assert_eq!(code, ErrorCode::MalformedRequest);
+    assert_eq!(
+        message,
+        "malformed request: only a review carries a description"
+    );
+    let Response::Created { id } = reviewed else {
+        panic!("a described review was not created: {reviewed:?}");
+    };
+    assert_eq!(listed_sessions(&mut connection), [id]);
+}
+
+#[test]
+fn a_blank_description_is_not_filed() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+
+    let (code, message) = expect_error(connection.request(&Request::Create(NewSession {
+        description: Some(" \n\n".to_owned()),
+        ..review_session("Diff", "/repo")
+    })));
+
+    assert_eq!(code, ErrorCode::MalformedRequest);
+    assert_eq!(
+        message,
+        "malformed request: a description must not be blank"
+    );
+    assert_eq!(listed_sessions(&mut connection), []);
 }
 
 #[test]

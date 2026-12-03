@@ -62,7 +62,7 @@ pub async fn serve(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
             },
             Incoming::Message(line) => match serde_json::from_str::<Request>(&line) {
                 Ok(request) => match handle(request, &queue).await.map_err(io::Error::other)? {
-                    Reply::Once(response) => response,
+                    Reply::Once(response) => *response,
                     Reply::Stream { sessions, events } => {
                         send(&mut writer, &Response::Subscribed { sessions }).await?;
                         return stream_events(reader, writer, events).await;

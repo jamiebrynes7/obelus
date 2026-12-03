@@ -95,6 +95,7 @@ fn start_reviewing_patch(
         .create(NewSession {
             filing: review_filing("Socket errors", "/repos/alpha"),
             snapshot: patch.to_owned(),
+            description: None,
         })
         .unwrap();
     cx.executor().allow_parking();
@@ -499,6 +500,7 @@ fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
             .create(NewSession {
                 filing: review_filing("Socket errors, again", "/repos/alpha"),
                 snapshot: SOCKET_PATCH.to_owned(),
+                description: None,
             })
             .unwrap();
     wait_until(cx, window, "the second session is listed", |window, _| {

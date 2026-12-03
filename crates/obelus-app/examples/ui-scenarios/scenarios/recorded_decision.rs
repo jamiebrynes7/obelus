@@ -35,6 +35,7 @@ fn decided_review_session(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
+        description: None,
     })?;
     harness.decide(
         &id,
@@ -70,6 +71,7 @@ fn decided_review_session_with_unshown_comments(harness: &mut Harness) -> anyhow
     let id = harness.file(NewSession {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
+        description: None,
     })?;
     harness.decide(
         &id,
@@ -117,6 +119,7 @@ fn decided_review_session_with_comment_on_folded_context(
     let id = harness.file(NewSession {
         filing: review_filing("Raise the default retries", "/repos/beta"),
         snapshot: WIDE_CONTEXT_PATCH.to_owned(),
+        description: None,
     })?;
     harness.decide(
         &id,
@@ -142,6 +145,7 @@ fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: RELEASE_PLAN.to_owned(),
+        description: None,
     })?;
     harness.decide(
         &id,

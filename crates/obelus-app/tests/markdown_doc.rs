@@ -22,6 +22,7 @@ fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
         .create(NewSession {
             filing: annotate_filing(title, "/repos/alpha"),
             snapshot: snapshot.to_owned(),
+            description: None,
         })
         .unwrap()
 }

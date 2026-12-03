@@ -52,6 +52,7 @@ fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Report a socket obelusd cannot bind", "/repos/obelus"),
         snapshot: ACROSS_FOLDERS_PATCH.to_owned(),
+        description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
         window.find_all_by_role(Role::ListItem).len() == 1
@@ -101,6 +102,7 @@ fn review_file_tree_overflowing_name(harness: &mut Harness) -> anyhow::Result<()
     let id = harness.file(NewSession {
         filing: review_filing("Rename the snapshot column to patch", "/repos/obelus"),
         snapshot: LONG_NAMES_PATCH.to_owned(),
+        description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
         window.find_all_by_role(Role::ListItem).len() == 1
@@ -140,6 +142,7 @@ fn review_file_tree_file_changes(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Split the socket out of obelusd", "/repos/obelus"),
         snapshot: EVERY_FILE_CHANGE_PATCH.to_owned(),
+        description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
         window.find_all_by_role(Role::ListItem).len() == 1

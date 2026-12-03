@@ -53,6 +53,12 @@ enum Command {
         )]
         patch: Option<PathBuf>,
         #[arg(
+            long,
+            value_name = "FILE",
+            help = "Markdown shown to the reviewer above the diff: what changed and why, where to start, what to look at closely"
+        )]
+        description_file: Option<PathBuf>,
+        #[arg(
             default_value = ".",
             conflicts_with = "patch",
             help = "Directory in the repository to diff"
@@ -91,8 +97,14 @@ fn main() -> Exit {
             title,
             base,
             patch,
+            description_file,
             dir,
-        } => review(title, patch_source(dir, base, patch)).map(Output::Filed),
+        } => review(
+            title,
+            patch_source(dir, base, patch),
+            description_file.as_deref(),
+        )
+        .map(Output::Filed),
         Command::Wait { id, timeout } => wait(id, timeout).map(Output::Waited),
     };
     match outcome {

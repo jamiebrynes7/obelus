@@ -39,6 +39,7 @@ fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
+        description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
         window.find_all_by_role(Role::ListItem).len() == 1
