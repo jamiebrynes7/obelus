@@ -15,3 +15,13 @@ pub fn notice(id: &'static str, text: &'static str, cx: &App) -> AnyElement {
         .child(text)
         .into_any_element()
 }
+
+pub fn centred_notice(id: &'static str, text: &'static str, cx: &App) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(notice(id, text, cx))
+        .into_any_element()
+}

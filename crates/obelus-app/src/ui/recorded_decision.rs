@@ -86,10 +86,13 @@ pub fn finished_annotation(
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap_x_2()
                 .child(
                     div()
+                        .min_w_0()
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child(description),

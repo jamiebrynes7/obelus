@@ -21,7 +21,7 @@ pub struct Block {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
-    Heading,
+    Heading { depth: u8 },
     Paragraph,
     ListItem,
     Code,
@@ -148,7 +148,9 @@ impl Block {
 impl BlockKind {
     fn of(node: &Node) -> Self {
         match node {
-            Node::Heading(_) => Self::Heading,
+            Node::Heading(heading) => Self::Heading {
+                depth: heading.depth,
+            },
             Node::Paragraph(_) => Self::Paragraph,
             Node::ListItem(_) => Self::ListItem,
             Node::Code(_) => Self::Code,
@@ -180,7 +182,7 @@ mod tests {
         assert_eq!(
             outline(&doc),
             [
-                (BlockKind::Heading, 1..=1),
+                (BlockKind::Heading { depth: 1 }, 1..=1),
                 (BlockKind::Paragraph, 3..=3),
                 (BlockKind::ListItem, 5..=5),
                 (BlockKind::ListItem, 6..=6),
