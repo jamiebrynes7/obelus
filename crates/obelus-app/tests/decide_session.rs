@@ -159,8 +159,13 @@ fn act(
 }
 
 fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
+    stage_verdict(window, cx, verdict);
+    window.click("decide", cx);
+}
+
+fn stage_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     let label = match verdict {
-        Verdict::Approved => return window.click("approve", cx),
+        Verdict::Approved => "Approve",
         Verdict::ChangesRequested => "Request changes",
         Verdict::Dismissed => "Dismiss",
     };
@@ -364,6 +369,82 @@ fn a_comment_stays_with_its_session_while_another_is_open(cx: &mut TestAppContex
         decision_of(&daemon, &commented).and_then(|ruling| ruling.comment),
         Some("Kept".to_owned())
     );
+}
+
+#[gpui_kit::test]
+fn a_verdict_picked_from_the_menu_is_staged_on_the_button_and_sent_only_when_pressed(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon, "Spec");
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the session is listed", |window, _| {
+        listed_titles(window) == ["Spec"]
+    });
+    open(cx, window, &id);
+    act(cx, window, |window, _| {
+        assert_eq!(label_of(window, "decide"), "Approve");
+    });
+
+    act(cx, window, |window, cx| {
+        stage_verdict(window, cx, Verdict::ChangesRequested)
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the button offers to request changes",
+        |window, _| label_of(window, "decide") == "Request changes",
+    );
+    let settled_at = Instant::now() + SETTLE;
+    while Instant::now() < settled_at {
+        cx.run_until_parked();
+        thread::sleep(UI_POLL);
+    }
+    assert_eq!(decision_of(&daemon, &id), None);
+    act(cx, window, |window, _| {
+        assert_eq!(listed_titles(window), ["Spec"]);
+    });
+
+    act(cx, window, |window, cx| window.click("decide", cx));
+
+    wait_until(cx, window, "the session is decided", |window, _| {
+        shown(window, "empty-queue")
+    });
+    assert_eq!(
+        decision_of(&daemon, &id).map(|ruling| ruling.verdict),
+        Some(Verdict::ChangesRequested)
+    );
+}
+
+#[gpui_kit::test]
+fn every_session_starts_with_approve_staged_and_keeps_its_own_staged_verdict(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let other = file(&daemon, "Other");
+    let staged = file(&daemon, "Staged");
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "both sessions are listed", |window, _| {
+        listed_titles(window).len() == 2
+    });
+    open(cx, window, &staged);
+    act(cx, window, |window, cx| {
+        stage_verdict(window, cx, Verdict::Dismissed)
+    });
+    wait_until(cx, window, "the button offers to dismiss", |window, _| {
+        label_of(window, "decide") == "Dismiss"
+    });
+
+    open(cx, window, &other);
+    act(cx, window, |window, _| {
+        assert_eq!(label_of(window, "decide"), "Approve");
+    });
+
+    open(cx, window, &staged);
+    act(cx, window, |window, _| {
+        assert_eq!(label_of(window, "decide"), "Dismiss");
+    });
 }
 
 #[gpui_kit::test]

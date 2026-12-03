@@ -150,8 +150,13 @@ fn wait_until(
 }
 
 fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
+    stage_verdict(window, cx, verdict);
+    window.click("decide", cx);
+}
+
+fn stage_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     let label = match verdict {
-        Verdict::Approved => return window.click("approve", cx),
+        Verdict::Approved => "Approve",
         Verdict::ChangesRequested => "Request changes",
         Verdict::Dismissed => "Dismiss",
     };

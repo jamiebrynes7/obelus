@@ -13,6 +13,7 @@ pub struct DecisionDraft {
     annotations: Vec<AnnotationDraft>,
     annotation_ids_issued: usize,
     overall_comment_revealed: bool,
+    staged_verdict: Verdict,
     submission: Submission,
 }
 
@@ -48,6 +49,7 @@ impl DecisionDraft {
             annotations: Vec::new(),
             annotation_ids_issued: 0,
             overall_comment_revealed: false,
+            staged_verdict: Verdict::Approved,
             submission: Submission::Editing,
         }
     }
@@ -74,6 +76,16 @@ impl DecisionDraft {
 
     pub fn toggle_overall_comment(&mut self) {
         self.overall_comment_revealed = !self.overall_comment_revealed;
+    }
+
+    pub fn staged_verdict(&self) -> Verdict {
+        self.staged_verdict
+    }
+
+    pub fn stage_verdict(&mut self, verdict: Verdict) {
+        if self.is_editable() {
+            self.staged_verdict = verdict;
+        }
     }
 
     pub fn annotations(&self) -> &[AnnotationDraft] {
@@ -125,11 +137,7 @@ impl DecisionDraft {
             .find(|annotation| annotation.id == *id)
     }
 
-    pub fn begin_sending(
-        &mut self,
-        verdict: Verdict,
-        cx: &Context<QueueWindow>,
-    ) -> Result<Ruling, Unsendable> {
+    pub fn begin_sending(&mut self, cx: &Context<QueueWindow>) -> Result<Ruling, Unsendable> {
         if !self.submission.can_send() {
             return Err(Unsendable::AlreadySent);
         }
@@ -149,7 +157,7 @@ impl DecisionDraft {
             .filter_map(|annotation| annotation.annotation(cx))
             .collect();
         Ok(Ruling {
-            verdict,
+            verdict: self.staged_verdict,
             comment,
             annotations,
         })

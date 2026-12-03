@@ -18,6 +18,14 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "other-verdicts",
         run: other_verdicts,
     },
+    Scenario {
+        name: "request-changes-staged",
+        run: request_changes_staged,
+    },
+    Scenario {
+        name: "dismiss-staged",
+        run: dismiss_staged,
+    },
 ];
 
 fn decision_with_comment(harness: &mut Harness) -> anyhow::Result<()> {
@@ -36,8 +44,32 @@ fn decision_with_hidden_comment(harness: &mut Harness) -> anyhow::Result<()> {
 fn other_verdicts(harness: &mut Harness) -> anyhow::Result<()> {
     write_comment(harness)?;
     harness.update_window(|window, cx| window.within("verdicts").click("popup", cx))?;
-    harness.wait_until("the other verdicts are offered", |window, _| {
+    harness.wait_until("the verdicts are offered", |window, _| {
         window.try_find("popup-menu").is_some()
+    })
+}
+
+fn request_changes_staged(harness: &mut Harness) -> anyhow::Result<()> {
+    stage(harness, "Request changes")
+}
+
+fn dismiss_staged(harness: &mut Harness) -> anyhow::Result<()> {
+    stage(harness, "Dismiss")
+}
+
+fn stage(harness: &mut Harness, verdict: &'static str) -> anyhow::Result<()> {
+    write_comment(harness)?;
+    harness.update_window(|window, cx| window.within("verdicts").click("popup", cx))?;
+    harness.wait_until("the verdicts are offered", |window, _| {
+        window.try_find("popup-menu").is_some()
+    })?;
+    harness.update_window(|window, cx| {
+        let mut menu = window.within("popup-menu");
+        let item = menu.find_by_label(verdict).path().last().cloned().unwrap();
+        menu.click(item, cx);
+    })?;
+    harness.wait_until("the verdict is staged on the button", |window, _| {
+        window.try_find("popup-menu").is_none() && window.find("decide").label() == Some(verdict)
     })
 }
 

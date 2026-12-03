@@ -172,7 +172,7 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
 
 fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     let label = match verdict {
-        Verdict::Approved => return window.click("approve", cx),
+        Verdict::Approved => "Approve",
         Verdict::ChangesRequested => "Request changes",
         Verdict::Dismissed => "Dismiss",
     };
@@ -180,4 +180,5 @@ fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     let mut menu = window.within("popup-menu");
     let item = menu.find_by_label(label).path().last().cloned().unwrap();
     menu.click(item, cx);
+    window.click("decide", cx);
 }
