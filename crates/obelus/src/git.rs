@@ -75,6 +75,7 @@ pub fn working_tree_patch(dir: &Path, base: &DiffBase) -> Result<String, GitErro
         "--no-ext-diff",
         "--no-textconv",
         "--no-relative",
+        "--find-renames",
         "--submodule=short",
         "--src-prefix=a/",
         "--dst-prefix=b/",

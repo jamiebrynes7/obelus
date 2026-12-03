@@ -166,6 +166,23 @@ fn files_changes_from_a_repo_with_a_split_index() {
 }
 
 #[test]
+fn files_a_moved_file_as_a_rename_even_where_git_config_turns_renames_off() {
+    let daemon = TestDaemon::start();
+    let repo = Repo::with_initial_commit();
+    repo.git(&["config", "diff.renames", "false"]);
+    repo.git(&["mv", "tracked.txt", "moved.txt"]);
+
+    let output = obelus(daemon.root(), &repo.path(), &["review", "--title", "Diff"]);
+
+    let patch = filed_patch(&daemon, &output);
+    assert!(
+        patch.contains("rename from tracked.txt\nrename to moved.txt\n"),
+        "{patch}"
+    );
+    assert!(!patch.contains("deleted file mode"), "{patch}");
+}
+
+#[test]
 fn diffs_the_whole_repo_of_dir_grouped_by_the_working_directory() {
     let daemon = TestDaemon::start();
     let repo = Repo::with_initial_commit();
