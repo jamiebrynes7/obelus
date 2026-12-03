@@ -214,6 +214,14 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
             annotations: vec![
                 annotation("src/socket.rs", Some(Side::New), 4, 5, "Nice"),
                 annotation("src/gone.rs", Some(Side::New), 1, 1, "Elsewhere"),
+                annotation("src/socket.rs", Some(Side::New), 40, 42, "Past the hunk"),
+                annotation(
+                    "src/socket.rs",
+                    Some(Side::New),
+                    10,
+                    13,
+                    "Off the hunk's end",
+                ),
             ],
         },
     );
@@ -231,24 +239,30 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
     wait_until(
         cx,
         window,
-        "the diff is shown with its decision and both annotations",
+        "the diff is shown with its decision and every annotation",
         |window, _| {
             labelled(window, "Approved")
                 && labelled(window, "Collapse src/socket.rs")
-                && notes(window).len() == 2
+                && notes(window).len() == 4
         },
     );
     act(cx, window, |window, _| {
         let mut notes = notes(window);
         notes.sort();
-        assert_eq!(notes, ["Elsewhere", "Nice"]);
+        assert_eq!(
+            notes,
+            ["Elsewhere", "Nice", "Off the hunk's end", "Past the hunk"]
+        );
         let unplaced: Vec<_> = window
             .within("unplaced-annotations")
             .find_all_by_role(Role::Note)
             .into_iter()
             .map(|note| note.label().unwrap().to_owned())
             .collect();
-        assert_eq!(unplaced, ["Elsewhere"]);
+        assert_eq!(
+            unplaced,
+            ["Elsewhere", "Past the hunk", "Off the hunk's end"]
+        );
         assert!(!shown(window, "decision-actions"));
     });
 }

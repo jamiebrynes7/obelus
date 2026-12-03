@@ -281,7 +281,9 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
     let mut unplaced = Vec::new();
     for (index, annotation) in decision.ruling.annotations.iter().enumerate() {
         let id = ElementId::from(("recorded-annotation", index));
-        match LineAnchor::of_recorded(annotation, files) {
+        match LineAnchor::of_recorded(annotation, files)
+            .filter(|anchor| review.carries_every_line_of(&anchor.diff_range(), cx))
+        {
             Some(anchor) => placed.push((id, anchor, annotation.comment.clone())),
             None => unplaced.push(recorded_annotation(
                 id,
@@ -328,7 +330,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Comments on files this diff does not show"),
+                            .child("Comments on lines this diff does not show"),
                     )
                     .children(unplaced),
             )

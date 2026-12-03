@@ -55,12 +55,25 @@ impl LineAnchor {
     }
 
     pub fn last_line(&self) -> DiffLinePosition {
-        let [_, last] = <[u32; 2]>::from(self.lines);
-        let side = match self.side {
+        let range = self.diff_range();
+        DiffLinePosition::new(range.path().clone(), range.side(), range.end())
+    }
+
+    pub fn diff_range(&self) -> DiffLineRange {
+        let [first, last] = <[u32; 2]>::from(self.lines);
+        DiffLineRange::new(
+            self.shown_as.clone(),
+            self.diff_side(),
+            first as usize,
+            last as usize,
+        )
+    }
+
+    fn diff_side(&self) -> DiffSide {
+        match self.side {
             Side::Old => DiffSide::Original,
             Side::New => DiffSide::Modified,
-        };
-        DiffLinePosition::new(self.shown_as.clone(), side, last as usize)
+        }
     }
 
     pub fn description(&self) -> SharedString {
@@ -233,6 +246,10 @@ mod tests {
             anchor.last_line(),
             DiffLinePosition::new("src/new.rs", DiffSide::Modified, 6)
         );
+        assert_eq!(
+            anchor.diff_range(),
+            DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6)
+        );
         assert_eq!(anchor.description(), "src/new.rs · new lines 4–6");
     }
 
@@ -255,6 +272,10 @@ mod tests {
         assert_eq!(
             anchor.last_line(),
             DiffLinePosition::new("src/new.rs", DiffSide::Original, 4)
+        );
+        assert_eq!(
+            anchor.diff_range(),
+            DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
         );
         assert_eq!(anchor.description(), "src/old.rs · old line 4");
     }

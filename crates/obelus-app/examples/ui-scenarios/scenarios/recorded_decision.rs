@@ -17,6 +17,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: decided_review_session,
     },
     Scenario {
+        name: "decided-review-session-with-unshown-comments",
+        run: decided_review_session_with_unshown_comments,
+    },
+    Scenario {
         name: "decided-annotate-session",
         run: decided_annotate_session,
     },
@@ -55,6 +59,51 @@ fn decided_review_session(harness: &mut Harness) -> anyhow::Result<()> {
         window.try_find("recorded-decision").is_some()
             && window.find_all_by_role(Role::Note).len() == 2
     })
+}
+
+fn decided_review_session_with_unshown_comments(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: review_filing("Tighten socket error handling", "/repos/beta"),
+        snapshot: SOCKET_PATCH.to_owned(),
+    })?;
+    harness.decide(
+        &id,
+        Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: None,
+            annotations: vec![
+                annotation(
+                    "src/socket.rs",
+                    Some(Side::New),
+                    4,
+                    7,
+                    "Return the error rather than logging it here.",
+                ),
+                annotation(
+                    "src/socket.rs",
+                    Some(Side::New),
+                    40,
+                    42,
+                    "This caller still unwraps the bind.",
+                ),
+                annotation(
+                    "src/listener.rs",
+                    Some(Side::New),
+                    12,
+                    12,
+                    "Retry the bind here instead.",
+                ),
+            ],
+        },
+    )?;
+    open_from_done(harness, &id)?;
+    harness.wait_until(
+        "the diff is shown with its decision and all three comments",
+        |window, _| {
+            window.try_find("recorded-decision").is_some()
+                && window.find_all_by_role(Role::Note).len() == 3
+        },
+    )
 }
 
 fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
