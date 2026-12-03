@@ -1,10 +1,12 @@
 use std::fs;
 use std::process::Command;
 
-use obelus_protocol::{Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, Subject};
+use obelus_protocol::{
+    DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, Subject, VersionMismatch,
+};
 
 use crate::support::{
-    ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, obelus_without_a_home, stderr,
+    TestDaemon, TestDaemonExt, daemon_answering_hello_with, obelus, obelus_without_a_home, stderr,
 };
 
 const DOC: &str = "# Design\n\nSome prose.\n";
@@ -166,9 +168,10 @@ fn an_unreachable_daemon_exits_2_naming_the_socket() {
 
 #[test]
 fn a_daemon_rejecting_our_version_exits_2_naming_both_versions() {
-    let daemon = ScriptedDaemon::replying_to_hello_with(format!(
-        r#"{{"type":"version_mismatch","client":{PROTOCOL_VERSION},"daemon":999}}"#
-    ));
+    let daemon = daemon_answering_hello_with(DaemonHello::VersionMismatch(VersionMismatch {
+        client: PROTOCOL_VERSION,
+        daemon: 999,
+    }));
     let workdir = workdir_with_doc();
 
     let output = obelus(
@@ -190,7 +193,7 @@ fn a_daemon_rejecting_our_version_exits_2_naming_both_versions() {
 
 #[test]
 fn a_daemon_answering_with_another_version_exits_2_naming_both() {
-    let daemon = ScriptedDaemon::replying_to_hello_with(r#"{"type":"hello","version":999}"#);
+    let daemon = daemon_answering_hello_with(DaemonHello::Hello { version: 999 });
     let workdir = workdir_with_doc();
 
     let output = obelus(

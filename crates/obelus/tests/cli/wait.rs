@@ -7,7 +7,8 @@ use obelus_protocol::test_support::{annotate_session, review_decision};
 use serde_json::{Value, json};
 
 use crate::support::{
-    ScriptedDaemon, TestDaemon, TestDaemonExt, obelus, obelus_without_a_home, stderr,
+    ScriptedDaemon, TestDaemon, TestDaemonExt, daemon_never_replying,
+    daemon_silent_after_the_handshake, obelus, obelus_without_a_home, stderr,
 };
 
 const LONGER_THAN_A_POLL: Duration = Duration::from_millis(1500);
@@ -333,10 +334,10 @@ fn assert_exits_two_within_the_poll_floor(daemon: ScriptedDaemon) {
 
 #[test]
 fn a_zero_timeout_against_a_daemon_that_never_answers_the_handshake_exits_two_within_the_floor() {
-    assert_exits_two_within_the_poll_floor(ScriptedDaemon::never_replying());
+    assert_exits_two_within_the_poll_floor(daemon_never_replying());
 }
 
 #[test]
 fn a_zero_timeout_against_a_daemon_that_never_answers_the_decision_exits_two_within_the_floor() {
-    assert_exits_two_within_the_poll_floor(ScriptedDaemon::silent_after_the_handshake());
+    assert_exits_two_within_the_poll_floor(daemon_silent_after_the_handshake());
 }
