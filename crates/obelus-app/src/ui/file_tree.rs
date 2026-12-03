@@ -1,0 +1,199 @@
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::diff::DiffState;
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::tree::{TreeEntry, tree};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
+use gpui_kit::{
+    AnyElement, Axis, ClickEvent, Context, DragMoveEvent, Empty, Entity, FontWeight, IntoElement,
+    ParentElement, Pixels, Render, Styled, TestSupportExt, Window, div, prelude::*, px,
+};
+
+use crate::ui::QueueWindow;
+use crate::ui::diff::ReviewDiff;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FileTreeWidth(Pixels);
+
+impl FileTreeWidth {
+    pub const NARROWEST: Self = Self(px(160.));
+    pub const WIDEST: Self = Self(px(480.));
+
+    pub fn clamped(width: Pixels) -> Self {
+        Self(width.clamp(Self::NARROWEST.0, Self::WIDEST.0))
+    }
+
+    pub fn pixels(self) -> Pixels {
+        self.0
+    }
+}
+
+impl Default for FileTreeWidth {
+    fn default() -> Self {
+        Self(px(240.))
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct FileTreeColumn {
+    pub hidden: bool,
+    pub width: FileTreeWidth,
+}
+
+#[derive(Clone)]
+struct FileTreeEdgeDrag;
+
+impl Render for FileTreeEdgeDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+const INDENT_PER_DEPTH: Pixels = px(12.);
+
+pub fn file_tree(
+    review: &ReviewDiff,
+    column: FileTreeColumn,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    if column.hidden {
+        return hidden_file_tree(cx);
+    }
+    let theme = cx.theme();
+    let diff = review.state().clone();
+    div()
+        .id("file-tree")
+        .test_support()
+        .relative()
+        .w(column.width.pixels())
+        .min_w(FileTreeWidth::NARROWEST.pixels())
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .border_r_1()
+        .border_color(theme.border)
+        .on_drag_move(
+            cx.listener(|this, event: &DragMoveEvent<FileTreeEdgeDrag>, _, cx| {
+                let width = event.event.position.x - event.bounds.left();
+                this.resize_file_tree(FileTreeWidth::clamped(width), cx);
+            }),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child("Files"),
+                )
+                .child(file_tree_toggle(
+                    "hide-file-tree",
+                    IconName::ChevronsLeft,
+                    "Hide files",
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .py_1()
+                .child(tree(review.file_tree(), move |ix, entry, _, _, _| {
+                    file_tree_row(ix, entry, &diff)
+                })),
+        )
+        .child(
+            resize_handle("file-tree-edge", Axis::Horizontal)
+                .inside(HandleEdge::Trailing)
+                .on_drag(FileTreeEdgeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+        )
+        .into_any_element()
+}
+
+fn hidden_file_tree(cx: &Context<QueueWindow>) -> AnyElement {
+    div()
+        .id("file-tree")
+        .test_support()
+        .h_full()
+        .flex_shrink_0()
+        .p_1()
+        .border_r_1()
+        .border_color(cx.theme().border)
+        .child(file_tree_toggle(
+            "show-file-tree",
+            IconName::FolderTree,
+            "Show files",
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn file_tree_toggle(
+    id: &'static str,
+    icon: IconName,
+    action: &'static str,
+    cx: &Context<QueueWindow>,
+) -> Button {
+    Button::new(id)
+        .small()
+        .ghost()
+        .icon(Icon::new(icon))
+        .tooltip(action)
+        .accessibility_label(action)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_file_tree(cx)))
+}
+
+fn file_tree_row(ix: usize, entry: &TreeEntry, diff: &Entity<DiffState>) -> ListItem {
+    let item = entry.item();
+    let icon = match (entry.is_folder(), entry.is_expanded()) {
+        (true, true) => IconName::FolderOpen,
+        (true, false) => IconName::Folder,
+        (false, _) => IconName::File,
+    };
+    let row = ListItem::new(ix)
+        .pl(px(12.) + INDENT_PER_DEPTH * entry.depth() as f32)
+        .py_0p5()
+        .text_sm()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .min_w_0()
+                .child(Icon::new(icon).xsmall())
+                .child(div().truncate().child(item.label.clone())),
+        );
+    if entry.is_folder() {
+        return row;
+    }
+    let (diff, path) = (diff.clone(), item.id.clone());
+    row.on_click(move |_, _, cx| {
+        diff.update(cx, |diff, cx| diff.scroll_to_file(&path, cx));
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::px;
+
+    use super::*;
+
+    #[test]
+    fn a_width_outside_the_bounds_is_clamped_to_the_nearest_bound() {
+        assert_eq!(FileTreeWidth::clamped(px(300.)).pixels(), px(300.));
+        assert_eq!(FileTreeWidth::clamped(px(40.)), FileTreeWidth::NARROWEST);
+        assert_eq!(FileTreeWidth::clamped(px(900.)), FileTreeWidth::WIDEST);
+    }
+}

@@ -1,0 +1,283 @@
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, ElementId, MouseButton, Pixels, Role, TestAppContext, Window,
+    point, px,
+};
+use obelus_app::Config;
+use obelus_client::{Client, ConnectOptions};
+use obelus_protocol::test_support::{annotate_session, review_filing};
+use obelus_protocol::{NewSession, SessionId};
+use obelusd::test_support::TestDaemon;
+
+const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
+const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
+const UI_DEADLINE: Duration = Duration::from_secs(10);
+const UI_POLL: Duration = Duration::from_millis(10);
+
+fn file_session(daemon: &TestDaemon, session: NewSession) -> SessionId {
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+        .unwrap()
+        .create(session)
+        .unwrap()
+}
+
+fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
+    file_session(
+        daemon,
+        NewSession {
+            filing: review_filing(title, "/repos/alpha"),
+            snapshot: patch.to_owned(),
+        },
+    )
+}
+
+fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.executor().allow_parking();
+    let config = Config {
+        home: daemon.home(),
+        reconnect_interval: RECONNECT_INTERVAL,
+    };
+    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+}
+
+fn wait_until(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
+) {
+    let give_up_at = Instant::now() + UI_DEADLINE;
+    loop {
+        cx.run_until_parked();
+        let met = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                condition(window, cx)
+            })
+            .unwrap();
+        if met {
+            return;
+        }
+        assert!(
+            Instant::now() < give_up_at,
+            "timed out waiting until {what}"
+        );
+        thread::sleep(UI_POLL);
+    }
+}
+
+fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title: &str) {
+    wait_until(cx, window, "the session is listed", |window, _| {
+        window.try_find_by_label(title).is_some()
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })
+    .unwrap();
+}
+
+fn tree_rows(window: &Window) -> Vec<String> {
+    window
+        .find_all_by_role(Role::TreeItem)
+        .iter()
+        .map(|row| row.label().unwrap().to_owned())
+        .collect()
+}
+
+fn click_tree_row(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let row = window
+            .find_all_by_role(Role::TreeItem)
+            .into_iter()
+            .find(|row| row.label() == Some(label))
+            .unwrap_or_else(|| panic!("no tree row is labelled {label}"));
+        let at = row.bounds().center();
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+}
+
+fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    cx.update_window(window, |_, window, cx| window.click(id, cx))
+        .unwrap();
+}
+
+fn file_tree_width(window: &Window) -> Pixels {
+    window.find("file-tree").bounds().size.width
+}
+
+fn drag_file_tree_edge_to(cx: &mut TestAppContext, window: AnyWindowHandle, width: Pixels) {
+    cx.update_window(window, |_, window, cx| {
+        let tree = window.find("file-tree").bounds();
+        let y = tree.center().y;
+        window.drag(
+            point(tree.right() - px(2.), y),
+            point(tree.left() + width, y),
+            cx,
+        );
+    })
+    .unwrap();
+}
+
+fn added_file(path: &str, lines: usize) -> String {
+    let body: String = (1..=lines).map(|line| format!("+line {line}\n")).collect();
+    format!(
+        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n{body}"
+    )
+}
+
+#[gpui_kit::test]
+fn opening_a_diff_lists_its_files_in_a_tree_of_their_folders(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Two files", TWO_FILES);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Two files");
+
+    wait_until(cx, window, "the file tree lists the files", |window, _| {
+        tree_rows(window) == ["src", "queue.rs", "notes.txt"]
+    });
+}
+
+#[gpui_kit::test]
+fn a_markdown_doc_has_no_file_tree(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_session(&daemon, annotate_session("Plan", "/repos/alpha"));
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Plan");
+
+    wait_until(cx, window, "the doc is shown", |window, _| {
+        window.try_find("markdown-doc").is_some()
+    });
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find("file-tree").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn selecting_a_file_in_the_tree_scrolls_the_diff_to_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let patch = added_file("long.txt", 300) + &added_file("short.txt", 1);
+    let id = file_patch(&daemon, "Long diff", &patch);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Long diff");
+    wait_until(cx, window, "the first file is shown", |window, _| {
+        window.try_find_by_label("Collapse long.txt").is_some()
+            && window.try_find_by_label("Collapse short.txt").is_none()
+    });
+
+    click_tree_row(cx, window, "short.txt");
+
+    wait_until(
+        cx,
+        window,
+        "the diff is scrolled to short.txt",
+        |window, _| window.try_find_by_label("Collapse short.txt").is_some(),
+    );
+}
+
+#[gpui_kit::test]
+fn moving_the_tree_selection_with_the_keyboard_scrolls_the_diff_to_the_file(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let patch = added_file("long.txt", 300) + &added_file("short.txt", 1);
+    let id = file_patch(&daemon, "Long diff", &patch);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Long diff");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        tree_rows(window) == ["long.txt", "short.txt"]
+    });
+    click_tree_row(cx, window, "short.txt");
+    wait_until(
+        cx,
+        window,
+        "the diff is scrolled past long.txt",
+        |window, _| window.try_find_by_label("Collapse long.txt").is_none(),
+    );
+
+    cx.update_window(window, |_, window, cx| window.press("up", cx))
+        .unwrap();
+
+    wait_until(cx, window, "the diff is back at long.txt", |window, _| {
+        window.try_find_by_label("Collapse long.txt").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn the_file_tree_hides_to_a_strip_and_comes_back_for_every_diff(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let first = file_patch(&daemon, "First", TWO_FILES);
+    let second = file_patch(&daemon, "Second", TWO_FILES);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &first, "First");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        !tree_rows(window).is_empty()
+    });
+    drag_file_tree_edge_to(cx, window, px(320.));
+    wait_until(cx, window, "the file tree is 320px wide", |window, _| {
+        file_tree_width(window) == px(320.)
+    });
+
+    click(cx, window, "hide-file-tree");
+    wait_until(
+        cx,
+        window,
+        "the file tree is hidden to a strip",
+        |window, _| {
+            tree_rows(window).is_empty()
+                && window.try_find_by_label("Show files").is_some()
+                && file_tree_width(window) < px(320.)
+        },
+    );
+
+    open(cx, window, &second, "Second");
+    wait_until(
+        cx,
+        window,
+        "the next diff keeps the tree hidden",
+        |window, _| {
+            window.try_find_by_label("Collapse notes.txt").is_some()
+                && tree_rows(window).is_empty()
+                && window.try_find_by_label("Show files").is_some()
+        },
+    );
+
+    click(cx, window, "show-file-tree");
+    wait_until(cx, window, "the file tree is back", |window, _| {
+        tree_rows(window) == ["src", "queue.rs", "notes.txt"] && file_tree_width(window) == px(320.)
+    });
+}
+
+#[gpui_kit::test]
+fn dragging_the_file_tree_edge_resizes_it_within_its_bounds(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Two files", TWO_FILES);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Two files");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        !tree_rows(window).is_empty()
+    });
+
+    drag_file_tree_edge_to(cx, window, px(320.));
+    wait_until(cx, window, "the file tree is 320px wide", |window, _| {
+        file_tree_width(window) == px(320.)
+    });
+
+    drag_file_tree_edge_to(cx, window, px(40.));
+    wait_until(
+        cx,
+        window,
+        "the file tree is at its narrowest",
+        |window, _| file_tree_width(window) == px(160.),
+    );
+
+    drag_file_tree_edge_to(cx, window, px(900.));
+    wait_until(cx, window, "the file tree is at its widest", |window, _| {
+        file_tree_width(window) == px(480.)
+    });
+}

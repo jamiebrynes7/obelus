@@ -9,6 +9,7 @@ use crate::content::{LoadFailure, OpenSession};
 use crate::daemon::Connection;
 use crate::ui::QueueWindow;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::file_tree::{FileTreeColumn, file_tree};
 use crate::ui::shown_content::ShownContent;
 use crate::ui::{diff, markdown, notice};
 
@@ -21,6 +22,7 @@ pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
     connection: &Connection,
     decision: Option<&OpenDecision>,
+    file_tree_column: FileTreeColumn,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let pane = div()
@@ -70,7 +72,19 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Diff(review),
             ..
-        } => pane.child(diff::diff(review, decision, cx)),
+        } => pane.child(
+            div()
+                .size_full()
+                .flex()
+                .child(file_tree(review, file_tree_column, cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(diff::diff(review, decision, cx)),
+                ),
+        ),
         OpenSession::Showing {
             content: ShownContent::EmptyPatch,
             ..

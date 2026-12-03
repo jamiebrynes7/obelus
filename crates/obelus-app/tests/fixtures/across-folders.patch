@@ -1,0 +1,39 @@
+diff --git a/crates/daemon/src/socket.rs b/crates/daemon/src/socket.rs
+--- a/crates/daemon/src/socket.rs
++++ b/crates/daemon/src/socket.rs
+@@ -1,6 +1,8 @@
+ use std::os::unix::net::UnixListener;
+ use std::path::Path;
+ 
+-pub fn bind(path: &Path) -> UnixListener {
+-    UnixListener::bind(path).unwrap()
++pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
++    UnixListener::bind(path).inspect_err(|error| {
++        tracing::error!(%error, "failed to bind the socket");
++    })
+ }
+diff --git a/crates/daemon/src/main.rs b/crates/daemon/src/main.rs
+--- a/crates/daemon/src/main.rs
++++ b/crates/daemon/src/main.rs
+@@ -1,4 +1,4 @@
+ fn main() {
+-    let listener = socket::bind(&path());
++    let listener = socket::bind(&path()).expect("obelusd needs its socket");
+     serve(listener);
+ }
+diff --git a/crates/cli/src/connect.rs b/crates/cli/src/connect.rs
+--- a/crates/cli/src/connect.rs
++++ b/crates/cli/src/connect.rs
+@@ -1,3 +1,3 @@
+ pub fn connect(path: &Path) -> Client {
+-    Client::connect(path).unwrap()
++    Client::connect(path).expect("obelusd is not running")
+ }
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,4 @@
+ # obelus
+ 
+ A review queue for coding agents.
++obelusd now reports a socket it cannot bind.
