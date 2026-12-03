@@ -137,6 +137,7 @@ mod tests {
             read_backs.recv_timeout(PATIENCE).unwrap(),
             SessionSummary {
                 metadata: created,
+                diff_stat: None,
                 decision: None,
             }
         );
@@ -204,6 +205,7 @@ mod tests {
             notifications.recv_timeout(PATIENCE).unwrap(),
             SessionSummary {
                 metadata: delivered,
+                diff_stat: None,
                 decision: None,
             }
         );

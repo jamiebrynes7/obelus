@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use obelus_protocol::{
-    Decision, NewSession, Ruling, Session, SessionId, SessionMetadata, SessionSummary, Subject,
+    Decision, DiffStat, NewSession, Ruling, Session, SessionId, SessionMetadata, SessionSummary,
+    Subject,
 };
 
 mod decision_record;
@@ -17,7 +18,9 @@ mod staging;
 use crate::instance_lock::InstanceLock;
 use crate::owner_only_dir::create_owner_only_dir;
 use decision_record::DecisionRecord;
-use loading::{CorruptSession, ensure_snapshot_present, read_decision, read_session_metadata};
+use loading::{
+    CorruptSession, ensure_snapshot_present, read_decision, read_diff_stat, read_session_metadata,
+};
 use records::SessionRecord;
 use staging::{
     StagedFile, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
@@ -62,6 +65,7 @@ pub struct Store {
 
 struct IndexedSession {
     metadata: SessionMetadata,
+    diff_stat: Option<DiffStat>,
     decision: Option<Decision>,
 }
 
@@ -151,6 +155,7 @@ impl Store {
             ],
         )?;
         let indexed = IndexedSession {
+            diff_stat: DiffStat::of_snapshot(&metadata.filing.subject, &new_session.snapshot),
             metadata,
             decision: None,
         };
@@ -271,6 +276,7 @@ fn load_indexed_session(
     let metadata = read_session_metadata(session_dir, id)?;
     ensure_snapshot_present(session_dir, &metadata.filing.subject)?;
     Ok(IndexedSession {
+        diff_stat: read_diff_stat(session_dir, &metadata.filing.subject),
         metadata,
         decision: read_decision(session_dir)?,
     })
@@ -286,6 +292,7 @@ impl IndexedSession {
     fn summary(&self) -> SessionSummary {
         SessionSummary {
             metadata: self.metadata.clone(),
+            diff_stat: self.diff_stat,
             decision: self.decision.clone(),
         }
     }
@@ -498,6 +505,7 @@ mod tests {
         assert_ne!(older.id, newer.id);
         let pending = |metadata: SessionMetadata| SessionSummary {
             metadata,
+            diff_stat: None,
             decision: None,
         };
         assert_eq!(store.list(), [pending(newer), pending(older)]);
@@ -522,6 +530,57 @@ mod tests {
         assert_eq!(reopened.decision(&pending).unwrap(), None);
         assert_eq!(reopened.decision(&decided).unwrap(), Some(&decision));
         assert_eq!(reopened.get(&pending).unwrap().snapshot, MARKDOWN_SNAPSHOT);
+    }
+
+    #[test]
+    fn a_review_is_summarised_with_the_diff_stat_of_its_patch_and_keeps_it_across_a_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let review = store
+            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .unwrap();
+        let annotate = store
+            .create(annotate_session("Doc", "/repo"), at("2026-11-29T11:00:00Z"))
+            .unwrap();
+        drop(store);
+
+        let reopened = open_store(root.path());
+
+        assert_eq!(
+            review.diff_stat,
+            Some(DiffStat {
+                files: 1,
+                additions: 1,
+                deletions: 1,
+            })
+        );
+        assert_eq!(annotate.diff_stat, None);
+        assert_eq!(reopened.list(), [annotate, review]);
+    }
+
+    #[test]
+    fn a_review_whose_patch_cannot_be_read_is_still_listed_without_a_diff_stat() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let review = store
+            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .unwrap();
+        drop(store);
+        fs::write(
+            session_dir(root.path(), &review.metadata.id).join("snapshot.patch"),
+            [0xff, 0xfe, b'\n'],
+        )
+        .unwrap();
+
+        let reopened = open_store(root.path());
+
+        assert_eq!(
+            reopened.list(),
+            [SessionSummary {
+                diff_stat: None,
+                ..review
+            }]
+        );
     }
 
     #[test]

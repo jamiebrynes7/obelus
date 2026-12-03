@@ -3,14 +3,20 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 
 use crate::{
-    Annotation, Decision, Filing, LineRange, NewSession, Ruling, SessionId, SessionMetadata,
-    SessionSummary, Side, Subject, Title, Verdict,
+    Annotation, Decision, DiffStat, Filing, LineRange, NewSession, Ruling, SessionId,
+    SessionMetadata, SessionSummary, Side, Subject, Title, Verdict,
 };
 
 pub const MARKDOWN_SNAPSHOT: &str = "# Doc\n";
 
 pub const PATCH_SNAPSHOT: &str =
     "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+
+pub const PATCH_SNAPSHOT_DIFF_STAT: DiffStat = DiffStat {
+    files: 1,
+    additions: 1,
+    deletions: 1,
+};
 
 pub fn annotate_filing(title: &str, group: impl AsRef<Path>) -> Filing {
     let group = group.as_ref();
@@ -59,6 +65,10 @@ pub fn metadata(id: &str, created_at: &str, filing: Filing) -> SessionMetadata {
 
 pub fn summary(id: &str, created_at: &str, filing: Filing) -> SessionSummary {
     SessionSummary {
+        diff_stat: match filing.subject {
+            Subject::Annotate { .. } => None,
+            Subject::Review => Some(PATCH_SNAPSHOT_DIFF_STAT),
+        },
         metadata: metadata(id, created_at, filing),
         decision: None,
     }
