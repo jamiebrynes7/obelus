@@ -10,6 +10,7 @@ mod marker_selection;
 mod notice;
 mod recorded_decision;
 mod session_header;
+mod session_labels;
 mod shown_content;
 mod sidebar;
 mod status;

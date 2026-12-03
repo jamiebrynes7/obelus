@@ -12,6 +12,8 @@ use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
 use crate::ui::QueueWindow;
 
+const BODY_FONT_SIZE: gpui_kit::Pixels = px(14.);
+
 struct ObelusApp {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
@@ -58,6 +60,7 @@ pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
 fn match_theme_to_appearance(window: &mut Window, cx: &mut App) {
     let mode = cx.global::<ObelusApp>().appearance.theme_mode();
     Theme::change(mode, Some(window), cx);
+    Theme::update(cx, |theme| theme.font_size = BODY_FONT_SIZE);
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {

@@ -32,7 +32,7 @@ pub fn content_pane(
         .min_h_0()
         .w_full();
     match open_session {
-        OpenSession::Nothing => pane.overflow_y_scroll().child(notice::notice(
+        OpenSession::Nothing => pane.child(notice::centred_notice(
             "no-open-session",
             "Select a session to read it",
             cx,

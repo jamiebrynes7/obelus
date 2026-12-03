@@ -9,10 +9,12 @@ use gpui_kit::{
     ParentElement, Pixels, Render, Role, SharedString, Styled, TestSupportExt, Window, div,
     prelude::*, px,
 };
+use jiff::Timestamp;
 use obelus_protocol::{SessionId, SessionSummary};
 
 use crate::daemon::Connection;
 use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
+use crate::ui::session_labels::{age, kind_and_size};
 use crate::ui::verdict::{verdict_color, verdict_label};
 use crate::ui::{QueueWindow, notice, status};
 
@@ -135,6 +137,7 @@ fn pending_sessions(
     if !queue.has_pending() {
         return notice::notice("empty-queue", "No sessions waiting", cx);
     }
+    let now = Timestamp::now();
     div()
         .flex()
         .flex_col()
@@ -144,7 +147,7 @@ fn pending_sessions(
             queue
                 .pending_groups()
                 .into_iter()
-                .map(|group| session_group(&group, open_id, cx)),
+                .map(|group| session_group(&group, open_id, now, cx)),
         )
         .into_any_element()
 }
@@ -152,6 +155,7 @@ fn pending_sessions(
 fn session_group(
     group: &SessionGroup<'_>,
     open_id: Option<&SessionId>,
+    now: Timestamp,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let path = SharedString::from(group.group.display().to_string());
@@ -174,7 +178,7 @@ fn session_group(
             group
                 .newest_first
                 .iter()
-                .map(|session| session_row(session, None, open_id, cx)),
+                .map(|session| pending_row(session, open_id, now, cx)),
         )
 }
 
@@ -270,6 +274,32 @@ fn done_sessions(
         .into_any_element()
 }
 
+fn pending_row(
+    session: &SessionSummary,
+    open_id: Option<&SessionId>,
+    now: Timestamp,
+    cx: &Context<QueueWindow>,
+) -> impl IntoElement + use<> {
+    let muted = cx.theme().muted_foreground;
+    let detail = div()
+        .text_xs()
+        .text_color(muted)
+        .truncate()
+        .child(kind_and_size(session));
+    let age = div()
+        .flex_none()
+        .text_xs()
+        .text_color(muted)
+        .child(age(session.metadata.created_at, now));
+    session_row(
+        session,
+        Some(age.into_any_element()),
+        detail.into_any_element(),
+        open_id,
+        cx,
+    )
+}
+
 fn done_row(
     decided: &DecidedSession<'_>,
     open_id: Option<&SessionId>,
@@ -282,7 +312,8 @@ fn done_row(
         .child(verdict_label(verdict));
     session_row(
         decided.session,
-        Some(detail.into_any_element()),
+        None,
+        detail.into_any_element(),
         open_id,
         cx,
     )
@@ -290,7 +321,8 @@ fn done_row(
 
 fn session_row(
     session: &SessionSummary,
-    detail: Option<AnyElement>,
+    beside_title: Option<AnyElement>,
+    detail: AnyElement,
     open_id: Option<&SessionId>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
@@ -302,6 +334,8 @@ fn session_row(
         .role(Role::ListItem)
         .test_support()
         .aria_label(title.clone())
+        .flex()
+        .flex_col()
         .px_2()
         .py_1()
         .rounded_md()
@@ -313,8 +347,16 @@ fn session_row(
                 .text_color(theme.sidebar_accent_foreground)
         })
         .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)))
-        .child(title)
-        .children(detail)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().flex_1().min_w_0().truncate().child(title))
+                .children(beside_title),
+        )
+        .child(detail)
 }
 
 fn group_name(group: &Path) -> SharedString {

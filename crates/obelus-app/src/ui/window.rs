@@ -1,10 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
+use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
-    Pixels, Render, Styled, Subscription, Window, div, px,
+    Pixels, Render, Styled, Subscription, Task, Window, div, px,
 };
 use obelus_protocol::{SessionId, Verdict};
 
@@ -22,6 +23,7 @@ use crate::ui::sidebar::{SidebarView, SidebarWidth};
 use crate::ui::{content, sidebar};
 
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
+const SIDEBAR_AGE_REFRESH: Duration = Duration::from_secs(60);
 
 pub struct QueueWindow {
     link: Entity<Link>,
@@ -38,6 +40,7 @@ pub struct QueueWindow {
     annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
+    _rerender_as_sidebar_ages_pass: Task<()>,
 }
 
 impl QueueWindow {
@@ -54,6 +57,14 @@ impl QueueWindow {
             this.follow_open_session_out_of_pending(cx);
             this.close_open_session_once_pruned(cx);
             cx.notify();
+        });
+        let rerender_as_sidebar_ages_pass = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SIDEBAR_AGE_REFRESH).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
         });
         let pending_order = PendingOrder::of(queue.read(cx));
         let decided_ids = decided_ids(queue.read(cx));
@@ -72,6 +83,7 @@ impl QueueWindow {
             annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
+            _rerender_as_sidebar_ages_pass: rerender_as_sidebar_ages_pass,
         }
     }
 

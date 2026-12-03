@@ -1,4 +1,4 @@
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::{ActiveTheme, Colorize};
 use gpui_kit::{App, Hsla};
 use obelus_protocol::Verdict;
 
@@ -22,7 +22,8 @@ pub fn verdict_color(verdict: Verdict, cx: &App) -> Hsla {
     let theme = cx.theme();
     match verdict {
         Verdict::Approved => theme.success,
-        Verdict::ChangesRequested => theme.warning,
+        Verdict::ChangesRequested if theme.is_dark() => theme.warning,
+        Verdict::ChangesRequested => theme.warning.darken(0.35),
         Verdict::Dismissed => theme.muted_foreground,
     }
 }

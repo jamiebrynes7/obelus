@@ -8,13 +8,14 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
     Styled, TestSupportExt, div, prelude::*,
 };
-use obelus_protocol::{SessionSummary, Subject, Verdict};
+use obelus_protocol::{SessionSummary, Verdict};
 
 use crate::ui::QueueWindow;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Submission};
 use crate::ui::diff;
 use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
+use crate::ui::session_labels::kind_label;
 use crate::ui::verdict::verdict_action;
 
 pub fn session_header(
@@ -125,13 +126,6 @@ fn identity(session: &SessionSummary, cx: &Context<QueueWindow>) -> impl IntoEle
                         .child(kind),
                 ),
         )
-}
-
-fn kind_label(subject: &Subject) -> &'static str {
-    match subject {
-        Subject::Annotate { .. } => "Annotate",
-        Subject::Review => "Review",
-    }
 }
 
 fn decision_actions(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> AnyElement {
