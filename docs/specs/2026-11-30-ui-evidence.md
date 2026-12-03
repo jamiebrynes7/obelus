@@ -30,10 +30,11 @@ outside the repo, on 2026-11-30:
   `HeadlessAppContext::with_platform(text_system, Arc::new(()), current_headless_renderer)`,
   followed by `allow_parking()`. Readiness is reached by polling `run_until_parked` plus
   `render_frame` until a condition holds, the same pattern as `tests/queue_window.rs`.
-- Output uses scale factor 2.0, light appearance and a simulated clock. The window size comes
-  from the app's own `WindowOptions` (960×640, so 1920×1280 PNGs). Renders were byte-identical
-  across runs on one machine. They use system fonts, so they will drift across macOS versions;
-  that is acceptable because nothing compares them.
+- Output uses scale factor 2.0, light appearance (or dark, with `--appearance dark`) and a
+  simulated clock. The window size comes from the app's own `WindowOptions` (960×640, so
+  1920×1280 PNGs). Renders were byte-identical across runs on one machine. They use system
+  fonts, so they will drift across macOS versions; that is acceptable because nothing compares
+  them.
 - The render covers gpui content only. There is no native title bar or traffic lights.
 - gpui-kit's `TestWindowExt` drives the UI by element id: `click`, `scroll`, `hover`, `press`,
   `input`, `drag_to`, and others. It finds only elements that carry `.role(...)` or

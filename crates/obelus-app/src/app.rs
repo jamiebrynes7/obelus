@@ -1,9 +1,11 @@
 use anyhow::anyhow;
+use gpui_kit::component::Theme;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, WindowBounds,
-    WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Window,
+    WindowBounds, WindowOptions, px, size,
 };
 
+use crate::appearance::AppearanceSource;
 use crate::config::Config;
 use crate::daemon::Link;
 use crate::dock::{self, AppKitDock};
@@ -14,6 +16,7 @@ struct ObelusApp {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
     window: Option<AnyWindowHandle>,
+    appearance: AppearanceSource,
     dock_follows_pending_count: Option<Subscription>,
 }
 
@@ -21,6 +24,7 @@ impl Global for ObelusApp {}
 
 pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
+    let appearance = AppearanceSource::for_config(config.appearance)?;
     let queue = cx.new(|_| SessionQueue::default());
     let link = Link::follow(
         config.home.socket(),
@@ -32,6 +36,7 @@ pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
         link,
         queue,
         window: None,
+        appearance,
         dock_follows_pending_count: None,
     });
     show_queue_window(cx)
@@ -48,6 +53,11 @@ pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
     let following = dock::follow_pending_count(&queue, dock, cx);
     cx.global_mut::<ObelusApp>().dock_follows_pending_count = Some(following);
     Ok(())
+}
+
+fn match_theme_to_appearance(window: &mut Window, cx: &mut App) {
+    let mode = cx.global::<ObelusApp>().appearance.theme_mode();
+    Theme::change(mode, Some(window), cx);
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
@@ -68,7 +78,11 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
         ))),
         ..WindowOptions::default()
     };
-    let (window, _) = gpui_kit::open_window(options, cx, |_, cx| {
+    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
+        match_theme_to_appearance(window, cx);
+        window
+            .observe_window_appearance(match_theme_to_appearance)
+            .detach();
         cx.new(|cx| QueueWindow::new(link, queue, cx))
     })?;
     cx.global_mut::<ObelusApp>().window = Some(window);

@@ -16,8 +16,8 @@ gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features =
 jiff = { version = "1.0.3", features = ["serde"] }
 markdown = "1.0.0"
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAppearance", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
 obelus-app = { path = "crates/obelus-app" }
 obelus-client = { path = "crates/obelus-client" }
 obelus-protocol = { path = "crates/obelus-protocol" }
