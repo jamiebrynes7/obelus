@@ -1,5 +1,5 @@
 use anyhow::anyhow;
-use gpui_kit::component::Theme;
+use gpui_kit::component::{Colorize, Theme};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Window,
     WindowBounds, WindowOptions, px, size,
@@ -60,7 +60,26 @@ pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
 fn match_theme_to_appearance(window: &mut Window, cx: &mut App) {
     let mode = cx.global::<ObelusApp>().appearance.theme_mode();
     Theme::change(mode, Some(window), cx);
-    Theme::update(cx, |theme| theme.font_size = BODY_FONT_SIZE);
+    Theme::update(cx, |theme| {
+        theme.font_size = BODY_FONT_SIZE;
+        fill_success_and_danger_buttons_in_light_mode(theme);
+    });
+}
+
+fn fill_success_and_danger_buttons_in_light_mode(theme: &mut Theme) {
+    if theme.is_dark() {
+        return;
+    }
+    let success = theme.success.darken(0.35);
+    theme.button_success = success;
+    theme.button_success_hover = success.darken(0.15);
+    theme.button_success_active = success.darken(0.3);
+    theme.button_success_foreground = theme.success_foreground;
+    let danger = theme.danger.darken(0.2);
+    theme.button_danger = danger;
+    theme.button_danger_hover = danger.darken(0.15);
+    theme.button_danger_active = danger.darken(0.3);
+    theme.button_danger_foreground = theme.danger_foreground;
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {

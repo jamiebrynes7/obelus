@@ -132,14 +132,24 @@ impl QueueWindow {
         }
     }
 
-    pub fn decide(&mut self, verdict: Verdict, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stage_verdict(&mut self, verdict: Verdict, cx: &mut Context<Self>) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        if let Some(draft) = self.decision_drafts.get_mut(&id) {
+            draft.stage_verdict(verdict);
+            cx.notify();
+        }
+    }
+
+    pub fn decide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
         let Some(draft) = self.decision_drafts.get_mut(&id) else {
             return;
         };
-        let ruling = match draft.begin_sending(verdict, cx) {
+        let ruling = match draft.begin_sending(cx) {
             Ok(ruling) => ruling,
             Err(Unsendable::AlreadySent) => return,
             Err(Unsendable::UnsavedAnnotation(unsaved)) => {

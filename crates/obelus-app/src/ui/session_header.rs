@@ -16,7 +16,9 @@ use crate::ui::decision_draft::{DecisionDraft, Submission};
 use crate::ui::diff;
 use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
 use crate::ui::session_labels::kind_label;
-use crate::ui::verdict::verdict_action;
+use crate::ui::verdict::{
+    solid_verdict_button_divider, verdict_action, verdict_button_is_filled, verdict_button_variant,
+};
 
 pub fn session_header(
     session: &SessionSummary,
@@ -59,7 +61,7 @@ pub fn session_header(
                         .flex()
                         .flex_shrink_0()
                         .items_center()
-                        .gap_2()
+                        .gap_3()
                         .children(diff_mode.map(|shown| diff::mode_toggle(shown, cx)))
                         .children(actions),
                 ),
@@ -134,9 +136,9 @@ fn decision_actions(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> AnyElem
         .test_support()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_3()
         .child(comment_toggle(draft, cx))
-        .child(verdict_menu(!draft.is_editable(), cx))
+        .child(verdict_menu(draft, cx))
         .into_any_element()
 }
 
@@ -159,34 +161,40 @@ fn comment_toggle(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> Button {
         )
 }
 
-fn verdict_menu(locked: bool, cx: &Context<QueueWindow>) -> DropdownButton {
+fn verdict_menu(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> DropdownButton {
     let queue_window = cx.entity().downgrade();
+    let staged = draft.staged_verdict();
     DropdownButton::new("verdicts")
         .button(
-            Button::new("approve")
-                .label(verdict_action(Verdict::Approved))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.decide(Verdict::Approved, window, cx)
-                })),
+            Button::new("decide")
+                .px_3()
+                .label(verdict_action(staged))
+                .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx))),
         )
-        .primary()
+        .with_variant(verdict_button_variant(staged))
         .small()
-        .disabled(locked)
-        .menu_accessibility_label("Other verdicts")
+        .when(verdict_button_is_filled(staged), |split| split.gap_px())
+        .when_some(solid_verdict_button_divider(staged, cx), |split, divider| {
+            split.rounded(cx.theme().radius).bg(divider)
+        })
+        .disabled(!draft.is_editable())
+        .menu_accessibility_label("Choose a verdict")
         .dropdown_menu(move |menu, _, _| {
-            [Verdict::ChangesRequested, Verdict::Dismissed]
+            [Verdict::Approved, Verdict::ChangesRequested, Verdict::Dismissed]
                 .into_iter()
                 .fold(menu, |menu, verdict| {
                     let queue_window = queue_window.clone();
-                    menu.item(PopupMenuItem::new(verdict_action(verdict)).on_click(
-                        move |_, window, cx| {
-                            if let Err(error) = queue_window
-                                .update(cx, |this, cx| this.decide(verdict, window, cx))
-                            {
-                                tracing::warn!(%error, "a verdict was chosen after its window closed");
-                            }
-                        },
-                    ))
+                    menu.item(
+                        PopupMenuItem::new(verdict_action(verdict))
+                            .checked(verdict == staged)
+                            .on_click(move |_, _, cx| {
+                                if let Err(error) = queue_window
+                                    .update(cx, |this, cx| this.stage_verdict(verdict, cx))
+                                {
+                                    tracing::warn!(%error, "a verdict was staged after its window closed");
+                                }
+                            }),
+                    )
                 })
         })
 }
