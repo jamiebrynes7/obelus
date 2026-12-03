@@ -239,7 +239,7 @@ fn no_line_keeps_the_marker_lane() -> DiffLinePosition {
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 struct AnnotationCard {
-    description: SharedString,
+    location: SharedString,
     comment: Entity<TextareaState>,
     is_saved: bool,
     can_save: bool,
@@ -312,15 +312,15 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .collect();
     let cards: HashMap<ElementId, (SharedString, String)> = placed
         .into_iter()
-        .map(|(id, anchor, comment)| (id, (anchor.description(), comment)))
+        .map(|(id, anchor, comment)| (id, (anchor.location(), comment)))
         .collect();
     let diff =
         review
             .view()
             .annotations(annotations)
             .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-                Some((description, comment)) => {
-                    recorded_annotation(annotation.id().clone(), description.clone(), comment, cx)
+                Some((location, comment)) => {
+                    recorded_annotation(annotation.id().clone(), location.clone(), comment, cx)
                 }
                 None => div().into_any_element(),
             });
@@ -367,7 +367,7 @@ fn drafted_diff(
                 (
                     annotation.id.clone(),
                     AnnotationCard {
-                        description: annotation.anchor.description(),
+                        location: annotation.anchor.location(),
                         comment: annotation.comment.clone(),
                         is_saved: annotation.is_saved(),
                         can_save: annotation.can_save(cx),
@@ -532,7 +532,7 @@ fn unsaved_card(card: &AnnotationCard, editable: bool, cx: &App) -> AnyElement {
                 .child(
                     div()
                         .text_color(theme.muted_foreground)
-                        .child(card.description.clone()),
+                        .child(card.location.clone()),
                 )
                 .child(
                     div()
@@ -549,7 +549,7 @@ fn unsaved_card(card: &AnnotationCard, editable: bool, cx: &App) -> AnyElement {
         .child(
             div().id("annotation-comment").test_support().child(
                 Textarea::new(&card.comment)
-                    .aria_label(card.description.clone())
+                    .aria_label(card.location.clone())
                     .disabled(!editable),
             ),
         )
@@ -601,7 +601,7 @@ fn saved_card(card: &AnnotationCard, editable: bool, cx: &App) -> AnyElement {
         );
     finished_annotation(
         "saved-comment",
-        card.description.clone(),
+        card.location.clone(),
         card.comment.read(cx).value().as_ref(),
         Some(actions.into_any_element()),
         cx,

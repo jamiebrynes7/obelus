@@ -54,16 +54,16 @@ pub fn recorded_comment(decision: &Decision) -> Option<AnyElement> {
 
 pub fn recorded_annotation(
     id: impl Into<ElementId>,
-    description: SharedString,
+    location: SharedString,
     comment: &str,
     cx: &App,
 ) -> AnyElement {
-    finished_annotation(id, description, comment, None, cx)
+    finished_annotation(id, location, comment, None, cx)
 }
 
 pub fn finished_annotation(
     id: impl Into<ElementId>,
-    description: SharedString,
+    location: SharedString,
     comment: &str,
     actions: Option<AnyElement>,
     cx: &App,
@@ -95,7 +95,7 @@ pub fn finished_annotation(
                         .min_w_0()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(description),
+                        .child(location),
                 )
                 .children(actions),
         )

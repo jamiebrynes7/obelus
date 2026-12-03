@@ -174,11 +174,7 @@ impl QueueWindow {
     }
 
     fn annotate_selections_of_the_open_diff(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let OpenSession::Showing {
-            content: ShownContent::Diff(review),
-            ..
-        } = &self.open_session
-        else {
+        let Some(review) = self.shown_diff() else {
             self.annotating_selections_of = None;
             return;
         };
@@ -252,21 +248,30 @@ impl QueueWindow {
 
     fn shown_diff(&self) -> Option<&ReviewDiff> {
         match &self.open_session {
-            OpenSession::Showing {
-                content: ShownContent::Diff(review),
-                ..
-            } => Some(review),
+            OpenSession::Showing { content, .. } => content.shown_diff(),
             _ => None,
         }
     }
 
     fn shown_diff_mut(&mut self) -> Option<&mut ReviewDiff> {
         match &mut self.open_session {
-            OpenSession::Showing {
-                content: ShownContent::Diff(review),
-                ..
-            } => Some(review),
+            OpenSession::Showing { content, .. } => content.shown_diff_mut(),
             _ => None,
+        }
+    }
+
+    pub fn toggle_review_description(&mut self, cx: &mut Context<Self>) {
+        if let OpenSession::Showing {
+            content:
+                ShownContent::Review {
+                    description: Some(description),
+                    ..
+                },
+            ..
+        } = &mut self.open_session
+        {
+            description.collapsed = !description.collapsed;
+            cx.notify();
         }
     }
 
@@ -287,11 +292,7 @@ impl QueueWindow {
 
     pub fn show_diffs_as(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.diff_mode = mode;
-        if let OpenSession::Showing {
-            content: ShownContent::Diff(review),
-            ..
-        } = &self.open_session
-        {
+        if let Some(review) = self.shown_diff() {
             review.show_as(mode, cx);
         }
         cx.notify();
@@ -544,8 +545,7 @@ impl Render for QueueWindow {
             let sidebar_toggle = sidebar::sidebar_toggle(sidebar_hidden, cx);
             match shown_session {
                 Some((session, content)) => {
-                    let diff_mode =
-                        matches!(content, ShownContent::Diff(_)).then_some(self.diff_mode);
+                    let diff_mode = content.shown_diff().is_some().then_some(self.diff_mode);
                     session_header(
                         session,
                         sidebar_toggle,

@@ -5,13 +5,25 @@ use crate::content::{MarkdownDoc, SessionContent};
 use crate::ui::diff::ReviewDiff;
 
 pub enum ShownContent<Diff = ReviewDiff> {
-    Markdown(MarkdownDoc),
+    Annotate(MarkdownDoc),
+    Review {
+        description: Option<ReviewDescription>,
+        patch: ShownPatch<Diff>,
+    },
+}
+
+pub enum ShownPatch<Diff> {
     Diff(Diff),
-    EmptyPatch,
-    UnparsedPatch {
+    Empty,
+    Unparsed {
         source: SharedString,
         error: SharedString,
     },
+}
+
+pub struct ReviewDescription {
+    pub text: SharedString,
+    pub collapsed: bool,
 }
 
 pub type ParsedContent = ShownContent<Vec<DiffFile>>;
@@ -19,13 +31,19 @@ pub type ParsedContent = ShownContent<Vec<DiffFile>>;
 impl ParsedContent {
     pub fn parse(content: SessionContent) -> Self {
         match content {
-            SessionContent::Annotate(doc) => Self::Markdown(doc),
-            SessionContent::Review { patch } => match DiffFile::parse(&patch) {
-                Ok(files) if files.is_empty() => Self::EmptyPatch,
-                Ok(files) => Self::Diff(files),
-                Err(error) => Self::UnparsedPatch {
-                    error: error.to_string().into(),
-                    source: patch.into(),
+            SessionContent::Annotate(doc) => Self::Annotate(doc),
+            SessionContent::Review { patch, description } => Self::Review {
+                description: description.map(|text| ReviewDescription {
+                    text: text.into(),
+                    collapsed: false,
+                }),
+                patch: match DiffFile::parse(&patch) {
+                    Ok(files) if files.is_empty() => ShownPatch::Empty,
+                    Ok(files) => ShownPatch::Diff(files),
+                    Err(error) => ShownPatch::Unparsed {
+                        error: error.to_string().into(),
+                        source: patch.into(),
+                    },
                 },
             },
         }
@@ -33,10 +51,41 @@ impl ParsedContent {
 
     pub fn show(self, diff_mode: DiffMode, cx: &mut App) -> ShownContent {
         match self {
-            Self::Markdown(doc) => ShownContent::Markdown(doc),
-            Self::Diff(files) => ShownContent::Diff(ReviewDiff::new(files, diff_mode, cx)),
-            Self::EmptyPatch => ShownContent::EmptyPatch,
-            Self::UnparsedPatch { source, error } => ShownContent::UnparsedPatch { source, error },
+            Self::Annotate(doc) => ShownContent::Annotate(doc),
+            Self::Review { description, patch } => ShownContent::Review {
+                description,
+                patch: match patch {
+                    ShownPatch::Diff(files) => {
+                        ShownPatch::Diff(ReviewDiff::new(files, diff_mode, cx))
+                    }
+                    ShownPatch::Empty => ShownPatch::Empty,
+                    ShownPatch::Unparsed { source, error } => {
+                        ShownPatch::Unparsed { source, error }
+                    }
+                },
+            },
+        }
+    }
+}
+
+impl<Diff> ShownContent<Diff> {
+    pub fn shown_diff(&self) -> Option<&Diff> {
+        match self {
+            Self::Review {
+                patch: ShownPatch::Diff(diff),
+                ..
+            } => Some(diff),
+            _ => None,
+        }
+    }
+
+    pub fn shown_diff_mut(&mut self) -> Option<&mut Diff> {
+        match self {
+            Self::Review {
+                patch: ShownPatch::Diff(diff),
+                ..
+            } => Some(diff),
+            _ => None,
         }
     }
 }
@@ -65,9 +114,15 @@ mod tests {
             gpui_kit::init(cx);
             let review = SessionContent::Review {
                 patch: patch.to_owned(),
+                description: None,
             };
-            match ParsedContent::parse(review).show(DiffMode::default(), cx) {
-                ShownContent::Diff(review) => Outline::Files(
+            let ShownContent::Review { patch, .. } =
+                ParsedContent::parse(review).show(DiffMode::default(), cx)
+            else {
+                panic!("a review session was shown as a doc");
+            };
+            match patch {
+                ShownPatch::Diff(review) => Outline::Files(
                     review
                         .state()
                         .read(cx)
@@ -83,14 +138,26 @@ mod tests {
                         })
                         .collect(),
                 ),
-                ShownContent::EmptyPatch => Outline::Empty,
-                ShownContent::UnparsedPatch { source, error } => Outline::Unparsed {
+                ShownPatch::Empty => Outline::Empty,
+                ShownPatch::Unparsed { source, error } => Outline::Unparsed {
                     source: source.to_string(),
                     error: error.to_string(),
                 },
-                ShownContent::Markdown(_) => panic!("a review session was shown as a doc"),
             }
         })
+    }
+
+    fn description_of(description: Option<&str>) -> Option<(String, bool)> {
+        let review = SessionContent::Review {
+            patch: TWO_FILES.to_owned(),
+            description: description.map(str::to_owned),
+        };
+        match ParsedContent::parse(review) {
+            ShownContent::Review { description, .. } => {
+                description.map(|description| (description.text.to_string(), description.collapsed))
+            }
+            ShownContent::Annotate(_) => panic!("a review session was shown as a doc"),
+        }
     }
 
     fn files(outline: Outline) -> Vec<FileOutline> {
@@ -107,6 +174,19 @@ mod tests {
             Outline::Files(files) => panic!("the patch parsed into {} files", files.len()),
             Outline::Empty => panic!("the patch was empty"),
         }
+    }
+
+    #[test]
+    fn a_review_description_is_shown_expanded_when_the_review_opens() {
+        assert_eq!(
+            description_of(Some("Start with `queue.rs`.\n")),
+            Some(("Start with `queue.rs`.\n".to_owned(), false))
+        );
+    }
+
+    #[test]
+    fn a_review_without_a_description_shows_none() {
+        assert_eq!(description_of(None), None);
     }
 
     #[gpui_kit::test]
