@@ -15,6 +15,10 @@ assert info["CFBundleExecutable"] == "obelus-app", info["CFBundleExecutable"]
 executable = os.path.join(contents, "MacOS", info["CFBundleExecutable"])
 assert os.access(executable, os.X_OK), f"bundle executable missing: {executable}"
 
+icon = os.path.join(contents, "Resources", info["CFBundleIconFile"])
+with open(icon, "rb") as handle:
+    assert handle.read(4) == b"icns", f"bundle icon is not an icns file: {icon}"
+
 daemon = os.path.join(contents, "MacOS", "obelusd")
 assert os.access(daemon, os.X_OK), f"obelusd missing from the bundle: {daemon}"
 
