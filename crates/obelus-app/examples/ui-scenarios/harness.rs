@@ -62,6 +62,10 @@ impl Harness {
         self.daemon.stop();
     }
 
+    pub fn advance_clock(&mut self, by: Duration) {
+        self.cx.advance_clock(by);
+    }
+
     pub fn update_window<R>(
         &mut self,
         update: impl FnOnce(&mut Window, &mut App) -> R,
