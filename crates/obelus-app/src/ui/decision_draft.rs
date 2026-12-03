@@ -6,7 +6,7 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, LineAnchor};
 
 const COMMENT_ROWS: usize = 3;
-const ANNOTATION_ROWS: usize = 2;
+const ANNOTATION_ROWS: usize = 3;
 
 pub struct DecisionDraft {
     overall_comment: Entity<TextareaState>,
