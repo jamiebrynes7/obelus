@@ -24,5 +24,6 @@ pub fn annotate(title: String, file: &Path) -> Result<Filed, Failure> {
             subject: Subject::Annotate { path },
         },
         snapshot,
+        description: None,
     })
 }

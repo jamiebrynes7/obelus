@@ -154,6 +154,7 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
         NewSession {
             filing: annotate_filing("Plan", "/repos/alpha"),
             snapshot: PLAN.to_owned(),
+            description: None,
         },
     );
     decide(
@@ -209,6 +210,7 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
         NewSession {
             filing: review_filing("Socket errors", "/repos/beta"),
             snapshot: SOCKET_PATCH.to_owned(),
+            description: None,
         },
     );
     decide(
@@ -281,6 +283,7 @@ fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut Te
         NewSession {
             filing: review_filing("Retries", "/repos/beta"),
             snapshot: WIDE_CONTEXT_PATCH.to_owned(),
+            description: None,
         },
     );
     decide(

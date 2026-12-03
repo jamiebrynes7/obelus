@@ -121,6 +121,8 @@ pub struct NewSession {
     #[serde(flatten)]
     pub filing: Filing,
     pub snapshot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +154,8 @@ pub struct Session {
     #[serde(flatten)]
     pub summary: SessionSummary,
     pub snapshot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 #[cfg(test)]

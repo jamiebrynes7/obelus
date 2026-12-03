@@ -96,6 +96,7 @@ fn answer(
             let session = Session {
                 summary,
                 snapshot: MARKDOWN_SNAPSHOT.to_owned(),
+                description: None,
             };
             connection.reply(&Response::Session { session });
         }

@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use obelus_protocol::{Filing, NewSession, Subject};
 
@@ -16,8 +16,13 @@ pub enum PatchSource {
     Stdin,
 }
 
-pub fn review(title: String, source: PatchSource) -> Result<Filed, Failure> {
+pub fn review(
+    title: String,
+    source: PatchSource,
+    description_file: Option<&Path>,
+) -> Result<Filed, Failure> {
     let title = parse_title(title)?;
+    let description = description_file.map(read_description).transpose()?;
     let group = caller_group()?;
     let snapshot = read_patch(source)?;
     if snapshot.trim().is_empty() {
@@ -31,7 +36,24 @@ pub fn review(title: String, source: PatchSource) -> Result<Filed, Failure> {
             subject: Subject::Review,
         },
         snapshot,
+        description,
     })
+}
+
+fn read_description(path: &Path) -> Result<String, Failure> {
+    let description = fs::read_to_string(path).map_err(|error| {
+        Failure::Usage(format!(
+            "--description-file: failed to read {}: {error}",
+            path.display()
+        ))
+    })?;
+    if description.trim().is_empty() {
+        return Err(Failure::Usage(format!(
+            "--description-file: {} is blank",
+            path.display()
+        )));
+    }
+    Ok(description)
 }
 
 fn read_patch(source: PatchSource) -> Result<String, Failure> {

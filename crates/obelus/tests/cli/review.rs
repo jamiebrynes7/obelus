@@ -433,3 +433,116 @@ fn a_blank_title_exits_1_and_files_nothing() {
 
     assert_exits_1_filing_nothing(&daemon, &output, "--title");
 }
+
+#[test]
+fn a_description_file_is_filed_with_the_review() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    fs::write(workdir.path().join("change.patch"), PATCH).unwrap();
+    fs::write(
+        workdir.path().join("description.md"),
+        "# Why\n\nStart with `a.txt`.\n",
+    )
+    .unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &[
+            "review",
+            "--title",
+            "Described",
+            "--patch",
+            "change.patch",
+            "--description-file",
+            "description.md",
+        ],
+    );
+
+    assert_eq!(filed_patch(&daemon, &output), PATCH);
+    let [summary] = daemon.list().try_into().unwrap();
+    assert_eq!(
+        daemon
+            .client()
+            .get(summary.metadata.id)
+            .unwrap()
+            .description
+            .as_deref(),
+        Some("# Why\n\nStart with `a.txt`.\n")
+    );
+}
+
+#[test]
+fn a_review_filed_without_a_description_file_has_no_description() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+
+    let output = obelus_with_stdin(
+        daemon.root(),
+        workdir.path(),
+        &["review", "--title", "Piped", "--patch", "-"],
+        PATCH,
+    );
+
+    assert_eq!(filed_patch(&daemon, &output), PATCH);
+    let [summary] = daemon.list().try_into().unwrap();
+    assert_eq!(
+        daemon
+            .client()
+            .get(summary.metadata.id)
+            .unwrap()
+            .description,
+        None
+    );
+}
+
+#[test]
+fn a_missing_description_file_exits_1_naming_it() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    fs::write(workdir.path().join("change.patch"), PATCH).unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &[
+            "review",
+            "--title",
+            "Diff",
+            "--patch",
+            "change.patch",
+            "--description-file",
+            "missing.md",
+        ],
+    );
+
+    assert_exits_1_filing_nothing(
+        &daemon,
+        &output,
+        "--description-file: failed to read missing.md",
+    );
+}
+
+#[test]
+fn a_blank_description_file_exits_1_and_files_nothing() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    fs::write(workdir.path().join("change.patch"), PATCH).unwrap();
+    fs::write(workdir.path().join("blank.md"), " \n\n").unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &[
+            "review",
+            "--title",
+            "Diff",
+            "--patch",
+            "change.patch",
+            "--description-file",
+            "blank.md",
+        ],
+    );
+
+    assert_exits_1_filing_nothing(&daemon, &output, "--description-file: blank.md is blank");
+}

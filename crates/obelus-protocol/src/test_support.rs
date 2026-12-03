@@ -33,6 +33,7 @@ pub fn annotate_session(title: &str, group: impl AsRef<Path>) -> NewSession {
     NewSession {
         filing: annotate_filing(title, group),
         snapshot: MARKDOWN_SNAPSHOT.to_owned(),
+        description: None,
     }
 }
 
@@ -48,6 +49,7 @@ pub fn review_session(title: &str, group: impl AsRef<Path>) -> NewSession {
     NewSession {
         filing: review_filing(title, group),
         snapshot: PATCH_SNAPSHOT.to_owned(),
+        description: None,
     }
 }
 

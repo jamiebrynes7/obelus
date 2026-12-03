@@ -137,6 +137,33 @@ fn an_empty_or_blank_title_exits_1_and_files_nothing() {
 }
 
 #[test]
+fn a_description_file_is_for_reviews_only() {
+    let daemon = TestDaemon::start();
+    let workdir = workdir_with_doc();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &[
+            "annotate",
+            "--title",
+            "Spec",
+            "--description-file",
+            "doc.md",
+            "doc.md",
+        ],
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("--description-file"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(daemon.list(), []);
+}
+
+#[test]
 fn an_absent_title_exits_1_and_files_nothing() {
     let daemon = TestDaemon::start();
     let workdir = workdir_with_doc();

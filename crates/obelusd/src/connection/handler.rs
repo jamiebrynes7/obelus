@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use obelus_protocol::{ErrorCode, Event, Request, Response, SessionSummary};
+use obelus_protocol::{ErrorCode, Event, NewSession, Request, Response, SessionSummary, Subject};
 use tokio::sync::broadcast;
 use tokio::task::JoinError;
 
@@ -8,7 +8,7 @@ use crate::queue::Queue;
 use crate::store::StoreError;
 
 pub enum Reply {
-    Once(Response),
+    Once(Box<Response>),
     Stream {
         sessions: Vec<SessionSummary>,
         events: broadcast::Receiver<Event>,
@@ -18,6 +18,12 @@ pub enum Reply {
 pub async fn handle(request: Request, queue: &Arc<Queue>) -> Result<Reply, JoinError> {
     let response = match request {
         Request::Create(new_session) => {
+            if let Some(reason) = unfileable_description(&new_session) {
+                return Ok(Reply::Once(Box::new(Response::Error {
+                    code: ErrorCode::MalformedRequest,
+                    message: format!("malformed request: {reason}"),
+                })));
+            }
             match off_the_runtime(queue, move |queue| queue.create(new_session)).await? {
                 Ok(metadata) => Response::Created { id: metadata.id },
                 Err(error) => failure("failed to store session", error),
@@ -62,7 +68,18 @@ pub async fn handle(request: Request, queue: &Arc<Queue>) -> Result<Reply, JoinE
             return Ok(Reply::Stream { sessions, events });
         }
     };
-    Ok(Reply::Once(response))
+    Ok(Reply::Once(Box::new(response)))
+}
+
+fn unfileable_description(new_session: &NewSession) -> Option<&'static str> {
+    let description = new_session.description.as_deref()?;
+    if new_session.filing.subject != Subject::Review {
+        Some("only a review carries a description")
+    } else if description.trim().is_empty() {
+        Some("a description must not be blank")
+    } else {
+        None
+    }
 }
 
 async fn off_the_runtime<T: Send + 'static>(

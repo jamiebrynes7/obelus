@@ -84,8 +84,8 @@ mod tests {
     use super::*;
     use crate::Verdict;
     use crate::test_support::{
-        MARKDOWN_SNAPSHOT, annotate_decision, annotate_filing, annotate_session, decided,
-        review_decision, session_id, summary,
+        MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_decision, annotate_filing, annotate_session,
+        decided, review_decision, review_filing, review_session, session_id, summary,
     };
 
     #[test]
@@ -189,6 +189,40 @@ mod tests {
     }
 
     #[test]
+    fn a_review_created_with_a_description_carries_it_beside_the_snapshot() {
+        let review = NewSession {
+            description: Some("Start with `a.txt`.\n".to_owned()),
+            ..review_session("Diff", "/repo")
+        };
+
+        assert_eq!(
+            serde_json::to_value(Request::Create(review)).unwrap(),
+            json!({
+                "type": "create",
+                "title": "Diff",
+                "group": "/repo",
+                "kind": "review",
+                "snapshot": PATCH_SNAPSHOT,
+                "description": "Start with `a.txt`.\n",
+            })
+        );
+    }
+
+    #[test]
+    fn a_session_sent_without_a_description_reads_as_having_none() {
+        let line = format!(
+            r#"{{"type":"session","session":{{"id":"ob-abc123","created_at":"2026-11-29T10:00:00Z","title":"Diff","group":"/repo","kind":"review","snapshot":{}}}}}"#,
+            serde_json::to_string(PATCH_SNAPSHOT).unwrap()
+        );
+
+        let Response::Session { session } = serde_json::from_str(&line).unwrap() else {
+            panic!("a session response did not decode as one");
+        };
+
+        assert_eq!(session.description, None);
+    }
+
+    #[test]
     fn decide_carries_the_ruling_beside_the_id() {
         let request = Request::Decide {
             id: session_id("ob-abc123"),
@@ -264,6 +298,18 @@ mod tests {
                 session: Session {
                     summary: filed.clone(),
                     snapshot: MARKDOWN_SNAPSHOT.to_owned(),
+                    description: None,
+                },
+            },
+            Response::Session {
+                session: Session {
+                    summary: summary(
+                        "ob-abc124",
+                        "2026-11-29T10:00:00Z",
+                        review_filing("Diff", "/repo"),
+                    ),
+                    snapshot: PATCH_SNAPSHOT.to_owned(),
+                    description: Some("Start with `a.txt`.\n".to_owned()),
                 },
             },
             Response::Sessions {

@@ -31,6 +31,7 @@ use staging::{
 const SESSIONS_DIR_NAME: &str = "sessions";
 const RECORD_FILE_NAME: &str = "session.json";
 const DECISION_FILE_NAME: &str = "decision.json";
+const DESCRIPTION_FILE_NAME: &str = "description.md";
 
 fn snapshot_file_name(subject: &Subject) -> &'static str {
     match subject {
@@ -144,19 +145,28 @@ impl Store {
         let record_json = SessionRecord::from(&metadata)
             .to_json()
             .map_err(io::Error::other)?;
-        write_directory_atomically(
-            &self.session_dir(&metadata.id),
-            &[
-                StagedFile {
-                    name: snapshot_file_name(&metadata.filing.subject),
-                    contents: new_session.snapshot.as_bytes(),
-                },
-                StagedFile {
-                    name: RECORD_FILE_NAME,
-                    contents: &record_json,
-                },
-            ],
-        )?;
+        let files: Vec<StagedFile> = [
+            StagedFile {
+                name: snapshot_file_name(&metadata.filing.subject),
+                contents: new_session.snapshot.as_bytes(),
+            },
+            StagedFile {
+                name: RECORD_FILE_NAME,
+                contents: &record_json,
+            },
+        ]
+        .into_iter()
+        .chain(
+            new_session
+                .description
+                .as_ref()
+                .map(|description| StagedFile {
+                    name: DESCRIPTION_FILE_NAME,
+                    contents: description.as_bytes(),
+                }),
+        )
+        .collect();
+        write_directory_atomically(&self.session_dir(&metadata.id), &files)?;
         let indexed = IndexedSession {
             diff_stat: DiffStat::of_snapshot(&metadata.filing.subject, &new_session.snapshot),
             metadata,
@@ -169,13 +179,15 @@ impl Store {
 
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
         let indexed = self.indexed(id)?;
+        let session_dir = self.session_dir(id);
         let snapshot = fs::read_to_string(
-            self.session_dir(id)
-                .join(snapshot_file_name(&indexed.metadata.filing.subject)),
+            session_dir.join(snapshot_file_name(&indexed.metadata.filing.subject)),
         )?;
+        let description = read_description(&session_dir, id);
         Ok(Session {
             summary: indexed.summary(),
             snapshot,
+            description,
         })
     }
 
@@ -263,6 +275,17 @@ impl Store {
             if !self.index.contains_key(&id) && !self.session_dir(&id).exists() {
                 return Ok(id);
             }
+        }
+    }
+}
+
+fn read_description(session_dir: &Path, id: &SessionId) -> Option<String> {
+    match fs::read_to_string(session_dir.join(DESCRIPTION_FILE_NAME)) {
+        Ok(description) => Some(description),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            tracing::warn!(session = %id, %error, "showing a review without its unreadable description");
+            None
         }
     }
 }
@@ -376,6 +399,81 @@ mod tests {
         );
         assert!(!dir.join("content.md").exists());
         assert_eq!(store.get(&metadata.id).unwrap().snapshot, PATCH_SNAPSHOT);
+    }
+
+    #[test]
+    fn a_review_description_is_stored_beside_its_snapshot_and_got_with_it_after_a_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create(
+                NewSession {
+                    description: Some("Start with `a.txt`.\n".to_owned()),
+                    ..review_session("Diff", "/repo")
+                },
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+
+        assert_eq!(
+            fs::read_to_string(session_dir(root.path(), &id).join("description.md")).unwrap(),
+            "Start with `a.txt`.\n"
+        );
+        drop(store);
+        let reopened = open_store(root.path());
+        assert_eq!(
+            reopened.get(&id).unwrap().description.as_deref(),
+            Some("Start with `a.txt`.\n")
+        );
+    }
+
+    #[test]
+    fn a_session_filed_without_a_description_has_no_description_file_and_none_when_got() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .unwrap()
+            .metadata
+            .id;
+
+        assert!(
+            !session_dir(root.path(), &id)
+                .join("description.md")
+                .exists()
+        );
+        drop(store);
+        let reopened = open_store(root.path());
+        assert_eq!(reopened.get(&id).unwrap().description, None);
+    }
+
+    #[test]
+    fn a_review_whose_description_cannot_be_read_is_got_without_one() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create(
+                NewSession {
+                    description: Some("Start with `a.txt`.\n".to_owned()),
+                    ..review_session("Diff", "/repo")
+                },
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+        fs::write(
+            session_dir(root.path(), &id).join("description.md"),
+            b"\xff\xfe",
+        )
+        .unwrap();
+
+        let session = store.get(&id).unwrap();
+
+        assert_eq!(session.snapshot, PATCH_SNAPSHOT);
+        assert_eq!(session.description, None);
     }
 
     #[test]
