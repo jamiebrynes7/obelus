@@ -5,12 +5,12 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-12-02T19:49:47Z
-updated_at: 2026-12-02T19:51:10Z
+updated_at: 2026-12-03T20:32:20Z
 blocked_by:
     - obelus-255b
 ---
 
-**Goal:** A ` ```mermaid ` flowchart in a markdown session draws as a themed diagram, from a hand port of Pele's flowchart renderer to Rust.
+**Goal:** A ` ```obelus:mermaid ` flowchart in a markdown session draws as a themed diagram, from a hand port of Pele's flowchart renderer to Rust.
 
 **Spec:** docs/specs/2026-12-02-mermaid-flowcharts.md
 
