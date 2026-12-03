@@ -158,8 +158,12 @@ impl AnnotationDraft {
         self.stage != CommentStage::Saved && !self.is_fresh_and_blank(cx)
     }
 
+    pub fn can_save(&self, cx: &App) -> bool {
+        self.stage != CommentStage::Saved && !self.is_blank(cx)
+    }
+
     pub fn save(&mut self, cx: &App) -> bool {
-        if self.stage == CommentStage::Saved || self.is_blank(cx) {
+        if !self.can_save(cx) {
             return false;
         }
         self.stage = CommentStage::Saved;

@@ -229,6 +229,7 @@ struct AnnotationCard {
     description: SharedString,
     comment: Entity<TextareaState>,
     is_saved: bool,
+    can_save: bool,
     save: ClickHandler,
     edit: ClickHandler,
     cancel: ClickHandler,
@@ -354,6 +355,7 @@ fn drafted_diff(
                         description: annotation.anchor.description(),
                         comment: annotation.comment.clone(),
                         is_saved: annotation.is_saved(),
+                        can_save: annotation.can_save(cx),
                         save: annotation_listener(
                             annotation.id.clone(),
                             |queue_window, id, _, cx| queue_window.save_annotation(id, cx),
@@ -554,7 +556,7 @@ fn unsaved_card(card: &AnnotationCard, editable: bool, cx: &App) -> AnyElement {
                         .label("Save")
                         .primary()
                         .small()
-                        .disabled(!editable)
+                        .disabled(!editable || !card.can_save)
                         .on_click(move |event, window, cx| save(event, window, cx)),
                 ),
         )

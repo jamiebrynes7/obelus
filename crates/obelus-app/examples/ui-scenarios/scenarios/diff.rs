@@ -18,6 +18,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: diff_line_comments,
     },
     Scenario {
+        name: "diff-blank-comment",
+        run: diff_blank_comment,
+    },
+    Scenario {
         name: "split-diff-line-comments",
         run: split_diff_line_comments,
     },
@@ -59,6 +63,11 @@ fn diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
         1,
         "Return the error rather than logging it here.",
     )
+}
+
+fn diff_blank_comment(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_session(harness)?;
+    open_comment(harness, "new", 3, 6, 0)
 }
 
 fn split_diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
@@ -112,6 +121,22 @@ fn comment_on(
     annotation: usize,
     comment: &str,
 ) -> anyhow::Result<()> {
+    open_comment(harness, side, first, last, annotation)?;
+    let scope = ElementId::from(("annotation", annotation));
+    harness.update_window(|window, cx| {
+        window.within(scope.clone()).click("annotation-comment", cx);
+        window.input(comment, cx);
+    })?;
+    harness.wait_until("a frame is rendered after typing the comment", |_, _| true)
+}
+
+fn open_comment(
+    harness: &mut Harness,
+    side: &'static str,
+    first: usize,
+    last: usize,
+    annotation: usize,
+) -> anyhow::Result<()> {
     let gutter = format!("{side}-gutter");
     harness.update_window(|window, cx| {
         let from = window
@@ -134,12 +159,7 @@ fn comment_on(
             .find_all("annotation-comment")
             .iter()
             .any(|comment_box| comment_box.path().contains(&scope))
-    })?;
-    harness.update_window(|window, cx| {
-        window.within(scope.clone()).click("annotation-comment", cx);
-        window.input(comment, cx);
-    })?;
-    harness.wait_until("a frame is rendered after typing the comment", |_, _| true)
+    })
 }
 
 fn save_comment(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {

@@ -1195,3 +1195,58 @@ fn selecting_every_line_of_a_two_hunk_diff_keeps_both_hunks_selected(cx: &mut Te
         assert!(window.find_all("annotation-comment").is_empty());
     });
 }
+
+fn save_disabled(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    annotation: usize,
+) -> Option<bool> {
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within(("annotation", annotation))
+            .find("save-annotation")
+            .disabled()
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+fn save_is_disabled_while_a_new_comment_is_blank(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "  \n ");
+
+    assert_eq!(save_disabled(cx, window, 0), Some(true));
+
+    type_comment(cx, window, 0, "return the error");
+    click_in_comment(cx, window, 0, "save-annotation");
+
+    wait_until(cx, window, "the comment is saved", |window, _| {
+        saved_comment(window, 0).is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn save_is_disabled_once_a_reopened_comment_is_cleared(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 5),
+        line(Gutter::New, 5),
+        0,
+        "return the error",
+    );
+    click_in_comment(cx, window, 0, "edit-annotation");
+    act(cx, window, |window, cx| {
+        let mut comment = window.within(("annotation", 0usize));
+        comment.press("secondary-a", cx);
+        comment.press("backspace", cx);
+    });
+
+    assert_eq!(save_disabled(cx, window, 0), Some(true));
+}
