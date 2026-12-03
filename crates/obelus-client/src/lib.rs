@@ -297,14 +297,13 @@ fn unexpected(response: Response) -> ClientError {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-    use std::thread::{self, JoinHandle};
-    use std::time::Duration;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
-    use obelus_protocol::{DaemonHello, ErrorCode, PROTOCOL_VERSION, Response};
+    use obelus_protocol::{DaemonHello, ErrorCode, Response};
+    use obelusd::test_support::{ScriptedConnection, ScriptedDaemon};
 
-    use super::{Client, ClientError};
+    use super::{Client, ClientError, ConnectOptions};
 
     const EPERM: i32 = 1;
     const SHORT_DEFAULT: Duration = Duration::from_millis(50);
@@ -387,73 +386,41 @@ mod tests {
         );
     }
 
-    fn fake_daemon(
-        stream: UnixStream,
-        answer: impl FnOnce(&mut UnixStream) + Send + 'static,
-    ) -> JoinHandle<()> {
-        daemon_answering_hello(
-            stream,
-            DaemonHello::Hello {
-                version: PROTOCOL_VERSION,
-            },
-            |reader, writer| {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                answer(writer);
-            },
+    fn connect_to(
+        daemon: &ScriptedDaemon,
+        default_reply_timeout: Duration,
+    ) -> Result<Client, ClientError> {
+        Client::connect_with_options(
+            ConnectOptions::default()
+                .socket(daemon.home().socket())
+                .default_reply_timeout(default_reply_timeout),
         )
     }
 
-    fn daemon_answering_hello(
-        stream: UnixStream,
-        hello: DaemonHello,
-        then: impl FnOnce(&mut BufReader<UnixStream>, &mut UnixStream) + Send + 'static,
-    ) -> JoinHandle<()> {
-        thread::spawn(move || {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut writer = stream;
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            writeln!(writer, "{}", serde_json::to_string(&hello).unwrap()).unwrap();
-            then(&mut reader, &mut writer);
+    fn client_of(daemon: &ScriptedDaemon, default_reply_timeout: Duration) -> Client {
+        connect_to(daemon, default_reply_timeout).unwrap()
+    }
+
+    fn daemon_answering_one_request(
+        answer: impl Fn(&mut ScriptedConnection) + Send + Sync + 'static,
+    ) -> ScriptedDaemon {
+        ScriptedDaemon::serve(move |mut connection| {
+            connection.greet();
+            connection.next_request();
+            answer(&mut connection);
         })
-    }
-
-    fn reply(writer: &mut UnixStream, response: &Response) {
-        let _ = writeln!(writer, "{}", serde_json::to_string(response).unwrap());
-    }
-
-    fn client_of_slow_daemon() -> (Client, JoinHandle<()>) {
-        client_of_daemon_answering(|writer| {
-            thread::sleep(SLOW_REPLY_DELAY);
-            reply(writer, &Response::Sessions { sessions: vec![] });
-        })
-    }
-
-    fn client_of_daemon_answering(
-        answer: impl FnOnce(&mut UnixStream) + Send + 'static,
-    ) -> (Client, JoinHandle<()>) {
-        let (client_end, daemon_end) = UnixStream::pair().unwrap();
-        let daemon = fake_daemon(daemon_end, answer);
-        (
-            Client::handshake(client_end, SHORT_DEFAULT).unwrap(),
-            daemon,
-        )
     }
 
     #[test]
     fn a_rejected_hello_is_a_handshake_rejection() {
-        let (client_end, daemon_end) = UnixStream::pair().unwrap();
-        let daemon = daemon_answering_hello(
-            daemon_end,
-            DaemonHello::Error {
+        let daemon = ScriptedDaemon::serve(|mut connection| {
+            connection.answer_hello(&DaemonHello::Error {
                 code: ErrorCode::RequestTooLarge,
                 message: "hello exceeds the limit".to_owned(),
-            },
-            |_, _| {},
-        );
+            });
+        });
 
-        let outcome = Client::handshake(client_end, SHORT_DEFAULT);
+        let outcome = connect_to(&daemon, SHORT_DEFAULT);
 
         assert!(
             matches!(
@@ -464,12 +431,15 @@ mod tests {
             "{:?}",
             outcome.err()
         );
-        daemon.join().unwrap();
+        daemon.finish();
     }
 
     #[test]
     fn an_ordinary_request_times_out_after_the_default() {
-        let (mut client, daemon) = client_of_slow_daemon();
+        let daemon = daemon_answering_one_request(|connection| {
+            connection.wait_for_the_client_to_leave();
+        });
+        let mut client = client_of(&daemon, SHORT_DEFAULT);
 
         let outcome = client.list();
 
@@ -478,35 +448,32 @@ mod tests {
             Err(ClientError::TimedOut { after }) if after == SHORT_DEFAULT
         ));
         drop(client);
-        daemon.join().unwrap();
+        daemon.finish();
     }
 
     #[test]
     fn a_client_whose_default_outlasts_a_slow_reply_receives_it() {
-        let (client_end, daemon_end) = UnixStream::pair().unwrap();
-        let daemon = fake_daemon(daemon_end, |writer| {
+        let daemon = daemon_answering_one_request(|connection| {
             thread::sleep(SLOW_REPLY_DELAY);
-            reply(writer, &Response::Sessions { sessions: vec![] });
+            connection.reply(&Response::Sessions { sessions: vec![] });
         });
-        let mut client = Client::handshake(client_end, SLOW_REPLY_DELAY * 10).unwrap();
+        let mut client = client_of(&daemon, SLOW_REPLY_DELAY * 10);
 
         let sessions = client.list();
 
         assert!(matches!(sessions, Ok(sessions) if sessions.is_empty()));
-        daemon.join().unwrap();
+        daemon.finish();
     }
 
     #[test]
     fn an_error_response_is_rejected_with_its_code() {
-        let (mut client, daemon) = client_of_daemon_answering(|writer| {
-            reply(
-                writer,
-                &Response::Error {
-                    code: ErrorCode::Storage,
-                    message: "failed to store session: disk full".to_owned(),
-                },
-            );
+        let daemon = daemon_answering_one_request(|connection| {
+            connection.reply(&Response::Error {
+                code: ErrorCode::Storage,
+                message: "failed to store session: disk full".to_owned(),
+            });
         });
+        let mut client = client_of(&daemon, SHORT_DEFAULT);
 
         let outcome = client.list();
 
@@ -518,19 +485,22 @@ mod tests {
             ),
             "{outcome:?}"
         );
-        daemon.join().unwrap();
+        daemon.finish();
     }
 
     #[test]
     fn an_event_stream_stays_open_past_the_default_timeout() {
-        let (client, daemon) = client_of_daemon_answering(|writer| {
-            reply(writer, &Response::Subscribed { sessions: vec![] });
+        let daemon = daemon_answering_one_request(|connection| {
+            connection.reply(&Response::Subscribed { sessions: vec![] });
             thread::sleep(SLOW_REPLY_DELAY);
         });
+        let client = client_of(&daemon, SHORT_DEFAULT);
 
         let (_, mut events) = client.subscribe().unwrap();
+        let waiting_since = Instant::now();
 
         assert!(matches!(events.receive(), Err(ClientError::Disconnected)));
-        daemon.join().unwrap();
+        assert!(waiting_since.elapsed() > SHORT_DEFAULT);
+        daemon.finish();
     }
 }

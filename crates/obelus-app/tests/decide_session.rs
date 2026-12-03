@@ -1,5 +1,3 @@
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,12 +11,9 @@ use obelus_protocol::test_support::{
     review_session, summary,
 };
 use obelus_protocol::{
-    ClientHello, DaemonHello, ErrorCode, Event, Home, PROTOCOL_VERSION, Request, Response, Ruling,
-    Session, SessionId, SessionSummary, Verdict,
+    ErrorCode, Event, Home, Request, Response, Ruling, Session, SessionId, SessionSummary, Verdict,
 };
-use obelusd::test_support::TestDaemon;
-use serde_json::{Value, json};
-use tempfile::TempDir;
+use obelusd::test_support::{ScriptedConnection, ScriptedDaemon, TestDaemon};
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
@@ -26,87 +21,70 @@ const UI_POLL: Duration = Duration::from_millis(10);
 const SETTLE: Duration = Duration::from_millis(200);
 
 struct DecideHoldingDaemon {
-    root: TempDir,
-    subscribers: Receiver<UnixStream>,
-    decides: Receiver<UnixStream>,
+    scripted: ScriptedDaemon,
+    subscribers: Receiver<ScriptedConnection>,
+    decides: Receiver<ScriptedConnection>,
 }
 
 struct HeldDecide {
-    stream: UnixStream,
+    connection: ScriptedConnection,
 }
 
 impl DecideHoldingDaemon {
     fn serve(sessions: Vec<SessionSummary>) -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let listener = UnixListener::bind(Home::new(root.path()).socket()).unwrap();
         let (subscribed, subscribers) = mpsc::channel();
         let (decided, decides) = mpsc::channel();
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let stream = stream.unwrap();
-                let sessions = sessions.clone();
-                let subscribed = subscribed.clone();
-                let decided = decided.clone();
-                thread::spawn(move || answer(stream, &sessions, &subscribed, &decided));
-            }
+        let scripted = ScriptedDaemon::serve(move |connection| {
+            answer(connection, &sessions, &subscribed, &decided);
         });
         Self {
-            root,
+            scripted,
             subscribers,
             decides,
         }
     }
 
     fn home(&self) -> Home {
-        Home::new(self.root.path())
+        self.scripted.home()
     }
 
-    fn announce(&self, event: &Event) -> UnixStream {
+    fn announce(&self, event: &Event) -> ScriptedConnection {
         let mut subscriber = self.subscribers.recv_timeout(UI_DEADLINE).unwrap();
-        send_line(&mut subscriber, &json!(event));
+        subscriber.send(event);
         subscriber
+    }
+
+    fn finish(self) {
+        self.scripted.finish();
     }
 
     fn held_decide(&self) -> HeldDecide {
         HeldDecide {
-            stream: self.decides.recv_timeout(UI_DEADLINE).unwrap(),
+            connection: self.decides.recv_timeout(UI_DEADLINE).unwrap(),
         }
     }
 }
 
 impl HeldDecide {
     fn reply_and_wait_for_close(mut self, response: &Response) {
-        self.stream.set_read_timeout(Some(UI_DEADLINE)).unwrap();
-        send_line(&mut self.stream, &json!(response));
-        let mut rest = Vec::new();
-        self.stream.read_to_end(&mut rest).unwrap();
+        self.connection.reply(response);
+        self.connection.wait_for_the_client_to_leave();
     }
 }
 
 fn answer(
-    stream: UnixStream,
+    mut connection: ScriptedConnection,
     sessions: &[SessionSummary],
-    subscribed: &Sender<UnixStream>,
-    decided: &Sender<UnixStream>,
+    subscribed: &Sender<ScriptedConnection>,
+    decided: &Sender<ScriptedConnection>,
 ) {
-    let mut writer = stream.try_clone().unwrap();
-    let mut reader = BufReader::new(stream);
-    let ClientHello::Hello { .. } = serde_json::from_str(&read_line(&mut reader)).unwrap();
-    send_line(
-        &mut writer,
-        &json!(DaemonHello::Hello {
-            version: PROTOCOL_VERSION,
-        }),
-    );
-    match serde_json::from_str(&read_line(&mut reader)).unwrap() {
+    connection.greet();
+    match connection.next_request() {
         Request::Subscribe => {
-            send_line(
-                &mut writer,
-                &json!(Response::Subscribed {
-                    sessions: sessions.to_vec(),
-                }),
-            );
-            let _ = subscribed.send(writer);
+            connection.reply(&Response::Subscribed {
+                sessions: sessions.to_vec(),
+            });
+            let _ = subscribed.send(connection);
         }
         Request::Get { id } => {
             let summary = sessions
@@ -118,25 +96,13 @@ fn answer(
                 summary,
                 snapshot: MARKDOWN_SNAPSHOT.to_owned(),
             };
-            send_line(&mut writer, &json!(Response::Session { session }));
+            connection.reply(&Response::Session { session });
         }
         Request::Decide { .. } => {
-            let _ = decided.send(writer);
+            let _ = decided.send(connection);
         }
         request => panic!("the decide-holding daemon does not answer {request:?}"),
     }
-}
-
-fn read_line(reader: &mut BufReader<UnixStream>) -> String {
-    let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
-    line
-}
-
-fn send_line(stream: &mut UnixStream, message: &Value) {
-    let mut line = serde_json::to_vec(message).unwrap();
-    line.push(b'\n');
-    stream.write_all(&line).unwrap();
 }
 
 fn file(daemon: &TestDaemon, title: &str) -> SessionId {
@@ -519,4 +485,5 @@ fn a_decide_reply_that_lands_after_the_decided_event_leaves_the_next_session_alo
         });
         thread::sleep(UI_POLL);
     }
+    daemon.finish();
 }
