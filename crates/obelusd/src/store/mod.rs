@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use obelus_protocol::{
@@ -59,6 +60,7 @@ pub fn read_stored_decision(root: &Path, id: &SessionId) -> io::Result<Decision>
 }
 
 pub struct Store {
+    _instance: Arc<InstanceLock>,
     root: PathBuf,
     index: BTreeMap<SessionId, IndexedSession>,
 }
@@ -80,7 +82,7 @@ pub enum StoreError {
 }
 
 impl Store {
-    pub fn open(root: &Path, _held: &InstanceLock) -> io::Result<Self> {
+    pub fn open(root: &Path, instance: Arc<InstanceLock>) -> io::Result<Self> {
         let sessions_dir = sessions_dir(root);
         create_owner_only_dir(&sessions_dir)?;
         let mut index = BTreeMap::new();
@@ -123,6 +125,7 @@ impl Store {
             }
         }
         Ok(Self {
+            _instance: instance,
             root: root.to_path_buf(),
             index,
         })
@@ -308,13 +311,27 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
+    use crate::instance_lock::AcquireError;
 
     fn open_store(root: &Path) -> Store {
-        Store::open(root, &InstanceLock::acquire(root).unwrap()).unwrap()
+        Store::open(root, Arc::new(InstanceLock::acquire(root).unwrap())).unwrap()
     }
 
     fn at(timestamp: &str) -> Timestamp {
         timestamp.parse().unwrap()
+    }
+
+    #[test]
+    fn the_instance_lock_is_held_until_the_store_is_dropped() {
+        let root = tempfile::tempdir().unwrap();
+        let store = open_store(root.path());
+
+        assert!(matches!(
+            InstanceLock::acquire(root.path()),
+            Err(AcquireError::HeldElsewhere)
+        ));
+        drop(store);
+        assert!(InstanceLock::acquire(root.path()).is_ok());
     }
 
     #[test]

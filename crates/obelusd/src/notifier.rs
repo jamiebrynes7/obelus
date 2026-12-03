@@ -82,7 +82,11 @@ mod tests {
     fn queue_notifying(notifier: Arc<dyn Notifier>) -> NotifiedQueue {
         let root = tempfile::tempdir().unwrap();
         let queue = Arc::new(Queue::new(
-            Store::open(root.path(), &InstanceLock::acquire(root.path()).unwrap()).unwrap(),
+            Store::open(
+                root.path(),
+                Arc::new(InstanceLock::acquire(root.path()).unwrap()),
+            )
+            .unwrap(),
             Arc::new(SystemClock),
         ));
         let runtime = Runtime::new().unwrap();

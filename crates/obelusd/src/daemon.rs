@@ -19,8 +19,8 @@ use crate::store::Store;
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 pub struct Daemon {
-    _instance: InstanceLock,
     listener: UnixListener,
+    _instance_held_while_listening: Arc<InstanceLock>,
     queue: Arc<Queue>,
     retention: Duration,
     prune_every: Duration,
@@ -67,24 +67,27 @@ impl Daemon {
             root: home.root().to_path_buf(),
             source,
         })?;
-        let instance = InstanceLock::acquire(home.root()).map_err(|error| match error {
-            AcquireError::HeldElsewhere => StartError::AlreadyRunning {
-                socket: home.socket(),
+        let instance = Arc::new(InstanceLock::acquire(home.root()).map_err(
+            |error| match error {
+                AcquireError::HeldElsewhere => StartError::AlreadyRunning {
+                    socket: home.socket(),
+                },
+                AcquireError::Io { path, source } => StartError::Lock { path, source },
             },
-            AcquireError::Io { path, source } => StartError::Lock { path, source },
-        })?;
-        let store =
-            Store::open(home.root(), &instance).map_err(|source| StartError::OpenStore {
+        )?);
+        let store = Store::open(home.root(), Arc::clone(&instance)).map_err(|source| {
+            StartError::OpenStore {
                 root: home.root().to_path_buf(),
                 source,
-            })?;
+            }
+        })?;
         let queue = Arc::new(Queue::new(store, clock));
         queue.prune_decided_longer_ago_than(config.retention);
         notifier.subscribe_to(queue.events());
         let listener = replace_stale_socket_and_bind(&instance, home.socket())?;
         Ok(Self {
-            _instance: instance,
             listener,
+            _instance_held_while_listening: instance,
             queue,
             retention: config.retention,
             prune_every: config.prune_every,
@@ -168,5 +171,27 @@ mod tests {
 
         assert!(matches!(started, Err(StartError::AlreadyRunning { .. })));
         assert!(home.socket().exists());
+    }
+
+    #[test]
+    fn holds_the_instance_lock_until_dropped() {
+        let home_dir = tempfile::tempdir().unwrap();
+        let home = Home::new(home_dir.path());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _context = runtime.enter();
+
+        let daemon = Daemon::start(
+            &Config::new(home.clone()),
+            Arc::new(SystemClock),
+            Arc::new(SilentNotifier),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            InstanceLock::acquire(home.root()),
+            Err(AcquireError::HeldElsewhere)
+        ));
+        drop(daemon);
+        assert!(InstanceLock::acquire(home.root()).is_ok());
     }
 }
