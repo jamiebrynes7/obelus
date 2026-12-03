@@ -8,6 +8,7 @@ use gpui_kit::component::diff::{
     DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState,
 };
 use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::tree::TreeState;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
@@ -21,19 +22,24 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::file_tree_items::file_tree_items;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::recorded_decision::{finished_annotation, recorded_annotation};
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
+    file_tree: Entity<TreeState>,
     marker_selection: MarkerSelection,
     line_number_selection: LineNumberSelection,
     _selection_kept_on_one_side: Subscription,
+    _diff_follows_the_selected_file: Subscription,
 }
 
 impl ReviewDiff {
     pub fn new(files: Vec<DiffFile>, mode: DiffMode, cx: &mut App) -> Self {
+        let file_tree_items = file_tree_items(files.iter().map(DiffFile::path));
+        let file_tree = cx.new(|cx| TreeState::new(cx).items(file_tree_items));
         let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
         let selection_kept_on_one_side = cx.subscribe(&state, |state, event, cx| {
             if let DiffEvent::SelectionChanged(Some(range)) = event
@@ -44,16 +50,23 @@ impl ReviewDiff {
                 });
             }
         });
+        let diff_follows_the_selected_file = diff_follows_the_selected_file(&file_tree, &state, cx);
         Self {
             state,
+            file_tree,
             marker_selection: MarkerSelection::default(),
             line_number_selection: LineNumberSelection::default(),
             _selection_kept_on_one_side: selection_kept_on_one_side,
+            _diff_follows_the_selected_file: diff_follows_the_selected_file,
         }
     }
 
     pub fn state(&self) -> &Entity<DiffState> {
         &self.state
+    }
+
+    pub fn file_tree(&self) -> &Entity<TreeState> {
+        &self.file_tree
     }
 
     fn view(&self) -> Diff {
@@ -172,6 +185,29 @@ impl ReviewDiff {
             .unwrap_or_else(no_line_keeps_the_marker_lane);
         DiffGutterMarker::new("start-comment", line)
     }
+}
+
+fn diff_follows_the_selected_file(
+    file_tree: &Entity<TreeState>,
+    diff: &Entity<DiffState>,
+    cx: &mut App,
+) -> Subscription {
+    let diff = diff.clone();
+    let mut followed: Option<SharedString> = None;
+    cx.observe(file_tree, move |file_tree, cx| {
+        let selected_file = file_tree
+            .read(cx)
+            .selected_item()
+            .filter(|item| !item.is_folder())
+            .map(|file| file.id.clone());
+        if selected_file == followed {
+            return;
+        }
+        followed = selected_file;
+        if let Some(path) = &followed {
+            diff.update(cx, |diff, cx| diff.scroll_to_file(path, cx));
+        }
+    })
 }
 
 fn restarted_at_its_end(lines: &DiffLineRange) -> DiffLineRange {

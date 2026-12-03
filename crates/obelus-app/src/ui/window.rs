@@ -15,6 +15,7 @@ use crate::ui::annotation::{AnnotationDraft, Cancelled, LineAnchor};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::ReviewDiff;
+use crate::ui::file_tree::{FileTreeColumn, FileTreeWidth};
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::sidebar::{SidebarView, SidebarWidth};
@@ -33,6 +34,7 @@ pub struct QueueWindow {
     sidebar_view: SidebarView,
     sidebar_hidden: bool,
     sidebar_width: SidebarWidth,
+    file_tree_column: FileTreeColumn,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
@@ -66,6 +68,7 @@ impl QueueWindow {
             sidebar_view: SidebarView::default(),
             sidebar_hidden: false,
             sidebar_width: SidebarWidth::default(),
+            file_tree_column: FileTreeColumn::default(),
             annotating_selections_of: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
@@ -278,6 +281,18 @@ impl QueueWindow {
     pub fn resize_sidebar(&mut self, width: SidebarWidth, cx: &mut Context<Self>) {
         if self.sidebar_width != width {
             self.sidebar_width = width;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_column.hidden = !self.file_tree_column.hidden;
+        cx.notify();
+    }
+
+    pub fn resize_file_tree(&mut self, width: FileTreeWidth, cx: &mut Context<Self>) {
+        if self.file_tree_column.width != width {
+            self.file_tree_column.width = width;
             cx.notify();
         }
     }
@@ -495,6 +510,7 @@ impl Render for QueueWindow {
             &self.open_session,
             self.link.read(cx).connection(),
             open_decision.as_ref(),
+            self.file_tree_column,
             cx,
         );
         let theme = cx.theme();

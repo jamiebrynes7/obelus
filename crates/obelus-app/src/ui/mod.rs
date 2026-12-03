@@ -2,6 +2,8 @@ mod annotation;
 mod content;
 mod decision_draft;
 mod diff;
+mod file_tree;
+mod file_tree_items;
 mod line_number_selection;
 mod markdown;
 mod marker_selection;

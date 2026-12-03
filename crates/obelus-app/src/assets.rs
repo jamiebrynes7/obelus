@@ -6,6 +6,8 @@ use gpui_kit::{AssetSource, Result, SharedString};
 icon_assets!(
     AppIcons,
     [
+        ChevronsLeft,
+        FolderTree,
         MessageSquare,
         MessageSquareText,
         PanelLeftClose,
@@ -44,6 +46,11 @@ mod tests {
             IconName::MessageSquare,
             IconName::MessageSquareText,
             IconName::ChevronDown,
+            IconName::ChevronsLeft,
+            IconName::File,
+            IconName::Folder,
+            IconName::FolderOpen,
+            IconName::FolderTree,
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
             IconName::Plus,
