@@ -12,6 +12,7 @@ use obelusd::test_support::TestDaemon;
 
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
 const MALFORMED: &str = include_str!("fixtures/malformed.patch");
+const WIDE_CONTEXT: &str = include_str!("fixtures/wide-context.patch");
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
@@ -129,6 +130,31 @@ fn each_file_of_a_patch_renders_on_its_own_and_collapses(cx: &mut TestAppContext
         window.try_find_by_label("Collapse notes.txt").is_some()
             && source_lines(window) == lines(&[&NOTES_LINES])
     });
+}
+
+#[gpui_kit::test]
+fn a_pending_diff_folds_context_beyond_three_lines_of_a_change(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open(cx, &daemon, "Retries", WIDE_CONTEXT);
+
+    wait_until(
+        cx,
+        window,
+        "only three lines either side of the change are shown",
+        |window, _| {
+            source_lines(window)
+                == [
+                    "}",
+                    "",
+                    "impl Config {",
+                    "    pub const DEFAULT_RETRIES: u32 = 3;",
+                    "    pub const DEFAULT_RETRIES: u32 = 5;",
+                    "",
+                    "    pub fn new(socket: PathBuf) -> Self {",
+                    "        Self {",
+                ]
+        },
+    );
 }
 
 #[gpui_kit::test]

@@ -79,6 +79,11 @@ impl ReviewDiff {
         self.state.update(cx, |state, cx| state.set_mode(mode, cx));
     }
 
+    pub fn show_every_carried_line(&self, cx: &mut App) {
+        self.state
+            .update(cx, |state, cx| state.set_context_lines(None, cx));
+    }
+
     pub fn marker_moved_to(&mut self, line: &DiffLinePosition, cx: &mut App) -> bool {
         if !self.marker_selection.move_marker_to(line) {
             return false;

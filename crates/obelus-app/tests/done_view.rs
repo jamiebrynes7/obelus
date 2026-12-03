@@ -12,6 +12,7 @@ use obelus_protocol::{Annotation, Home, NewSession, Ruling, SessionId, Side, Ver
 use obelusd::test_support::TestDaemon;
 
 const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
+const WIDE_CONTEXT_PATCH: &str = include_str!("fixtures/wide-context.patch");
 const PLAN: &str = "# Plan\n\nShip the queue first.\n\n- then the diff\n";
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
@@ -264,6 +265,57 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
             ["Elsewhere", "Past the hunk", "Off the hunk's end"]
         );
         assert!(!shown(window, "decision-actions"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let decided = file(
+        &daemon,
+        NewSession {
+            filing: review_filing("Retries", "/repos/beta"),
+            snapshot: WIDE_CONTEXT_PATCH.to_owned(),
+        },
+    );
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: None,
+            annotations: vec![annotation(
+                "src/config.rs",
+                Some(Side::New),
+                6,
+                6,
+                "Folded at three lines of context",
+            )],
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "nothing is waiting", |window, _| {
+        shown(window, "empty-queue") && shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "Done lists the decided session", |window, _| {
+        listed_titles(window) == ["Retries"]
+    });
+
+    click_row(cx, window, &decided);
+
+    wait_until(
+        cx,
+        window,
+        "every carried line is shown, with the annotation inline",
+        |window, _| {
+            labelled(window, "Collapse src/config.rs")
+                && window.find_all("source").len() == 21
+                && notes(window) == ["Folded at three lines of context"]
+        },
+    );
+    act(cx, window, |window, _| {
+        assert!(!shown(window, "unplaced-annotations"));
     });
 }
 
