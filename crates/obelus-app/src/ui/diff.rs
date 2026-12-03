@@ -22,6 +22,7 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::file_change::FileChanges;
 use crate::ui::file_tree_items::file_tree_items;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
@@ -30,6 +31,7 @@ use crate::ui::recorded_decision::{finished_annotation, recorded_annotation};
 pub struct ReviewDiff {
     state: Entity<DiffState>,
     file_tree: Entity<TreeState>,
+    file_changes: Rc<FileChanges>,
     marker_selection: MarkerSelection,
     line_number_selection: LineNumberSelection,
     _selection_kept_on_one_side: Subscription,
@@ -40,6 +42,7 @@ impl ReviewDiff {
     pub fn new(files: Vec<DiffFile>, mode: DiffMode, cx: &mut App) -> Self {
         let file_tree_items = file_tree_items(files.iter().map(DiffFile::path));
         let file_tree = cx.new(|cx| TreeState::new(cx).items(file_tree_items));
+        let file_changes = Rc::new(FileChanges::of(&files));
         let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
         let selection_kept_on_one_side = cx.subscribe(&state, |state, event, cx| {
             if let DiffEvent::SelectionChanged(Some(range)) = event
@@ -54,6 +57,7 @@ impl ReviewDiff {
         Self {
             state,
             file_tree,
+            file_changes,
             marker_selection: MarkerSelection::default(),
             line_number_selection: LineNumberSelection::default(),
             _selection_kept_on_one_side: selection_kept_on_one_side,
@@ -67,6 +71,10 @@ impl ReviewDiff {
 
     pub fn file_tree(&self) -> &Entity<TreeState> {
         &self.file_tree
+    }
+
+    pub fn file_changes(&self) -> &Rc<FileChanges> {
+        &self.file_changes
     }
 
     fn view(&self) -> Diff {

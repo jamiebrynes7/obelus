@@ -1,11 +1,11 @@
 ---
 # obelus-iaad
 title: Show in the diff's file tree whether each file was added, modified, removed or moved
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-12-03T21:01:46Z
-updated_at: 2026-12-03T21:01:46Z
+updated_at: 2026-12-03T22:14:25Z
 parent: obelus-255b
 ---
 
@@ -20,7 +20,23 @@ Feasibility of moved: the patch already carries it. `obelus review` runs `git di
 A patch passed with `--patch` carries whatever its author's git produced.
 
 ## Acceptance
-- [ ] The file tree marks each file as added, modified, removed or moved
-- [ ] A moved file shows its old path
-- [ ] The marks have accessible names and work in light and dark
-- [ ] Tests cover each status, parsed from a patch, and a UI scenario shows them
+- [x] The file tree marks each file as added, modified, removed or moved
+- [x] A moved file shows its old path
+- [x] The marks have accessible names and work in light and dark
+- [x] Tests cover each status, parsed from a patch, and a UI scenario shows them
+
+## Decisions
+
+- `obelus review` passes `--find-renames` explicitly (confirmed by the user, 2026-12-03), so a `diff.renames=false` config still yields moves.
+- gpui-kit's `DiffFile` exposes `status()` and `original_path()`; the marks read those rather than the patch headers.
+- Colours: the theme's `success` (added) and `danger` (removed), which gpui-kit's diff uses for added and removed lines.
+
+## Summary of Changes
+
+- `obelus review` passes `--find-renames`, so a `diff.renames=false` config still files a rename (CLI test pins it).
+- New `ui/file_change.rs`: `FileChange` (Added, Modified, Deleted, Renamed { from }, Copied { from }) read from gpui-kit's `DiffFile::status()` and `original_path()`, using the diff file header's words. `FileChanges` maps each path to its change; a Deleted and an Added for one path (a type change) merge into Modified.
+- `ui/change_colors.rs` defines the app's added (theme success) and removed (theme danger) colours once, for obelus-lzmh to reuse.
+- Each file tree row ends in a 10px coloured ring with a lighter fill (added and copied green, modified amber, deleted red, renamed magenta), with an accessible name such as "Renamed from <old path>". Hovering a renamed or copied row shows old path → new path.
+- Tests: unit tests for every status parsed from a git-generated fixture, integration tests for the marks and the rename tooltip, scenarios `review-file-tree-file-changes` and `review-file-tree-renamed-file-on-hover`. The spec describes both behaviours.
+- The user approved the design after two rounds: rings instead of letters, renamed in purple, then larger rings with a thinner stroke and a fill.
+- Follow-up: obelus-r3lb (check that VoiceOver reads the mark).

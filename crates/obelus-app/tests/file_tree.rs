@@ -14,6 +14,7 @@ use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
 
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
+const EVERY_FILE_CHANGE: &str = include_str!("fixtures/every-file-change.patch");
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
@@ -340,4 +341,54 @@ fn hovering_a_folder_row_shows_its_path_with_a_trailing_slash(cx: &mut TestAppCo
     wait_until(cx, window, "the path of src is shown", |window, _| {
         full_path_shown(window).as_deref() == Some("src/")
     });
+}
+
+fn file_change_marks(window: &Window) -> Vec<String> {
+    window
+        .find_all("file-change")
+        .iter()
+        .map(|mark| mark.label().unwrap().to_owned())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn each_file_row_is_marked_with_how_the_patch_changed_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Every change", EVERY_FILE_CHANGE);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Every change");
+
+    wait_until(cx, window, "every file is marked", |window, _| {
+        file_change_marks(window)
+            == [
+                "Renamed from crates/cli/src/client.rs",
+                "Deleted",
+                "Modified",
+                "Added",
+            ]
+    });
+}
+
+#[gpui_kit::test]
+fn hovering_a_renamed_file_row_shows_its_old_and_new_paths(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Every change", EVERY_FILE_CHANGE);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Every change");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        !tree_rows(window).is_empty()
+    });
+
+    hover_tree_row(cx, window, "connect.rs");
+    cx.executor().advance_clock(PAST_TOOLTIP_SHOW_DELAY);
+
+    wait_until(
+        cx,
+        window,
+        "the old and new paths are shown",
+        |window, _| {
+            full_path_shown(window).as_deref()
+                == Some("crates/cli/src/client.rs → crates/cli/src/connect.rs")
+        },
+    );
 }
