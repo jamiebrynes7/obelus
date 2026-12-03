@@ -240,6 +240,16 @@ impl QueueWindow {
         }
     }
 
+    fn shown_diff(&self) -> Option<&ReviewDiff> {
+        match &self.open_session {
+            OpenSession::Showing {
+                content: ShownContent::Diff(review),
+                ..
+            } => Some(review),
+            _ => None,
+        }
+    }
+
     fn shown_diff_mut(&mut self) -> Option<&mut ReviewDiff> {
         match &mut self.open_session {
             OpenSession::Showing {
@@ -405,6 +415,30 @@ impl QueueWindow {
         }
     }
 
+    fn open_decision<'a>(
+        &'a self,
+        decidable: Option<&SessionId>,
+        cx: &'a App,
+    ) -> Option<OpenDecision<'a>> {
+        match (decidable, &self.open_session) {
+            (Some(id), _) => self.decision_drafts.get(id).map(OpenDecision::Drafting),
+            (None, OpenSession::Showing { id, .. }) => {
+                self.queue.read(cx).decision(id).map(OpenDecision::Decided)
+            }
+            (None, _) => None,
+        }
+    }
+
+    fn show_the_open_diff_whole_once_decided(&self, decidable: Option<&SessionId>, cx: &mut App) {
+        let decided = matches!(
+            self.open_decision(decidable, cx),
+            Some(OpenDecision::Decided(_))
+        );
+        if decided && let Some(review) = self.shown_diff() {
+            review.show_every_carried_line(cx);
+        }
+    }
+
     fn decidable_session(&self, cx: &App) -> Option<SessionId> {
         match &self.open_session {
             OpenSession::Showing { id, .. } if self.queue.read(cx).is_pending(id) => {
@@ -486,13 +520,8 @@ impl Render for QueueWindow {
             let draft = DecisionDraft::new(window, cx);
             self.decision_drafts.insert(id.clone(), draft);
         }
-        let open_decision = match (&decidable, &self.open_session) {
-            (Some(id), _) => Some(OpenDecision::Drafting(&self.decision_drafts[id])),
-            (None, OpenSession::Showing { id, .. }) => {
-                self.queue.read(cx).decision(id).map(OpenDecision::Decided)
-            }
-            (None, _) => None,
-        };
+        self.show_the_open_diff_whole_once_decided(decidable.as_ref(), cx);
+        let open_decision = self.open_decision(decidable.as_ref(), cx);
         let shown_session = match &self.open_session {
             OpenSession::Showing { id, content } => self
                 .queue

@@ -9,6 +9,7 @@ use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
 const SOCKET_PATCH: &str = include_str!("../../../tests/fixtures/socket.patch");
+const WIDE_CONTEXT_PATCH: &str = include_str!("../../../tests/fixtures/wide-context.patch");
 const RELEASE_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff view.\n\n- File sessions\n- Decide them\n\n> Nothing ships on a Friday.\n";
 
 pub const SCENARIOS: &[Scenario] = &[
@@ -19,6 +20,10 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "decided-review-session-with-unshown-comments",
         run: decided_review_session_with_unshown_comments,
+    },
+    Scenario {
+        name: "decided-review-session-with-comment-on-folded-context",
+        run: decided_review_session_with_comment_on_folded_context,
     },
     Scenario {
         name: "decided-annotate-session",
@@ -104,6 +109,33 @@ fn decided_review_session_with_unshown_comments(harness: &mut Harness) -> anyhow
                 && window.find_all_by_role(Role::Note).len() == 3
         },
     )
+}
+
+fn decided_review_session_with_comment_on_folded_context(
+    harness: &mut Harness,
+) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: review_filing("Raise the default retries", "/repos/beta"),
+        snapshot: WIDE_CONTEXT_PATCH.to_owned(),
+    })?;
+    harness.decide(
+        &id,
+        Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: None,
+            annotations: vec![annotation(
+                "src/config.rs",
+                Some(Side::New),
+                6,
+                6,
+                "Read the timeout from the environment too.",
+            )],
+        },
+    )?;
+    open_from_done(harness, &id)?;
+    harness.wait_until("the diff is shown with its comment inline", |window, _| {
+        window.find_all_by_role(Role::Note).len() == 1
+    })
 }
 
 fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
