@@ -4,9 +4,9 @@ Date: 2026-12-02
 
 ## Purpose
 
-Agents explain designs with Mermaid diagrams. In an annotate session today a ` ```mermaid `
-fence shows as raw source in a code block, which the reviewer has to picture in their head.
-Draw the diagram instead.
+Agents explain designs with Mermaid diagrams. In an annotate session today a Mermaid fence
+shows as raw source in a code block, which the reviewer has to picture in their head. Draw
+the diagram instead.
 
 Pele (`obsidianmd/pele`, MIT) is a small, dependency-free Mermaid-to-SVG renderer in
 TypeScript. obelus ports the part of it that draws flowcharts to Rust rather than
@@ -14,12 +14,13 @@ embedding a JavaScript engine.
 
 ### Success criteria
 
-- A ` ```mermaid ` fence holding a flowchart, in a markdown session, shows as a drawn
+- A ` ```obelus:mermaid ` fence holding a flowchart, in a markdown session, shows as a drawn
   diagram in the app's theme colours, in both light and dark themes.
 - For every flowchart in the parity corpus, the Rust port's SVG is byte-identical to
   Pele's `render()` output.
-- Any other Mermaid fence — another diagram type, or a flowchart that fails to parse —
-  shows exactly as it does today: a code block of its source.
+- Any other ` ```obelus:mermaid ` fence — another diagram type, or a flowchart that fails to
+  parse — shows exactly as it does today: a code block of its source.
+- A plain ` ```mermaid ` fence is not drawn; it stays a code block of its source.
 
 ### Out of scope
 
@@ -76,8 +77,20 @@ its repository) plus any cases obelus adds when a bug turns up.
 
 ## Markdown integration
 
-The markdown parser gives a mermaid fence that `obelus-diagram` can draw its own block kind.
-It stays one block for annotation purposes: a reviewer annotates the whole diagram, exactly
+### Drawn fences
+
+Every fence obelus draws itself is named `obelus:<display>`, and `obelus:mermaid` is the
+first. A fence's tag is all that marks it as one: plain ` ```mermaid ` stays an ordinary code
+block, so agents opt in deliberately and one naming rule covers every display added later.
+
+The block kind is a drawn fence carrying which display it is, not a Mermaid-specific kind,
+so the next display adds a variant and a renderer rather than a parallel block kind. A
+drawn fence that its display can't draw falls back to a code block of its source.
+
+### Mermaid
+
+The markdown parser makes an `obelus:mermaid` fence that `obelus-diagram` can draw a drawn
+fence block. It stays one block for annotation purposes: a reviewer annotates the whole diagram, exactly
 as they annotate a code block today. The block's source and plain text are still the fence
 source, so annotations and accessibility labels are unchanged.
 
