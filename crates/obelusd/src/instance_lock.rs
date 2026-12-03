@@ -6,7 +6,7 @@ const LOCK_FILE_NAME: &str = "obelusd.lock";
 
 #[derive(Debug)]
 pub struct InstanceLock {
-    _held: File,
+    locked_file: File,
 }
 
 #[derive(Debug)]
@@ -28,9 +28,17 @@ impl InstanceLock {
             Err(source) => return Err(AcquireError::Io { path, source }),
         };
         match file.try_lock() {
-            Ok(()) => Ok(Self { _held: file }),
+            Ok(()) => Ok(Self { locked_file: file }),
             Err(TryLockError::WouldBlock) => Err(AcquireError::HeldElsewhere),
             Err(TryLockError::Error(source)) => Err(AcquireError::Io { path, source }),
+        }
+    }
+}
+
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        if let Err(error) = self.locked_file.unlock() {
+            tracing::warn!(%error, "failed to release the instance lock");
         }
     }
 }
@@ -48,6 +56,18 @@ mod tests {
             InstanceLock::acquire(root.path()),
             Err(AcquireError::HeldElsewhere)
         ));
+    }
+
+    #[test]
+    fn the_lock_is_released_when_dropped_even_while_a_duplicate_descriptor_survives() {
+        let root = tempfile::tempdir().unwrap();
+        let lock = InstanceLock::acquire(root.path()).unwrap();
+        let surviving_duplicate = lock.locked_file.try_clone().unwrap();
+
+        drop(lock);
+
+        assert!(InstanceLock::acquire(root.path()).is_ok());
+        drop(surviving_duplicate);
     }
 
     #[test]
