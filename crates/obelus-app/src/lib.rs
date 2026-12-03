@@ -6,6 +6,7 @@ mod content;
 mod daemon;
 mod dock;
 mod queue;
+mod theme;
 mod ui;
 
 pub use app::{follow_pending_count_in_dock, show_queue_window, start};

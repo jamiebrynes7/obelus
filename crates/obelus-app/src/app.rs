@@ -1,5 +1,4 @@
 use anyhow::anyhow;
-use gpui_kit::component::{Colorize, Theme};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Window,
     WindowBounds, WindowOptions, px, size,
@@ -10,9 +9,8 @@ use crate::config::Config;
 use crate::daemon::Link;
 use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
+use crate::theme;
 use crate::ui::QueueWindow;
-
-const BODY_FONT_SIZE: gpui_kit::Pixels = px(14.);
 
 struct ObelusApp {
     link: Entity<Link>,
@@ -26,6 +24,7 @@ impl Global for ObelusApp {}
 
 pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
+    theme::install_dark_palette(cx);
     let appearance = AppearanceSource::for_config(config.appearance)?;
     let queue = cx.new(|_| SessionQueue::default());
     let link = Link::follow(
@@ -57,29 +56,9 @@ pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-fn match_theme_to_appearance(window: &mut Window, cx: &mut App) {
+fn match_theme_to_appearance(_: &mut Window, cx: &mut App) {
     let mode = cx.global::<ObelusApp>().appearance.theme_mode();
-    Theme::change(mode, Some(window), cx);
-    Theme::update(cx, |theme| {
-        theme.font_size = BODY_FONT_SIZE;
-        fill_success_and_danger_buttons_in_light_mode(theme);
-    });
-}
-
-fn fill_success_and_danger_buttons_in_light_mode(theme: &mut Theme) {
-    if theme.is_dark() {
-        return;
-    }
-    let success = theme.success.darken(0.35);
-    theme.button_success = success;
-    theme.button_success_hover = success.darken(0.15);
-    theme.button_success_active = success.darken(0.3);
-    theme.button_success_foreground = theme.success_foreground;
-    let danger = theme.danger.darken(0.2);
-    theme.button_danger = danger;
-    theme.button_danger_hover = danger.darken(0.15);
-    theme.button_danger_active = danger.darken(0.3);
-    theme.button_danger_foreground = theme.danger_foreground;
+    theme::change_mode(mode, cx);
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
