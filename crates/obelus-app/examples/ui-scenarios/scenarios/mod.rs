@@ -2,6 +2,7 @@ mod content;
 mod diff;
 mod file_tree;
 mod recorded_decision;
+mod review_description;
 mod session_header;
 mod sidebar;
 
@@ -19,6 +20,7 @@ const GROUPS: &[&[Scenario]] = &[
     recorded_decision::SCENARIOS,
     diff::SCENARIOS,
     file_tree::SCENARIOS,
+    review_description::SCENARIOS,
 ];
 
 pub fn all() -> impl Iterator<Item = &'static Scenario> {

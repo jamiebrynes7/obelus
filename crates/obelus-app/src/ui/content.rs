@@ -9,8 +9,10 @@ use crate::content::{LoadFailure, OpenSession};
 use crate::daemon::Connection;
 use crate::ui::QueueWindow;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::{FileTreeColumn, file_tree};
-use crate::ui::shown_content::ShownContent;
+use crate::ui::review_description::review_description;
+use crate::ui::shown_content::{ShownContent, ShownPatch};
 use crate::ui::{diff, markdown, notice};
 
 pub enum OpenDecision<'a> {
@@ -59,7 +61,7 @@ pub fn content_pane(
             ..
         } => pane.overflow_y_scroll().child(unavailable(reason, cx)),
         OpenSession::Showing {
-            content: ShownContent::Markdown(doc),
+            content: ShownContent::Annotate(doc),
             ..
         } => {
             let recorded = match decision {
@@ -70,36 +72,65 @@ pub fn content_pane(
                 .child(markdown::markdown_doc(doc, recorded, cx))
         }
         OpenSession::Showing {
-            content: ShownContent::Diff(review),
+            content: ShownContent::Review { description, patch },
             ..
         } => pane.child(
             div()
                 .size_full()
                 .flex()
-                .child(file_tree(review, file_tree_column, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(diff::diff(review, decision, cx)),
-                ),
+                .flex_col()
+                .children(
+                    description
+                        .as_ref()
+                        .map(|description| review_description(description, cx)),
+                )
+                .child(div().flex_1().min_h_0().w_full().child(shown_patch(
+                    patch,
+                    decision,
+                    file_tree_column,
+                    cx,
+                ))),
         ),
-        OpenSession::Showing {
-            content: ShownContent::EmptyPatch,
-            ..
-        } => pane.overflow_y_scroll().child(notice::notice(
+    }
+}
+
+fn shown_patch(
+    patch: &ShownPatch<ReviewDiff>,
+    decision: Option<&OpenDecision>,
+    file_tree_column: FileTreeColumn,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    match patch {
+        ShownPatch::Diff(review) => div()
+            .size_full()
+            .flex()
+            .child(file_tree(review, file_tree_column, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(diff::diff(review, decision, cx)),
+            )
+            .into_any_element(),
+        ShownPatch::Empty => scrolling_patch(notice::notice(
             "empty-patch",
             "This patch changes no files",
             cx,
         )),
-        OpenSession::Showing {
-            content: ShownContent::UnparsedPatch { source, error },
-            ..
-        } => pane
-            .overflow_y_scroll()
-            .child(diff::unparsed_patch(source, error, cx)),
+        ShownPatch::Unparsed { source, error } => {
+            scrolling_patch(diff::unparsed_patch(source, error, cx))
+        }
     }
+}
+
+fn scrolling_patch(shown: impl IntoElement) -> AnyElement {
+    div()
+        .id("shown-patch")
+        .size_full()
+        .overflow_y_scroll()
+        .child(shown)
+        .into_any_element()
 }
 
 fn unavailable(reason: &str, cx: &App) -> AnyElement {

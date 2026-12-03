@@ -11,6 +11,7 @@ mod markdown;
 mod marker_selection;
 mod notice;
 mod recorded_decision;
+mod review_description;
 mod session_header;
 mod session_labels;
 mod shown_content;

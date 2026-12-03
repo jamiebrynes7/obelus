@@ -6,7 +6,10 @@ use crate::content::MarkdownDoc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionContent {
     Annotate(MarkdownDoc),
-    Review { patch: String },
+    Review {
+        patch: String,
+        description: Option<String>,
+    },
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -56,6 +59,7 @@ impl SessionContent {
             Subject::Annotate { .. } => Self::Annotate(MarkdownDoc::parse(&session.snapshot)),
             Subject::Review => Self::Review {
                 patch: session.snapshot.clone(),
+                description: session.description.clone(),
             },
         }
     }
@@ -166,7 +170,24 @@ mod tests {
         assert_eq!(
             SessionContent::of(&session),
             SessionContent::Review {
-                patch: PATCH_SNAPSHOT.to_owned()
+                patch: PATCH_SNAPSHOT.to_owned(),
+                description: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_review_session_keeps_its_description() {
+        let session = Session {
+            description: Some("Start with `a.txt`.\n".to_owned()),
+            ..filed(review_filing("Change", "/repo"), PATCH_SNAPSHOT)
+        };
+
+        assert_eq!(
+            SessionContent::of(&session),
+            SessionContent::Review {
+                patch: PATCH_SNAPSHOT.to_owned(),
+                description: Some("Start with `a.txt`.\n".to_owned()),
             }
         );
     }

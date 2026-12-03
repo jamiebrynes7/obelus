@@ -10,7 +10,7 @@ use crate::content::{Block, BlockKind, MarkdownDoc};
 use crate::ui::annotation::recorded_location;
 use crate::ui::recorded_decision::recorded_annotation;
 
-const READING_WIDTH: Pixels = px(720.);
+pub const READING_WIDTH: Pixels = px(720.);
 
 pub fn markdown_doc(doc: &MarkdownDoc, recorded: &[Annotation], cx: &App) -> AnyElement {
     let mut placed: Vec<Vec<AnyElement>> = doc.blocks().iter().map(|_| Vec::new()).collect();

@@ -76,7 +76,7 @@ impl LineAnchor {
         }
     }
 
-    pub fn description(&self) -> SharedString {
+    pub fn location(&self) -> SharedString {
         location(&self.file, Some(self.side), self.lines)
     }
 
@@ -250,7 +250,7 @@ mod tests {
             anchor.diff_range(),
             DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6)
         );
-        assert_eq!(anchor.description(), "src/new.rs · new lines 4–6");
+        assert_eq!(anchor.location(), "src/new.rs · new lines 4–6");
     }
 
     #[test]
@@ -277,7 +277,7 @@ mod tests {
             anchor.diff_range(),
             DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
         );
-        assert_eq!(anchor.description(), "src/old.rs · old line 4");
+        assert_eq!(anchor.location(), "src/old.rs · old line 4");
     }
 
     #[test]
