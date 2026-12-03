@@ -12,6 +12,9 @@ const ACROSS_FOLDERS_PATCH: &str = include_str!("../../../tests/fixtures/across-
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const MIGRATION_NAME: &str = "rename_session_snapshot_columns_to_patch.rs";
 const MIGRATION_PATH: &str = "crates/obelus-daemon/src/session_store/persistence/migrations/rename_session_snapshot_columns_to_patch.rs";
+const EVERY_FILE_CHANGE_PATCH: &str =
+    include_str!("../../../tests/fixtures/every-file-change.patch");
+const RENAMED_PATHS: &str = "crates/cli/src/client.rs → crates/cli/src/connect.rs";
 const LONG_NAMES_PATCH: &str = include_str!("../../../tests/fixtures/long-names.patch");
 
 pub const SCENARIOS: &[Scenario] = &[
@@ -34,6 +37,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "review-file-tree-full-path-on-hover",
         run: review_file_tree_full_path_on_hover,
+    },
+    Scenario {
+        name: "review-file-tree-file-changes",
+        run: review_file_tree_file_changes,
+    },
+    Scenario {
+        name: "review-file-tree-renamed-file-on-hover",
+        run: review_file_tree_renamed_file_on_hover,
     },
 ];
 
@@ -123,4 +134,43 @@ fn review_file_tree_full_path_on_hover(harness: &mut Harness) -> anyhow::Result<
             .try_find("file-tree-full-path")
             .is_some_and(|tooltip| tooltip.label() == Some(MIGRATION_PATH))
     })
+}
+
+fn review_file_tree_file_changes(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: review_filing("Split the socket out of obelusd", "/repos/obelus"),
+        snapshot: EVERY_FILE_CHANGE_PATCH.to_owned(),
+    })?;
+    harness.wait_until("the session is listed", |window, _| {
+        window.find_all_by_role(Role::ListItem).len() == 1
+    })?;
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("every file in the tree is marked", |window, _| {
+        window.find_all("file-change").len() == 4
+    })
+}
+
+fn review_file_tree_renamed_file_on_hover(harness: &mut Harness) -> anyhow::Result<()> {
+    review_file_tree_file_changes(harness)?;
+    harness.update_window(|window, cx| {
+        let renamed = window
+            .find_all_by_role(Role::TreeItem)
+            .into_iter()
+            .find(|row| row.label() == Some("connect.rs"))
+            .expect("connect.rs is in the file tree")
+            .bounds()
+            .center();
+        window.pointer_move(renamed, None, cx);
+    })?;
+    harness.advance_clock(PAST_TOOLTIP_SHOW_DELAY);
+    harness.wait_until(
+        "the renamed file's old and new paths are shown",
+        |window, _| {
+            window
+                .try_find("file-tree-full-path")
+                .is_some_and(|tooltip| tooltip.label() == Some(RENAMED_PATHS))
+        },
+    )
 }

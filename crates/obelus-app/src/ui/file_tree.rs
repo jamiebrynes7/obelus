@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::DiffState;
@@ -14,6 +16,7 @@ use gpui_kit::{
 
 use crate::ui::QueueWindow;
 use crate::ui::diff::ReviewDiff;
+use crate::ui::file_change::{FileChange, FileChanges};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FileTreeWidth(Pixels);
@@ -64,6 +67,7 @@ pub fn file_tree(
     }
     let theme = cx.theme();
     let diff = review.state().clone();
+    let file_changes = review.file_changes().clone();
     div()
         .id("file-tree")
         .test_support()
@@ -112,8 +116,8 @@ pub fn file_tree(
                 .flex_1()
                 .min_h_0()
                 .py_1()
-                .child(tree(review.file_tree(), move |ix, entry, _, _, _| {
-                    file_tree_row(ix, entry, &diff)
+                .child(tree(review.file_tree(), move |ix, entry, _, _, cx| {
+                    file_tree_row(ix, entry, &diff, &file_changes, cx)
                 })),
         )
         .child(
@@ -157,28 +161,52 @@ fn file_tree_toggle(
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_file_tree(cx)))
 }
 
-fn file_tree_row(ix: usize, entry: &TreeEntry, diff: &Entity<DiffState>) -> ListItem {
+fn file_tree_row(
+    ix: usize,
+    entry: &TreeEntry,
+    diff: &Entity<DiffState>,
+    file_changes: &Rc<FileChanges>,
+    cx: &App,
+) -> ListItem {
     let item = entry.item();
     let icon = match (entry.is_folder(), entry.is_expanded()) {
         (true, true) => IconName::FolderOpen,
         (true, false) => IconName::Folder,
         (false, _) => IconName::File,
     };
-    let full_path = item.id.clone();
+    let change = file_changes.get(&item.id).cloned();
+    let (hovered_change, path) = (change.clone(), item.id.clone());
     let row = ListItem::new(ix)
         .pl(px(12.) + INDENT_PER_DEPTH * entry.depth() as f32)
+        .pr_2()
         .py_0p5()
         .text_sm()
         .child(
             div()
                 .id("file-tree-row-label")
-                .tooltip(move |window, cx| full_path_tooltip(full_path.clone(), window, cx))
+                .tooltip(move |window, cx| {
+                    let shown_path = match &hovered_change {
+                        Some(change) => change.shown_path(&path),
+                        None => path.clone(),
+                    };
+                    full_path_tooltip(shown_path, window, cx)
+                })
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap_1p5()
+                .w_full()
                 .min_w_0()
-                .child(Icon::new(icon).xsmall())
-                .child(div().truncate().child(item.label.clone())),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .min_w_0()
+                        .child(Icon::new(icon).xsmall())
+                        .child(div().truncate().child(item.label.clone())),
+                )
+                .children(change.map(|change| file_change_mark(&change, cx))),
         );
     if entry.is_folder() {
         return row;
@@ -187,6 +215,21 @@ fn file_tree_row(ix: usize, entry: &TreeEntry, diff: &Entity<DiffState>) -> List
     row.on_click(move |_, _, cx| {
         diff.update(cx, |diff, cx| diff.scroll_to_file(&path, cx));
     })
+}
+
+fn file_change_mark(change: &FileChange, cx: &App) -> AnyElement {
+    let color = change.color(cx.theme());
+    div()
+        .id("file-change")
+        .test_support()
+        .aria_label(change.accessible_name())
+        .flex_shrink_0()
+        .size_2p5()
+        .rounded_full()
+        .border_1()
+        .border_color(color)
+        .bg(color.opacity(0.35))
+        .into_any_element()
 }
 
 fn full_path_tooltip(full_path: SharedString, window: &mut Window, cx: &mut App) -> AnyView {

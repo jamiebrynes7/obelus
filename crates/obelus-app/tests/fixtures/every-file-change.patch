@@ -1,0 +1,44 @@
+diff --git a/crates/cli/src/client.rs b/crates/cli/src/connect.rs
+similarity index 73%
+rename from crates/cli/src/client.rs
+rename to crates/cli/src/connect.rs
+index 24888cf..74e3176 100644
+--- a/crates/cli/src/client.rs
++++ b/crates/cli/src/connect.rs
+@@ -1,5 +1,5 @@
+ pub fn connect(path: &Path) -> Client {
+-    Client::connect(path).unwrap()
++    Client::connect(path).expect("obelusd is not running")
+ }
+ 
+ pub fn disconnect(client: Client) {
+diff --git a/crates/daemon/src/legacy.rs b/crates/daemon/src/legacy.rs
+deleted file mode 100644
+index 9a8cb3a..0000000
+--- a/crates/daemon/src/legacy.rs
++++ /dev/null
+@@ -1,3 +0,0 @@
+-pub fn listen() {
+-    todo!()
+-}
+diff --git a/crates/daemon/src/main.rs b/crates/daemon/src/main.rs
+index c7176ea..46d2d9e 100644
+--- a/crates/daemon/src/main.rs
++++ b/crates/daemon/src/main.rs
+@@ -1,4 +1,4 @@
+ fn main() {
+-    let listener = bind(&path());
++    let listener = socket::bind(&path()).expect("obelusd needs its socket");
+     serve(listener);
+ }
+diff --git a/crates/daemon/src/socket.rs b/crates/daemon/src/socket.rs
+new file mode 100644
+index 0000000..20ebbc6
+--- /dev/null
++++ b/crates/daemon/src/socket.rs
+@@ -0,0 +1,5 @@
++use std::os::unix::net::UnixListener;
++
++pub fn bind(path: &Path) -> std::io::Result<UnixListener> {
++    UnixListener::bind(path)
++}
