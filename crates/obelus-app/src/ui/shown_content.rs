@@ -45,6 +45,7 @@ impl ParsedContent {
 mod tests {
     use gpui_kit::TestAppContext;
     use gpui_kit::component::diff::DiffFileStatus;
+    use obelus_protocol::DiffStat;
 
     use super::*;
 
@@ -117,6 +118,26 @@ mod tests {
                 ("notes.txt".to_owned(), DiffFileStatus::Added, 2, 0),
             ]
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_diff_stat_obelusd_sends_counts_what_the_shown_diff_shows(cx: &mut TestAppContext) {
+        let shown = files(show(TWO_FILES, cx));
+        let count = |lines: usize| u32::try_from(lines).expect("fixture line counts fit a u32");
+
+        assert_eq!(
+            DiffStat::of_patch(TWO_FILES),
+            Some(DiffStat {
+                files: count(shown.len()),
+                additions: count(shown.iter().map(|(_, _, added, _)| added).sum()),
+                deletions: count(shown.iter().map(|(_, _, _, deleted)| deleted).sum()),
+            })
+        );
+    }
+
+    #[test]
+    fn obelusd_sends_no_diff_stat_for_a_patch_the_app_cannot_show() {
+        assert_eq!(DiffStat::of_patch(MALFORMED), None);
     }
 
     #[gpui_kit::test]

@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use obelus_protocol::{Decision, SessionId, SessionMetadata, Subject};
+use obelus_protocol::{Decision, DiffStat, SessionId, SessionMetadata, Subject};
 
 use super::decision_record::{DecisionRecord, InvalidDecisionRecord, UnreadableDecisionRecord};
 use super::records::{InvalidSessionRecord, SessionRecord, UnreadableSessionRecord};
@@ -66,6 +66,24 @@ pub fn read_decision(session_dir: &Path) -> Result<Option<Decision>, CorruptSess
     Ok(Some(Decision::try_from(DecisionRecord::try_from(
         json.as_slice(),
     )?)?))
+}
+
+pub fn read_diff_stat(session_dir: &Path, subject: &Subject) -> Option<DiffStat> {
+    if let Subject::Annotate { .. } = subject {
+        return None;
+    }
+    let snapshot = session_dir.join(snapshot_file_name(subject));
+    match fs::read_to_string(&snapshot) {
+        Ok(patch) => DiffStat::of_patch(&patch),
+        Err(error) => {
+            tracing::warn!(
+                snapshot = %snapshot.display(),
+                %error,
+                "listing a review without its diff stat: its patch could not be read"
+            );
+            None
+        }
+    }
 }
 
 pub fn ensure_snapshot_present(

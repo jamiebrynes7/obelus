@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::Decision;
+use crate::diff_stat::DiffStat;
 
 const SESSION_ID_PREFIX: &str = "ob-";
 const SESSION_ID_SUFFIX_LEN: usize = 6;
@@ -135,6 +136,8 @@ pub struct SessionSummary {
     #[serde(flatten)]
     pub metadata: SessionMetadata,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_stat: Option<DiffStat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
 }
 
@@ -227,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn a_review_subject_serializes_as_its_kind_alone() {
+    fn a_review_summary_serializes_its_kind_and_diff_stat() {
         let filed = summary(
             "ob-k3f9q2",
             "2026-11-29T10:00:00Z",
@@ -242,6 +245,7 @@ mod tests {
                 "group": "/repo",
                 "created_at": "2026-11-29T10:00:00Z",
                 "kind": "review",
+                "diff_stat": {"files": 1, "additions": 1, "deletions": 1},
             })
         );
         assert_eq!(
