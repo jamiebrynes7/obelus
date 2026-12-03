@@ -14,6 +14,7 @@ use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
 
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
+const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
@@ -101,6 +102,24 @@ fn click_tree_row(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str)
         window.pointer_up(at, MouseButton::Left, cx);
     })
     .unwrap();
+}
+
+fn hover_tree_row(cx: &mut TestAppContext, window: AnyWindowHandle, label: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let row = window
+            .find_all_by_role(Role::TreeItem)
+            .into_iter()
+            .find(|row| row.label() == Some(label))
+            .unwrap_or_else(|| panic!("no tree row is labelled {label}"));
+        window.pointer_move(row.bounds().center(), None, cx);
+    })
+    .unwrap();
+}
+
+fn full_path_shown(window: &Window) -> Option<String> {
+    window
+        .try_find("file-tree-full-path")
+        .and_then(|tooltip| tooltip.label().map(str::to_owned))
 }
 
 fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
@@ -281,5 +300,44 @@ fn dragging_the_file_tree_edge_resizes_it_within_its_bounds(cx: &mut TestAppCont
     drag_file_tree_edge_to(cx, window, px(900.));
     wait_until(cx, window, "the file tree is at its widest", |window, _| {
         file_tree_width(window) == px(480.)
+    });
+}
+
+#[gpui_kit::test]
+fn hovering_a_file_row_shows_its_full_path(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Two files", TWO_FILES);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Two files");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        !tree_rows(window).is_empty()
+    });
+
+    hover_tree_row(cx, window, "queue.rs");
+    cx.executor().advance_clock(PAST_TOOLTIP_SHOW_DELAY);
+
+    wait_until(
+        cx,
+        window,
+        "the full path of queue.rs is shown",
+        |window, _| full_path_shown(window).as_deref() == Some("src/queue.rs"),
+    );
+}
+
+#[gpui_kit::test]
+fn hovering_a_folder_row_shows_its_path_with_a_trailing_slash(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Two files", TWO_FILES);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Two files");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        !tree_rows(window).is_empty()
+    });
+
+    hover_tree_row(cx, window, "src");
+    cx.executor().advance_clock(PAST_TOOLTIP_SHOW_DELAY);
+
+    wait_until(cx, window, "the path of src is shown", |window, _| {
+        full_path_shown(window).as_deref() == Some("src/")
     });
 }

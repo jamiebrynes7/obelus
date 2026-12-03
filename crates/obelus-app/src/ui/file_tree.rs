@@ -3,11 +3,13 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEntry, tree};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, Axis, ClickEvent, Context, DragMoveEvent, Empty, Entity, FontWeight, IntoElement,
-    ParentElement, Pixels, Render, Styled, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, AnyView, App, Axis, ClickEvent, Context, DragMoveEvent, Empty, Entity, FontWeight,
+    IntoElement, ParentElement, Pixels, Render, SharedString, Styled, TestSupportExt, Window, div,
+    prelude::*, px,
 };
 
 use crate::ui::QueueWindow;
@@ -50,7 +52,7 @@ impl Render for FileTreeEdgeDrag {
     }
 }
 
-const INDENT_PER_DEPTH: Pixels = px(12.);
+const INDENT_PER_DEPTH: Pixels = px(8.);
 
 pub fn file_tree(
     review: &ReviewDiff,
@@ -162,12 +164,15 @@ fn file_tree_row(ix: usize, entry: &TreeEntry, diff: &Entity<DiffState>) -> List
         (true, false) => IconName::Folder,
         (false, _) => IconName::File,
     };
+    let full_path = item.id.clone();
     let row = ListItem::new(ix)
         .pl(px(12.) + INDENT_PER_DEPTH * entry.depth() as f32)
         .py_0p5()
         .text_sm()
         .child(
             div()
+                .id("file-tree-row-label")
+                .tooltip(move |window, cx| full_path_tooltip(full_path.clone(), window, cx))
                 .flex()
                 .items_center()
                 .gap_1p5()
@@ -182,6 +187,17 @@ fn file_tree_row(ix: usize, entry: &TreeEntry, diff: &Entity<DiffState>) -> List
     row.on_click(move |_, _, cx| {
         diff.update(cx, |diff, cx| diff.scroll_to_file(&path, cx));
     })
+}
+
+fn full_path_tooltip(full_path: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    Tooltip::element(move |_, _| {
+        div()
+            .id("file-tree-full-path")
+            .test_support()
+            .aria_label(full_path.clone())
+            .child(full_path.clone())
+    })
+    .build(window, cx)
 }
 
 #[cfg(test)]

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, MouseButton, Role};
 use obelus_protocol::NewSession;
@@ -7,6 +9,10 @@ use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
 const ACROSS_FOLDERS_PATCH: &str = include_str!("../../../tests/fixtures/across-folders.patch");
+const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
+const MIGRATION_NAME: &str = "rename_session_snapshot_columns_to_patch.rs";
+const MIGRATION_PATH: &str = "crates/obelus-daemon/src/session_store/persistence/migrations/rename_session_snapshot_columns_to_patch.rs";
+const LONG_NAMES_PATCH: &str = include_str!("../../../tests/fixtures/long-names.patch");
 
 pub const SCENARIOS: &[Scenario] = &[
     Scenario {
@@ -20,6 +26,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "review-file-tree-hidden",
         run: review_file_tree_hidden,
+    },
+    Scenario {
+        name: "review-file-tree-overflowing-name",
+        run: review_file_tree_overflowing_name,
+    },
+    Scenario {
+        name: "review-file-tree-full-path-on-hover",
+        run: review_file_tree_full_path_on_hover,
     },
 ];
 
@@ -69,5 +83,44 @@ fn review_file_tree_hidden(harness: &mut Harness) -> anyhow::Result<()> {
     harness.wait_until("the file tree is hidden to a strip", |window, _| {
         window.find_all_by_role(Role::TreeItem).is_empty()
             && window.try_find_by_label("Show files").is_some()
+    })
+}
+
+fn review_file_tree_overflowing_name(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: review_filing("Rename the snapshot column to patch", "/repos/obelus"),
+        snapshot: LONG_NAMES_PATCH.to_owned(),
+    })?;
+    harness.wait_until("the session is listed", |window, _| {
+        window.find_all_by_role(Role::ListItem).len() == 1
+    })?;
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("the deeply nested file is in the file tree", |window, _| {
+        window
+            .find_all_by_role(Role::TreeItem)
+            .iter()
+            .any(|row| row.label() == Some(MIGRATION_NAME))
+    })
+}
+
+fn review_file_tree_full_path_on_hover(harness: &mut Harness) -> anyhow::Result<()> {
+    review_file_tree_overflowing_name(harness)?;
+    harness.update_window(|window, cx| {
+        let migration = window
+            .find_all_by_role(Role::TreeItem)
+            .into_iter()
+            .find(|row| row.label() == Some(MIGRATION_NAME))
+            .expect("the migration is in the file tree")
+            .bounds()
+            .center();
+        window.pointer_move(migration, None, cx);
+    })?;
+    harness.advance_clock(PAST_TOOLTIP_SHOW_DELAY);
+    harness.wait_until("the migration's full path is shown", |window, _| {
+        window
+            .try_find("file-tree-full-path")
+            .is_some_and(|tooltip| tooltip.label() == Some(MIGRATION_PATH))
     })
 }
