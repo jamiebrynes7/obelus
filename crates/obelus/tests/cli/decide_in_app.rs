@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use obelus_app::test_support::choose_verdict;
 use obelus_app::{Appearance, Config};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{SessionId, Verdict};
@@ -168,17 +169,4 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
         );
     }
     assert_eq!(reviewer.listed(), 0);
-}
-
-fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
-    let label = match verdict {
-        Verdict::Approved => "Approve",
-        Verdict::ChangesRequested => "Request changes",
-        Verdict::Dismissed => "Dismiss",
-    };
-    window.within("verdicts").click("popup", cx);
-    let mut menu = window.within("popup-menu");
-    let item = menu.find_by_label(label).path().last().cloned().unwrap();
-    menu.click(item, cx);
-    window.click("decide", cx);
 }

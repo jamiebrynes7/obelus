@@ -6,6 +6,8 @@ mod content;
 mod daemon;
 mod dock;
 mod queue;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod theme;
 mod ui;
 

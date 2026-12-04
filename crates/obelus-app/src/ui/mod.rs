@@ -21,4 +21,6 @@ mod status;
 mod verdict;
 mod window;
 
+#[cfg(feature = "test-support")]
+pub(crate) use verdict::verdict_action;
 pub use window::QueueWindow;
