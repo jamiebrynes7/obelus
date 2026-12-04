@@ -6,6 +6,8 @@ type: task
 priority: normal
 created_at: 2026-12-03T22:27:08Z
 updated_at: 2026-12-04T17:21:31Z
+blocking:
+    - obelus-e3vc
 ---
 
 CI's nix flake check spends ~2m25s compiling nextest in release (crane's default profile) and links 18 test binaries. Build rust-test/rust-clippy in a dev profile with their own deps artifact, keep release for the package, and keep both deps archives small enough that the extra download does not eat the gain.

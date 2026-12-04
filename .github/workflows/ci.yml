@@ -18,6 +18,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Load nimbus read token
         id: op
@@ -51,4 +53,23 @@ jobs:
           server-url: https://nimbus.jb7.sh
           skip-push: ${{ github.ref != 'refs/heads/main' }}
 
-      - run: nix flake check --print-build-logs
+      - name: Find whether the pull request touches packaging
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --name-only HEAD^1 HEAD \
+            | grep -qE '^(flake\.(nix|lock)|nix/|icon\.svg$)|(^|/)Cargo\.(toml|lock)$'; then
+            echo "packaging=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check everything
+        if: github.event_name != 'pull_request' || steps.scope.outputs.packaging == 'true'
+        run: nix flake check --print-build-logs
+
+      - name: Check everything but the release package
+        if: github.event_name == 'pull_request' && steps.scope.outputs.packaging != 'true'
+        run: |
+          nix eval --json .#checks.aarch64-darwin --apply \
+            'checks: builtins.attrNames (removeAttrs checks [ "build" "bundle-layout" "home-manager-module" ])' \
+            | jq -r '.[] | ".#checks.aarch64-darwin." + .' \
+            | xargs nix build --no-link --print-build-logs
