@@ -15,6 +15,18 @@ use obelusd::test_support::TestDaemon;
 
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
 const EVERY_FILE_CHANGE: &str = include_str!("fixtures/every-file-change.patch");
+const ACROSS_FOLDERS: &str = include_str!("fixtures/across-folders.patch");
+const EVERY_ACROSS_FOLDERS_ROW: [&str; 9] = [
+    "crates",
+    "cli",
+    "src",
+    "connect.rs",
+    "daemon",
+    "src",
+    "main.rs",
+    "socket.rs",
+    "README.md",
+];
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
@@ -392,4 +404,198 @@ fn hovering_a_renamed_file_row_shows_its_old_and_new_paths(cx: &mut TestAppConte
                 == Some("crates/cli/src/client.rs → crates/cli/src/connect.rs")
         },
     );
+}
+
+fn filter_files(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    cx.update_window(window, |_, window, cx| {
+        window.click("file-filter", cx);
+        window.input(text, cx);
+    })
+    .unwrap();
+}
+
+fn clear_file_filter(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| {
+        window.click("file-filter", cx);
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+    })
+    .unwrap();
+}
+
+fn open_across_folders(cx: &mut TestAppContext, daemon: &TestDaemon) -> AnyWindowHandle {
+    let id = file_patch(daemon, "Across folders", ACROSS_FOLDERS);
+    let window = start_app(daemon, cx);
+    open(cx, window, &id, "Across folders");
+    wait_until(cx, window, "the whole file tree is shown", |window, _| {
+        tree_rows(window) == EVERY_ACROSS_FOLDERS_ROW
+    });
+    window
+}
+
+#[gpui_kit::test]
+fn filtering_narrows_the_tree_to_matching_files_and_their_folders(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+
+    filter_files(cx, window, "SOCK");
+
+    wait_until(cx, window, "only socket.rs is left", |window, _| {
+        tree_rows(window) == ["crates", "daemon", "src", "socket.rs"]
+    });
+}
+
+#[gpui_kit::test]
+fn the_filter_matches_folders_in_the_path_as_well_as_names(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+
+    filter_files(cx, window, "daemon/");
+
+    wait_until(cx, window, "the daemon's files are left", |window, _| {
+        tree_rows(window) == ["crates", "daemon", "src", "main.rs", "socket.rs"]
+    });
+}
+
+#[gpui_kit::test]
+fn filtering_opens_a_collapsed_folder_to_show_its_matches(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+    click_tree_row(cx, window, "daemon");
+    wait_until(cx, window, "the daemon folder is collapsed", |window, _| {
+        !tree_rows(window).iter().any(|row| row == "socket.rs")
+    });
+
+    filter_files(cx, window, "sock");
+
+    wait_until(cx, window, "socket.rs shows again", |window, _| {
+        tree_rows(window) == ["crates", "daemon", "src", "socket.rs"]
+    });
+}
+
+fn selected_rows(window: &Window) -> Vec<String> {
+    window
+        .find_all_by_role(Role::TreeItem)
+        .iter()
+        .filter(|row| row.selected() == Some(true))
+        .map(|row| row.label().unwrap().to_owned())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_selected_file_stays_selected_while_it_still_matches(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+    click_tree_row(cx, window, "socket.rs");
+    wait_until(cx, window, "socket.rs is selected", |window, _| {
+        selected_rows(window) == ["socket.rs"]
+    });
+
+    filter_files(cx, window, "sock");
+
+    wait_until(
+        cx,
+        window,
+        "socket.rs is still selected in the narrowed tree",
+        |window, _| {
+            tree_rows(window) == ["crates", "daemon", "src", "socket.rs"]
+                && selected_rows(window) == ["socket.rs"]
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn clearing_the_filter_restores_the_whole_tree(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+    filter_files(cx, window, "readme");
+    wait_until(cx, window, "only README.md is left", |window, _| {
+        tree_rows(window) == ["README.md"]
+    });
+
+    clear_file_filter(cx, window);
+
+    wait_until(cx, window, "the whole tree is back", |window, _| {
+        tree_rows(window) == EVERY_ACROSS_FOLDERS_ROW
+    });
+}
+
+#[gpui_kit::test]
+fn a_filter_nothing_matches_says_so(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+
+    filter_files(cx, window, "nowhere");
+
+    wait_until(cx, window, "the tree says nothing matches", |window, _| {
+        tree_rows(window).is_empty() && window.try_find("no-matching-files").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn the_filter_leaves_every_file_in_the_diff(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+
+    filter_files(cx, window, "readme");
+
+    wait_until(
+        cx,
+        window,
+        "the tree is filtered but the diff is not",
+        |window, _| {
+            tree_rows(window) == ["README.md"]
+                && window
+                    .try_find_by_label("Collapse crates/daemon/src/socket.rs")
+                    .is_some()
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn selecting_a_filtered_file_scrolls_the_diff_to_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let patch = added_file("long.txt", 300) + &added_file("short.txt", 1);
+    let id = file_patch(&daemon, "Long diff", &patch);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Long diff");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        tree_rows(window) == ["long.txt", "short.txt"]
+    });
+    filter_files(cx, window, "short");
+    wait_until(cx, window, "only short.txt is left", |window, _| {
+        tree_rows(window) == ["short.txt"]
+    });
+
+    click_tree_row(cx, window, "short.txt");
+
+    wait_until(
+        cx,
+        window,
+        "the diff is scrolled to short.txt",
+        |window, _| window.try_find_by_label("Collapse short.txt").is_some(),
+    );
+}
+
+#[gpui_kit::test]
+fn the_filter_starts_empty_for_every_diff(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let first = file_patch(&daemon, "First", TWO_FILES);
+    let second = file_patch(&daemon, "Second", TWO_FILES);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &first, "First");
+    wait_until(cx, window, "the file tree is shown", |window, _| {
+        !tree_rows(window).is_empty()
+    });
+    filter_files(cx, window, "notes");
+    wait_until(cx, window, "only notes.txt is left", |window, _| {
+        tree_rows(window) == ["notes.txt"]
+    });
+
+    open(cx, window, &second, "Second");
+
+    wait_until(cx, window, "the next diff shows every file", |window, _| {
+        window.try_find_by_label("Collapse notes.txt").is_some()
+            && tree_rows(window) == ["src", "queue.rs", "notes.txt"]
+    });
 }

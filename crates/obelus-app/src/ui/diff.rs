@@ -23,7 +23,7 @@ use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
-use crate::ui::file_tree_items::file_tree_items;
+use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::recorded_decision::{finished_annotation, recorded_annotation};
@@ -31,6 +31,8 @@ use crate::ui::recorded_decision::{finished_annotation, recorded_annotation};
 pub struct ReviewDiff {
     state: Entity<DiffState>,
     file_tree: Entity<TreeState>,
+    file_paths: Rc<[SharedString]>,
+    file_filter: Option<FileFilterField>,
     file_changes: Rc<FileChanges>,
     marker_selection: MarkerSelection,
     line_number_selection: LineNumberSelection,
@@ -40,8 +42,8 @@ pub struct ReviewDiff {
 
 impl ReviewDiff {
     pub fn new(files: Vec<DiffFile>, mode: DiffMode, cx: &mut App) -> Self {
-        let file_tree_items = file_tree_items(files.iter().map(DiffFile::path));
-        let file_tree = cx.new(|cx| TreeState::new(cx).items(file_tree_items));
+        let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
+        let file_tree = cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths)));
         let file_changes = Rc::new(FileChanges::of(&files));
         let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
         let selection_kept_on_one_side = cx.subscribe(&state, |state, event, cx| {
@@ -57,6 +59,8 @@ impl ReviewDiff {
         Self {
             state,
             file_tree,
+            file_paths,
+            file_filter: None,
             file_changes,
             marker_selection: MarkerSelection::default(),
             line_number_selection: LineNumberSelection::default(),
@@ -71,6 +75,17 @@ impl ReviewDiff {
 
     pub fn file_tree(&self) -> &Entity<TreeState> {
         &self.file_tree
+    }
+
+    pub fn file_filter(&self) -> Option<&FileFilterField> {
+        self.file_filter.as_ref()
+    }
+
+    pub fn prepare_file_filter(&mut self, window: &mut Window, cx: &mut App) {
+        if self.file_filter.is_none() {
+            let field = FileFilterField::new(&self.file_tree, self.file_paths.clone(), window, cx);
+            self.file_filter = Some(field);
+        }
     }
 
     pub fn file_changes(&self) -> &Rc<FileChanges> {
