@@ -113,6 +113,7 @@ fn role(kind: BlockKind) -> Role {
         BlockKind::Code => Role::Code,
         BlockKind::Table => Role::Table,
         BlockKind::Quote => Role::Blockquote,
+        BlockKind::Footnote => Role::DocFootnote,
         BlockKind::Rule => Role::Splitter,
         BlockKind::Other => Role::GenericContainer,
     }
