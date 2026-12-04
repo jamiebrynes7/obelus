@@ -44,6 +44,7 @@ jobs:
         with:
           nix_conf: |
             max-jobs = auto
+            always-allow-substitutes = true
             netrc-file = ${{ runner.temp }}/nimbus.netrc
             extra-substituters = https://nimbus.jb7.sh/cache
             extra-trusted-public-keys = nimbus.jb7.sh-1:xC0SywnAo21b9XFPpFuiM5ht1Pllne791lwdeZJkJjY=
