@@ -60,7 +60,7 @@
         // {
           cargoCheckCommand = "true";
           doCheck = false;
-          zstdCompressionExtraArgs = "-19 --long=27";
+          zstdCompressionExtraArgs = "--long=27";
         }
       );
 
@@ -72,7 +72,7 @@
         checkArgs
         // {
           cargoBuildCommand = "true";
-          zstdCompressionExtraArgs = "-19 --long=27";
+          zstdCompressionExtraArgs = "--long=27";
         }
       );
 
