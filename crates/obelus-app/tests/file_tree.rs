@@ -212,23 +212,32 @@ fn moving_the_tree_selection_with_the_keyboard_scrolls_the_diff_to_the_file(
     let id = file_patch(&daemon, "Long diff", &patch);
     let window = start_app(&daemon, cx);
     open(cx, window, &id, "Long diff");
-    wait_until(cx, window, "the file tree is shown", |window, _| {
-        tree_rows(window) == ["long.txt", "short.txt"]
-    });
+    wait_until(
+        cx,
+        window,
+        "the file tree and the start of long.txt are shown",
+        |window, _| {
+            tree_rows(window) == ["long.txt", "short.txt"] && shows_second_line_of_long_txt(window)
+        },
+    );
     click_tree_row(cx, window, "short.txt");
     wait_until(
         cx,
         window,
-        "the diff is scrolled past long.txt",
-        |window, _| window.try_find_by_label("Collapse long.txt").is_none(),
+        "the diff is scrolled past the start of long.txt",
+        |window, _| !shows_second_line_of_long_txt(window),
     );
 
     cx.update_window(window, |_, window, cx| window.press("up", cx))
         .unwrap();
 
     wait_until(cx, window, "the diff is back at long.txt", |window, _| {
-        window.try_find_by_label("Collapse long.txt").is_some()
+        shows_second_line_of_long_txt(window)
     });
+}
+
+fn shows_second_line_of_long_txt(window: &Window) -> bool {
+    window.try_find_by_label("Select Modified line 2").is_some()
 }
 
 #[gpui_kit::test]

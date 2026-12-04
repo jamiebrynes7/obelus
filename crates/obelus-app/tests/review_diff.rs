@@ -81,7 +81,7 @@ fn source_lines(window: &Window) -> Vec<String> {
     window
         .find_all("source")
         .iter()
-        .map(|line| line.label().unwrap().to_owned())
+        .map(|line| line.value().unwrap().to_owned())
         .collect()
 }
 
