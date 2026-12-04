@@ -4,7 +4,7 @@ use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement, Pixels, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*, px,
 };
-use obelus_protocol::Annotation;
+use obelus_protocol::{Anchor, Annotation, FileLines};
 
 use crate::content::{Block, BlockKind, MarkdownDoc};
 use crate::ui::annotation::recorded_location;
@@ -57,7 +57,10 @@ pub fn markdown_doc(doc: &MarkdownDoc, recorded: &[Annotation], cx: &App) -> Any
 }
 
 fn anchors(annotation: &Annotation, block: &Block) -> bool {
-    let [first, last] = <[u32; 2]>::from(annotation.lines);
+    let Anchor::File(FileLines { lines, .. }) = &annotation.anchor else {
+        return false;
+    };
+    let [first, last] = <[u32; 2]>::from(*lines);
     usize::try_from(first).is_ok_and(|first| first == *block.lines.start())
         && usize::try_from(last).is_ok_and(|last| last == *block.lines.end())
 }

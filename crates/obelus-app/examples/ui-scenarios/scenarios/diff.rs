@@ -33,6 +33,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "diff-lines-being-picked",
         run: diff_lines_being_picked,
     },
+    Scenario {
+        name: "diff-lines-commented-across-sides",
+        run: diff_lines_commented_across_sides,
+    },
 ];
 
 fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
@@ -114,6 +118,12 @@ fn diff_lines_being_picked(harness: &mut Harness) -> anyhow::Result<()> {
     harness.wait_until("a frame is rendered mid-pick", |_, _| true)
 }
 
+fn diff_lines_commented_across_sides(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_session(harness)?;
+    drag_line_numbers(harness, ("old", 3), ("new", 6))?;
+    wait_for_comment_box(harness, 0)
+}
+
 fn comment_on(
     harness: &mut Harness,
     side: &'static str,
@@ -138,22 +148,30 @@ fn open_comment(
     last: usize,
     annotation: usize,
 ) -> anyhow::Result<()> {
-    let gutter = format!("{side}-gutter");
+    drag_line_numbers(harness, (side, first), (side, last))?;
+    wait_for_comment_box(harness, annotation)
+}
+
+fn drag_line_numbers(
+    harness: &mut Harness,
+    from: (&'static str, usize),
+    to: (&'static str, usize),
+) -> anyhow::Result<()> {
     harness.update_window(|window, cx| {
-        let from = window
-            .within((side, first))
-            .within(gutter.clone())
-            .find(("line", first))
-            .bounds()
-            .center();
-        let to = window
-            .within((side, last))
-            .within(gutter.clone())
-            .find(("line", last))
-            .bounds()
-            .center();
+        let mut line_number = |(side, line): (&'static str, usize)| {
+            window
+                .within((side, line))
+                .within(format!("{side}-gutter"))
+                .find(("line", line))
+                .bounds()
+                .center()
+        };
+        let (from, to) = (line_number(from), line_number(to));
         window.drag(from, to, cx);
-    })?;
+    })
+}
+
+fn wait_for_comment_box(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {
     let scope = ElementId::from(("annotation", annotation));
     harness.wait_until("the comment box is shown", |window, _| {
         window

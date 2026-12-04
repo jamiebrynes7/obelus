@@ -36,7 +36,6 @@ pub struct ReviewDiff {
     file_changes: Rc<FileChanges>,
     marker_selection: MarkerSelection,
     line_number_selection: LineNumberSelection,
-    _selection_kept_on_one_side: Subscription,
     _diff_follows_the_selected_file: Subscription,
 }
 
@@ -46,15 +45,6 @@ impl ReviewDiff {
         let file_tree = cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths)));
         let file_changes = Rc::new(FileChanges::of(&files));
         let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
-        let selection_kept_on_one_side = cx.subscribe(&state, |state, event, cx| {
-            if let DiffEvent::SelectionChanged(Some(range)) = event
-                && range.side() != range.end_side()
-            {
-                state.update(cx, |state, cx| {
-                    state.set_selected_lines(Some(restarted_at_its_end(range)), cx)
-                });
-            }
-        });
         let diff_follows_the_selected_file = diff_follows_the_selected_file(&file_tree, &state, cx);
         Self {
             state,
@@ -64,7 +54,6 @@ impl ReviewDiff {
             file_changes,
             marker_selection: MarkerSelection::default(),
             line_number_selection: LineNumberSelection::default(),
-            _selection_kept_on_one_side: selection_kept_on_one_side,
             _diff_follows_the_selected_file: diff_follows_the_selected_file,
         }
     }
@@ -136,7 +125,7 @@ impl ReviewDiff {
         let Some(selected) = self.marker_selection.extend_to(line) else {
             return;
         };
-        if self.carries_every_line_of(&selected, cx) {
+        if self.anchor_of(&selected, cx).is_some() {
             self.select_lines(selected, cx);
         } else {
             let restarted = self.marker_selection.start(line);
@@ -162,7 +151,7 @@ impl ReviewDiff {
     ) -> Option<LineAnchor> {
         if let DiffEvent::SelectionChanged(Some(selected)) = event
             && self.line_number_selection.is_pressed()
-            && !self.carries_every_line_of(selected, cx)
+            && self.anchor_of(selected, cx).is_none()
         {
             self.select_lines(restarted_at_its_end(selected), cx);
         }
@@ -175,29 +164,25 @@ impl ReviewDiff {
     fn selected_anchor(&self, cx: &App) -> Option<LineAnchor> {
         let diff = self.state.read(cx);
         let selected = diff.selected_lines()?;
+        let anchor = self.anchor_of(&selected, cx)?;
+        Some(anchor.quoting(&diff.selected_text(cx)))
+    }
+
+    fn anchor_of(&self, lines: &DiffLineRange, cx: &App) -> Option<LineAnchor> {
+        let diff = self.state.read(cx);
+        if lines.side() != lines.end_side() && diff.mode() != DiffMode::Unified {
+            return None;
+        }
         let file = diff
             .files()
             .iter()
-            .find(|file| file.path() == selected.path())?;
-        LineAnchor::of(&selected, file, &diff.selected_text(cx))
+            .find(|file| file.path() == lines.path())?;
+        LineAnchor::of(lines, file).filter(|anchor| self.carries_every_line_of(anchor, cx))
     }
 
-    fn carries_every_line_of(&self, lines: &DiffLineRange, cx: &App) -> bool {
-        if lines.side() != lines.end_side() {
-            return false;
-        }
+    fn carries_every_line_of(&self, anchor: &LineAnchor, cx: &App) -> bool {
         let diff = self.state.read(cx);
-        let (first, last) = (
-            lines.start().min(lines.end()),
-            lines.start().max(lines.end()),
-        );
-        (first..=last).all(|line| {
-            diff.has_line(&DiffLinePosition::new(
-                lines.path().clone(),
-                lines.side(),
-                line,
-            ))
-        })
+        anchor.every_line().all(|line| diff.has_line(&line))
     }
 
     fn select_lines(&self, lines: DiffLineRange, cx: &mut App) {
@@ -310,7 +295,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
     for (index, annotation) in decision.ruling.annotations.iter().enumerate() {
         let id = ElementId::from(("recorded-annotation", index));
         match LineAnchor::of_recorded(annotation, files)
-            .filter(|anchor| review.carries_every_line_of(&anchor.diff_range(), cx))
+            .filter(|anchor| review.carries_every_line_of(anchor, cx))
         {
             Some(anchor) => placed.push((id, anchor, annotation.comment.clone())),
             None => unplaced.push(recorded_annotation(
@@ -323,7 +308,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
     }
     let annotations: Vec<_> = placed
         .iter()
-        .map(|(id, anchor, _)| DiffAnnotation::line(id.clone(), anchor.last_line()))
+        .map(|(id, anchor, _)| DiffAnnotation::line(id.clone(), anchor.last_line().clone()))
         .collect();
     let cards: HashMap<ElementId, (SharedString, String)> = placed
         .into_iter()
@@ -412,7 +397,7 @@ fn drafted_diff(
             .collect(),
     );
     diff.annotations(draft.annotations().iter().map(|annotation| {
-        DiffAnnotation::line(annotation.id.clone(), annotation.anchor.last_line())
+        DiffAnnotation::line(annotation.id.clone(), annotation.anchor.last_line().clone())
     }))
     .render_annotation(move |annotation, _, cx| {
         annotation_card(annotation.id(), &cards, editable, cx)

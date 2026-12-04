@@ -6,7 +6,10 @@ mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use decision::{Annotation, Decision, InvalidLineRange, LineRange, Ruling, Side, Verdict};
+pub use decision::{
+    Anchor, Annotation, Decision, DiffLines, FileLines, InvalidLineRange, LineRange, Ruling,
+    Verdict,
+};
 pub use diff_stat::DiffStat;
 pub use home::{Home, HomeError};
 pub use messages::{

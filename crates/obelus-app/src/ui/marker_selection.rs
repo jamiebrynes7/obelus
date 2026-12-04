@@ -26,15 +26,13 @@ impl MarkerSelection {
 
     pub fn extend_to(&mut self, line: &DiffLinePosition) -> Option<DiffLineRange> {
         let from = self.selecting_from.as_ref()?;
-        if from.path() != line.path() || from.side() != line.side() {
+        if from.path() != line.path() {
             return Some(self.start(line));
         }
-        Some(DiffLineRange::new(
-            from.path().clone(),
-            from.side(),
-            from.line(),
-            line.line(),
-        ))
+        Some(
+            DiffLineRange::new(from.path().clone(), from.side(), from.line(), line.line())
+                .with_end_side(line.side()),
+        )
     }
 
     pub fn finish(&mut self) -> bool {
@@ -99,32 +97,14 @@ mod tests {
     }
 
     #[test]
-    fn extending_onto_the_other_side_starts_again_there() {
+    fn extending_onto_the_other_side_ends_the_range_there() {
         let mut selection = MarkerSelection::default();
         selection.start(&new_line(4));
         let old_line = DiffLinePosition::new("src/socket.rs", DiffSide::Original, 5);
 
         assert_eq!(
             selection.extend_to(&old_line),
-            Some(DiffLineRange::new(
-                "src/socket.rs",
-                DiffSide::Original,
-                5,
-                5
-            ))
-        );
-        assert_eq!(
-            selection.extend_to(&DiffLinePosition::new(
-                "src/socket.rs",
-                DiffSide::Original,
-                3
-            )),
-            Some(DiffLineRange::new(
-                "src/socket.rs",
-                DiffSide::Original,
-                5,
-                3
-            ))
+            Some(new_lines(4, 5).with_end_side(DiffSide::Original))
         );
     }
 

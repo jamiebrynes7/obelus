@@ -1,6 +1,5 @@
 mod listed_sessions;
 
-use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,8 +9,10 @@ use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext
 use listed_sessions::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
-use obelus_protocol::test_support::{annotate_filing, annotate_session, lines, review_filing};
-use obelus_protocol::{Annotation, Home, NewSession, Ruling, SessionId, Side, Verdict};
+use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
+use obelus_protocol::{
+    Anchor, Annotation, DiffLines, Home, NewSession, Ruling, SessionId, Verdict,
+};
 use obelusd::test_support::TestDaemon;
 
 const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
@@ -134,14 +135,16 @@ fn back_to_pending(cx: &mut TestAppContext, window: AnyWindowHandle) {
     });
 }
 
-fn annotation(file: &str, side: Option<Side>, first: u32, last: u32, comment: &str) -> Annotation {
+fn annotation(anchor: Anchor, comment: &str) -> Annotation {
     Annotation {
-        file: PathBuf::from(file),
-        side,
-        lines: lines(first, last),
+        anchor,
         quote: String::new(),
         comment: comment.to_owned(),
     }
+}
+
+fn on_new(file: &str, first: u32, last: u32) -> Anchor {
+    Anchor::Diff(DiffLines::New(file_lines(file, first, last)))
 }
 
 #[gpui_kit::test]
@@ -164,7 +167,10 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
         Ruling {
             verdict: Verdict::ChangesRequested,
             comment: Some("Reorder the steps".to_owned()),
-            annotations: vec![annotation("/repos/alpha/plan.md", None, 3, 3, "Why first?")],
+            annotations: vec![annotation(
+                Anchor::File(file_lines("/repos/alpha/plan.md", 3, 3)),
+                "Why first?",
+            )],
         },
     );
     let window = start_app(daemon.home(), cx);
@@ -221,16 +227,17 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
             verdict: Verdict::Approved,
             comment: None,
             annotations: vec![
-                annotation("src/socket.rs", Some(Side::New), 4, 5, "Nice"),
-                annotation("src/gone.rs", Some(Side::New), 1, 1, "Elsewhere"),
-                annotation("src/socket.rs", Some(Side::New), 40, 42, "Past the hunk"),
+                annotation(on_new("src/socket.rs", 4, 5), "Nice"),
                 annotation(
-                    "src/socket.rs",
-                    Some(Side::New),
-                    10,
-                    13,
-                    "Off the hunk's end",
+                    Anchor::Diff(DiffLines::OldAndNew {
+                        old: file_lines("src/socket.rs", 4, 5),
+                        new: file_lines("src/socket.rs", 4, 7),
+                    }),
+                    "Across",
                 ),
+                annotation(on_new("src/gone.rs", 1, 1), "Elsewhere"),
+                annotation(on_new("src/socket.rs", 40, 42), "Past the hunk"),
+                annotation(on_new("src/socket.rs", 10, 13), "Off the hunk's end"),
             ],
         },
     );
@@ -252,7 +259,7 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
         |window, _| {
             labelled(window, "Approved")
                 && labelled(window, "Diff for src/socket.rs")
-                && notes(window).len() == 4
+                && notes(window).len() == 5
         },
     );
     act(cx, window, |window, _| {
@@ -260,7 +267,13 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
         notes.sort();
         assert_eq!(
             notes,
-            ["Elsewhere", "Nice", "Off the hunk's end", "Past the hunk"]
+            [
+                "Across",
+                "Elsewhere",
+                "Nice",
+                "Off the hunk's end",
+                "Past the hunk"
+            ]
         );
         let unplaced: Vec<_> = window
             .within("unplaced-annotations")
@@ -294,10 +307,7 @@ fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut Te
             verdict: Verdict::ChangesRequested,
             comment: None,
             annotations: vec![annotation(
-                "src/config.rs",
-                Some(Side::New),
-                6,
-                6,
+                on_new("src/config.rs", 6, 6),
                 "Folded at three lines of context",
             )],
         },
