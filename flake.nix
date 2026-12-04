@@ -55,7 +55,26 @@
         cargoExtraArgs = "--locked --workspace";
         buildInputs = [ pkgs.libiconv ];
       };
-      cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+      cargoArtifacts = craneLib.buildDepsOnly (
+        commonArgs
+        // {
+          cargoCheckCommand = "true";
+          doCheck = false;
+          zstdCompressionExtraArgs = "-19 --long=27";
+        }
+      );
+
+      checkArgs = commonArgs // {
+        CARGO_PROFILE = "dev";
+        CARGO_PROFILE_DEV_DEBUG = "false";
+      };
+      checkCargoArtifacts = craneLib.buildDepsOnly (
+        checkArgs
+        // {
+          cargoBuildCommand = "true";
+          zstdCompressionExtraArgs = "-19 --long=27";
+        }
+      );
 
       obelus = import ./nix/package.nix {
         inherit
@@ -76,17 +95,17 @@
         build = obelus;
         rust-fmt = craneLib.cargoFmt { inherit (commonArgs) src pname version; };
         rust-clippy = craneLib.cargoClippy (
-          commonArgs
+          checkArgs
           // {
-            inherit cargoArtifacts;
+            cargoArtifacts = checkCargoArtifacts;
             doInstallCargoArtifacts = false;
             cargoClippyExtraArgs = "--all-targets -- -D warnings";
           }
         );
         rust-test = craneLib.cargoNextest (
-          commonArgs
+          checkArgs
           // {
-            inherit cargoArtifacts;
+            cargoArtifacts = checkCargoArtifacts;
             doInstallCargoArtifacts = false;
             nativeBuildInputs = [ pkgs.git ];
           }
