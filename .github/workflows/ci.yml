@@ -33,18 +33,18 @@ jobs:
         env:
           NIMBUS_READ_TOKEN: ${{ steps.op.outputs.NIMBUS_READ_TOKEN }}
         run: |
-          sudo mkdir -p /etc/nix
-          (umask 077 && printf '' | sudo tee /etc/nix/netrc > /dev/null)
+          umask 077
+          : > "$RUNNER_TEMP/nimbus.netrc"
           if [ -n "$NIMBUS_READ_TOKEN" ]; then
             printf 'machine nimbus.jb7.sh login gha-obelus password %s\n' "$NIMBUS_READ_TOKEN" \
-              | sudo tee /etc/nix/netrc > /dev/null
+              > "$RUNNER_TEMP/nimbus.netrc"
           fi
 
-      - uses: DeterminateSystems/nix-installer-action@v22
+      - uses: nixbuild/nix-quick-install-action@v36
         with:
-          determinate: false
-          extra-conf: |
-            netrc-file = /etc/nix/netrc
+          nix_conf: |
+            max-jobs = auto
+            netrc-file = ${{ runner.temp }}/nimbus.netrc
             extra-substituters = https://nimbus.jb7.sh/cache
             extra-trusted-public-keys = nimbus.jb7.sh-1:xC0SywnAo21b9XFPpFuiM5ht1Pllne791lwdeZJkJjY=
 
