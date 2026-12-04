@@ -10,7 +10,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::clock::Clock;
 use crate::config::Config;
 use crate::connection;
-use crate::instance_lock::{AcquireError, InstanceLock};
+use crate::instance::{ClaimError, Instance};
 use crate::notifier::Notifier;
 use crate::owner_only_dir::create_owner_only_dir;
 use crate::queue::Queue;
@@ -20,7 +20,7 @@ const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 pub struct Daemon {
     listener: UnixListener,
-    _instance_held_while_listening: Arc<InstanceLock>,
+    _instance_held_while_listening: Arc<Instance>,
     queue: Arc<Queue>,
     retention: Duration,
     prune_every: Duration,
@@ -67,22 +67,20 @@ impl Daemon {
             root: home.root().to_path_buf(),
             source,
         })?;
-        let instance = Arc::new(InstanceLock::acquire(home.root()).map_err(
-            |error| match error {
-                AcquireError::HeldElsewhere => StartError::AlreadyRunning {
-                    socket: home.socket(),
-                },
-                AcquireError::Io { path, source } => StartError::Lock { path, source },
+        let instance = Arc::new(Instance::claim(home).map_err(|error| match error {
+            ClaimError::HeldElsewhere => StartError::AlreadyRunning {
+                socket: home.socket(),
             },
-        )?);
+            ClaimError::Io { path, source } => StartError::Lock { path, source },
+        })?);
         let store = Store::open(Arc::clone(&instance)).map_err(|source| StartError::OpenStore {
-            root: instance.root().to_path_buf(),
+            root: instance.home().root().to_path_buf(),
             source,
         })?;
         let queue = Arc::new(Queue::new(store, clock));
         queue.prune_decided_longer_ago_than(config.retention);
         notifier.subscribe_to(queue.events());
-        let listener = replace_stale_socket_and_bind(&instance, home.socket())?;
+        let listener = replace_stale_socket_and_bind(&instance)?;
         Ok(Self {
             listener,
             _instance_held_while_listening: instance,
@@ -132,10 +130,8 @@ async fn prune_periodically(queue: Arc<Queue>, retention: Duration, every: Durat
     }
 }
 
-fn replace_stale_socket_and_bind(
-    _held: &InstanceLock,
-    socket: PathBuf,
-) -> Result<UnixListener, StartError> {
+fn replace_stale_socket_and_bind(instance: &Instance) -> Result<UnixListener, StartError> {
+    let socket = instance.home().socket();
     match std::fs::remove_file(&socket) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -156,7 +152,7 @@ mod tests {
     fn refuses_to_start_while_another_instance_holds_the_lock_before_binding() {
         let home_dir = tempfile::tempdir().unwrap();
         let home = Home::new(home_dir.path());
-        let _other_instance = InstanceLock::acquire(home.root()).unwrap();
+        let _other_instance = Instance::claim(&home).unwrap();
         drop(std::os::unix::net::UnixListener::bind(home.socket()).unwrap());
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _context = runtime.enter();
@@ -186,10 +182,10 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            InstanceLock::acquire(home.root()),
-            Err(AcquireError::HeldElsewhere)
+            Instance::claim(&home),
+            Err(ClaimError::HeldElsewhere)
         ));
         drop(daemon);
-        assert!(InstanceLock::acquire(home.root()).is_ok());
+        assert!(Instance::claim(&home).is_ok());
     }
 }

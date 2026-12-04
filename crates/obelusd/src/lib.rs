@@ -2,7 +2,7 @@ mod clock;
 mod config;
 mod connection;
 mod daemon;
-mod instance_lock;
+mod instance;
 mod notifier;
 mod owner_only_dir;
 mod queue;
