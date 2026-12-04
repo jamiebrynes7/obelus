@@ -1,119 +1,204 @@
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, ElementId, Entity, SharedString};
-use obelus_protocol::{Annotation, LineRange, Side};
+use obelus_protocol::{Anchor, Annotation, DiffLines, FileLines, LineRange};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineAnchor {
     shown_as: SharedString,
-    file: PathBuf,
-    side: Side,
-    lines: LineRange,
+    lines: DiffLines,
+    last_line: DiffLinePosition,
     quote: String,
 }
 
 impl LineAnchor {
-    pub fn of(range: &DiffLineRange, file: &DiffFile, quoted_lines: &str) -> Option<Self> {
-        if range.side() != range.end_side() {
-            return None;
-        }
-        let side = match range.side() {
-            DiffSide::Original => Side::Old,
-            DiffSide::Modified => Side::New,
+    pub fn of(range: &DiffLineRange, file: &DiffFile) -> Option<Self> {
+        let lines = if range.side() == range.end_side() {
+            let span = range.start().min(range.end())..=range.start().max(range.end());
+            let lines = side_lines(file, range.side(), span)?;
+            match range.side() {
+                DiffSide::Original => DiffLines::Old(lines),
+                DiffSide::Modified => DiffLines::New(lines),
+            }
+        } else {
+            let rows = rows_between(file, range)?;
+            let lines_spanned_on = |side| side_lines(file, side, span_on(side, &rows)?);
+            DiffLines::OldAndNew {
+                old: lines_spanned_on(DiffSide::Original)?,
+                new: lines_spanned_on(DiffSide::Modified)?,
+            }
         };
-        let (first, last) = (
-            range.start().min(range.end()),
-            range.start().max(range.end()),
-        );
-        if quoted_lines.lines().count() != last - first + 1 {
-            return None;
-        }
-        let (first, last) = (u32::try_from(first).ok()?, u32::try_from(last).ok()?);
-        Some(Self {
-            shown_as: range.path().clone(),
-            file: PathBuf::from(path_on(side, file).as_str()),
-            side,
-            lines: LineRange::try_from([first, last]).ok()?,
-            quote: without_final_line_ending(quoted_lines).to_owned(),
-        })
+        Self::on(file, lines, String::new())
     }
 
     pub fn of_recorded(annotation: &Annotation, files: &[DiffFile]) -> Option<Self> {
-        let side = annotation.side?;
-        let file = files
-            .iter()
-            .find(|file| Path::new(path_on(side, file).as_str()) == annotation.file)?;
+        let Anchor::Diff(lines) = &annotation.anchor else {
+            return None;
+        };
+        let file = files.iter().find(|file| names(file, lines))?;
+        Self::on(file, lines.clone(), annotation.quote.clone())
+    }
+
+    fn on(file: &DiffFile, lines: DiffLines, quote: String) -> Option<Self> {
         Some(Self {
             shown_as: file.path().clone(),
-            file: annotation.file.clone(),
-            side,
-            lines: annotation.lines,
-            quote: annotation.quote.clone(),
+            last_line: last_line_of(&lines, file)?,
+            lines,
+            quote,
         })
     }
 
-    pub fn last_line(&self) -> DiffLinePosition {
-        let range = self.diff_range();
-        DiffLinePosition::new(range.path().clone(), range.side(), range.end())
-    }
-
-    pub fn diff_range(&self) -> DiffLineRange {
-        let [first, last] = <[u32; 2]>::from(self.lines);
-        DiffLineRange::new(
-            self.shown_as.clone(),
-            self.diff_side(),
-            first as usize,
-            last as usize,
-        )
-    }
-
-    fn diff_side(&self) -> DiffSide {
-        match self.side {
-            Side::Old => DiffSide::Original,
-            Side::New => DiffSide::Modified,
+    pub fn quoting(self, quoted_lines: &str) -> Self {
+        Self {
+            quote: without_final_line_ending(quoted_lines).to_owned(),
+            ..self
         }
     }
 
+    pub fn last_line(&self) -> &DiffLinePosition {
+        &self.last_line
+    }
+
+    pub fn every_line(&self) -> impl Iterator<Item = DiffLinePosition> + '_ {
+        [DiffSide::Original, DiffSide::Modified]
+            .into_iter()
+            .filter_map(|side| Some((side, lines_on(&self.lines, side)?)))
+            .flat_map(move |(side, lines)| {
+                line_span(lines)
+                    .map(move |line| DiffLinePosition::new(self.shown_as.clone(), side, line))
+            })
+    }
+
     pub fn location(&self) -> SharedString {
-        location(&self.file, Some(self.side), self.lines)
+        diff_location(&self.lines)
     }
 
     fn annotated(&self, comment: String) -> Annotation {
         Annotation {
-            file: self.file.clone(),
-            side: Some(self.side),
-            lines: self.lines,
+            anchor: Anchor::Diff(self.lines.clone()),
             quote: self.quote.clone(),
             comment,
         }
     }
 }
 
-fn path_on(side: Side, file: &DiffFile) -> &SharedString {
+fn rows_between(file: &DiffFile, range: &DiffLineRange) -> Option<Vec<DiffLinePosition>> {
+    let rows: Vec<DiffLinePosition> = file.source_lines().map(|(row, _)| row).collect();
+    let row_of = |side, line| {
+        let position = DiffLinePosition::new(range.path().clone(), side, line);
+        rows.iter().position(|row| *row == position)
+    };
+    let start = row_of(range.side(), range.start())?;
+    let end = row_of(range.end_side(), range.end())?;
+    Some(rows[start.min(end)..=start.max(end)].to_vec())
+}
+
+fn span_on(side: DiffSide, rows: &[DiffLinePosition]) -> Option<RangeInclusive<usize>> {
+    let mut lines = rows
+        .iter()
+        .filter(|row| row.side() == side)
+        .map(DiffLinePosition::line);
+    let first = lines.next()?;
+    Some(first..=lines.next_back().unwrap_or(first))
+}
+
+fn side_lines(file: &DiffFile, side: DiffSide, span: RangeInclusive<usize>) -> Option<FileLines> {
+    let (first, last) = (
+        u32::try_from(*span.start()).ok()?,
+        u32::try_from(*span.end()).ok()?,
+    );
+    Some(FileLines {
+        file: PathBuf::from(path_on(side, file).as_str()),
+        lines: LineRange::try_from([first, last]).ok()?,
+    })
+}
+
+fn last_line_of(lines: &DiffLines, file: &DiffFile) -> Option<DiffLinePosition> {
+    let last_on = |side, lines: &FileLines| {
+        DiffLinePosition::new(file.path().clone(), side, *line_span(lines).end())
+    };
+    match lines {
+        DiffLines::Old(old) => Some(last_on(DiffSide::Original, old)),
+        DiffLines::New(new) => Some(last_on(DiffSide::Modified, new)),
+        DiffLines::OldAndNew { .. } => file
+            .source_lines()
+            .map(|(row, _)| row)
+            .filter(|row| {
+                lines_on(lines, row.side())
+                    .is_some_and(|lines| line_span(lines).contains(&row.line()))
+            })
+            .last(),
+    }
+}
+
+fn lines_on(lines: &DiffLines, side: DiffSide) -> Option<&FileLines> {
+    match side {
+        DiffSide::Original => lines.old_lines(),
+        DiffSide::Modified => lines.new_lines(),
+    }
+}
+
+fn line_span(lines: &FileLines) -> RangeInclusive<usize> {
+    let [first, last] = <[u32; 2]>::from(lines.lines);
+    first as usize..=last as usize
+}
+
+fn names(file: &DiffFile, lines: &DiffLines) -> bool {
+    [DiffSide::Original, DiffSide::Modified]
+        .into_iter()
+        .all(|side| {
+            lines_on(lines, side)
+                .is_none_or(|lines| Path::new(path_on(side, file).as_str()) == lines.file)
+        })
+}
+
+fn path_on(side: DiffSide, file: &DiffFile) -> &SharedString {
     let path_on_side = match side {
-        Side::Old => file.original_path(),
-        Side::New => file.modified_path(),
+        DiffSide::Original => file.original_path(),
+        DiffSide::Modified => file.modified_path(),
     };
     path_on_side.unwrap_or(file.path())
 }
 
 pub fn recorded_location(annotation: &Annotation) -> SharedString {
-    location(&annotation.file, annotation.side, annotation.lines)
+    match &annotation.anchor {
+        Anchor::File(lines) => {
+            format!("{} · {}", lines.file.display(), line_numbers(lines.lines)).into()
+        }
+        Anchor::Diff(lines) => diff_location(lines),
+    }
 }
 
-fn location(file: &Path, side: Option<Side>, lines: LineRange) -> SharedString {
-    let side = match side {
-        Some(Side::Old) => "old ",
-        Some(Side::New) => "new ",
-        None => "",
-    };
-    let lines = match <[u32; 2]>::from(lines) {
+fn diff_location(lines: &DiffLines) -> SharedString {
+    let on_side = |side: &str, lines: &FileLines| format!("{side} {}", line_numbers(lines.lines));
+    match lines {
+        DiffLines::Old(old) => format!("{} · {}", old.file.display(), on_side("old", old)),
+        DiffLines::New(new) => format!("{} · {}", new.file.display(), on_side("new", new)),
+        DiffLines::OldAndNew { old, new } if old.file == new.file => format!(
+            "{} · {}, {}",
+            new.file.display(),
+            on_side("old", old),
+            on_side("new", new)
+        ),
+        DiffLines::OldAndNew { old, new } => format!(
+            "{} · {}, {} · {}",
+            old.file.display(),
+            on_side("old", old),
+            new.file.display(),
+            on_side("new", new)
+        ),
+    }
+    .into()
+}
+
+fn line_numbers(lines: LineRange) -> String {
+    match <[u32; 2]>::from(lines) {
         [first, last] if first == last => format!("line {first}"),
         [first, last] => format!("lines {first}–{last}"),
-    };
-    format!("{} · {side}{lines}", file.display()).into()
+    }
 }
 
 fn without_final_line_ending(text: &str) -> &str {
@@ -214,41 +299,54 @@ impl AnnotationDraft {
 
 #[cfg(test)]
 mod tests {
+    use obelus_protocol::test_support::file_lines;
+
     use super::*;
 
     const RENAME: &str = "diff --git a/src/old.rs b/src/new.rs\nsimilarity index 80%\nrename from src/old.rs\nrename to src/new.rs\n--- a/src/old.rs\n+++ b/src/new.rs\n@@ -1,6 +1,6 @@\n a\n b\n c\n-d\n+D\n e\n f\n";
+
+    const SOCKET: &str = include_str!("../../tests/fixtures/socket.patch");
 
     fn renamed_file() -> DiffFile {
         DiffFile::parse(RENAME).unwrap().remove(0)
     }
 
-    fn lines(first: u32, last: u32) -> LineRange {
-        LineRange::try_from([first, last]).unwrap()
+    fn socket_file() -> DiffFile {
+        DiffFile::parse(SOCKET).unwrap().remove(0)
+    }
+
+    fn old_line(line: usize) -> DiffLinePosition {
+        DiffLinePosition::new("src/socket.rs", DiffSide::Original, line)
+    }
+
+    fn new_line(line: usize) -> DiffLinePosition {
+        DiffLinePosition::new("src/socket.rs", DiffSide::Modified, line)
+    }
+
+    fn across(from: DiffLinePosition, to: DiffLinePosition) -> DiffLineRange {
+        DiffLineRange::new(from.path().clone(), from.side(), from.line(), to.line())
+            .with_end_side(to.side())
     }
 
     #[test]
     fn a_range_on_the_new_side_anchors_the_new_path_its_lines_and_quote() {
-        let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6);
+        let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 6, 4);
 
-        let anchor = LineAnchor::of(&range, &renamed_file(), "D\ne\nf\n").unwrap();
+        let anchor = LineAnchor::of(&range, &renamed_file())
+            .unwrap()
+            .quoting("D\ne\nf\n");
 
         assert_eq!(
             anchor.annotated("why".to_owned()),
             Annotation {
-                file: PathBuf::from("src/new.rs"),
-                side: Some(Side::New),
-                lines: lines(4, 6),
+                anchor: Anchor::Diff(DiffLines::New(file_lines("src/new.rs", 4, 6))),
                 quote: "D\ne\nf".to_owned(),
                 comment: "why".to_owned(),
             }
         );
         assert_eq!(
             anchor.last_line(),
-            DiffLinePosition::new("src/new.rs", DiffSide::Modified, 6)
-        );
-        assert_eq!(
-            anchor.diff_range(),
-            DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6)
+            &DiffLinePosition::new("src/new.rs", DiffSide::Modified, 6)
         );
         assert_eq!(anchor.location(), "src/new.rs · new lines 4–6");
     }
@@ -257,25 +355,21 @@ mod tests {
     fn a_range_on_the_old_side_of_a_renamed_file_anchors_the_old_path() {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4);
 
-        let anchor = LineAnchor::of(&range, &renamed_file(), "d\r\n").unwrap();
+        let anchor = LineAnchor::of(&range, &renamed_file())
+            .unwrap()
+            .quoting("d\r\n");
 
         assert_eq!(
             anchor.annotated("gone".to_owned()),
             Annotation {
-                file: PathBuf::from("src/old.rs"),
-                side: Some(Side::Old),
-                lines: lines(4, 4),
+                anchor: Anchor::Diff(DiffLines::Old(file_lines("src/old.rs", 4, 4))),
                 quote: "d".to_owned(),
                 comment: "gone".to_owned(),
             }
         );
         assert_eq!(
             anchor.last_line(),
-            DiffLinePosition::new("src/new.rs", DiffSide::Original, 4)
-        );
-        assert_eq!(
-            anchor.diff_range(),
-            DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
+            &DiffLinePosition::new("src/new.rs", DiffSide::Original, 4)
         );
         assert_eq!(anchor.location(), "src/old.rs · old line 4");
     }
@@ -284,35 +378,130 @@ mod tests {
     fn only_the_final_line_ending_is_left_out_of_the_quote() {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 1, 2);
 
-        let anchor = LineAnchor::of(&range, &renamed_file(), "a\n\n").unwrap();
+        let anchor = LineAnchor::of(&range, &renamed_file())
+            .unwrap()
+            .quoting("a\n\n");
 
         assert_eq!(anchor.annotated(String::new()).quote, "a\n");
     }
 
     #[test]
-    fn a_quote_that_does_not_cover_every_line_of_the_range_anchors_nothing() {
-        let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 1, 30);
+    fn a_range_from_removed_to_added_lines_anchors_both_sides() {
+        let anchor = LineAnchor::of(&across(old_line(4), new_line(7)), &socket_file()).unwrap();
 
         assert_eq!(
-            LineAnchor::of(&range, &renamed_file(), "a\nb\nc\nD\ne\nf\n"),
+            anchor.annotated(String::new()).anchor,
+            Anchor::Diff(DiffLines::OldAndNew {
+                old: file_lines("src/socket.rs", 4, 5),
+                new: file_lines("src/socket.rs", 4, 7),
+            })
+        );
+        assert_eq!(anchor.last_line(), &new_line(7));
+        assert_eq!(
+            anchor.location(),
+            "src/socket.rs · old lines 4–5, new lines 4–7"
+        );
+    }
+
+    #[test]
+    fn a_range_dragged_up_across_sides_anchors_the_same_lines_in_patch_order() {
+        let downward = LineAnchor::of(&across(old_line(4), new_line(7)), &socket_file());
+
+        let upward = LineAnchor::of(&across(new_line(7), old_line(4)), &socket_file());
+
+        assert_eq!(upward, downward);
+        assert_eq!(upward.unwrap().last_line(), &new_line(7));
+    }
+
+    #[test]
+    fn a_context_line_in_a_range_across_sides_counts_on_the_new_side() {
+        let anchor = LineAnchor::of(&across(new_line(3), old_line(5)), &socket_file()).unwrap();
+
+        assert_eq!(
+            anchor.annotated(String::new()).anchor,
+            Anchor::Diff(DiffLines::OldAndNew {
+                old: file_lines("src/socket.rs", 4, 5),
+                new: file_lines("src/socket.rs", 3, 3),
+            })
+        );
+        assert_eq!(anchor.last_line(), &old_line(5));
+    }
+
+    #[test]
+    fn a_range_across_sides_of_a_renamed_file_locates_each_side_by_its_path() {
+        let range = DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
+            .with_end_side(DiffSide::Modified);
+
+        let anchor = LineAnchor::of(&range, &renamed_file()).unwrap();
+
+        assert_eq!(
+            anchor.location(),
+            "src/old.rs · old line 4, src/new.rs · new line 4"
+        );
+    }
+
+    #[test]
+    fn a_range_across_sides_ending_on_a_line_the_patch_lacks_anchors_nothing() {
+        assert_eq!(
+            LineAnchor::of(&across(old_line(4), new_line(30)), &socket_file()),
             None
         );
     }
 
     #[test]
+    fn every_line_of_an_anchor_across_sides_covers_both_ranges() {
+        let anchor = LineAnchor::of(&across(old_line(5), new_line(5)), &socket_file()).unwrap();
+
+        assert_eq!(
+            anchor.every_line().collect::<Vec<_>>(),
+            vec![old_line(5), new_line(4), new_line(5)]
+        );
+    }
+
+    #[test]
+    fn an_unchanged_line_between_removed_lines_of_a_range_across_sides_counts_on_both_sides() {
+        let patch = "diff --git a/src/socket.rs b/src/socket.rs\n--- a/src/socket.rs\n+++ b/src/socket.rs\n@@ -1,3 +1,2 @@\n-a\n b\n-c\n+C\n";
+        let file = DiffFile::parse(patch).unwrap().remove(0);
+
+        let anchor = LineAnchor::of(&across(old_line(1), new_line(2)), &file).unwrap();
+
+        assert_eq!(
+            anchor.location(),
+            "src/socket.rs · old lines 1–3, new lines 1–2"
+        );
+        assert_eq!(
+            anchor.every_line().collect::<Vec<_>>(),
+            vec![
+                old_line(1),
+                old_line(2),
+                old_line(3),
+                new_line(1),
+                new_line(2)
+            ]
+        );
+    }
+
+    #[test]
     fn a_recorded_annotation_anchors_where_the_range_it_came_from_did() {
-        let files = [renamed_file()];
-        for (range, quoted) in [
+        let files = [renamed_file(), socket_file()];
+        for (range, file) in [
             (
                 DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6),
-                "D\ne\nf\n",
+                &files[0],
             ),
             (
                 DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4),
-                "d\n",
+                &files[0],
             ),
+            (
+                DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
+                    .with_end_side(DiffSide::Modified),
+                &files[0],
+            ),
+            (across(old_line(4), new_line(7)), &files[1]),
+            (across(new_line(3), old_line(5)), &files[1]),
         ] {
-            let anchor = LineAnchor::of(&range, &files[0], quoted).unwrap();
+            let anchor = LineAnchor::of(&range, file).unwrap().quoting("q");
 
             let recorded = anchor.annotated("why".to_owned());
 
@@ -323,9 +512,7 @@ mod tests {
     #[test]
     fn a_recorded_annotation_on_a_file_the_patch_does_not_touch_anchors_nothing() {
         let annotation = Annotation {
-            file: PathBuf::from("src/elsewhere.rs"),
-            side: Some(Side::New),
-            lines: lines(1, 1),
+            anchor: Anchor::Diff(DiffLines::New(file_lines("src/elsewhere.rs", 1, 1))),
             quote: "a".to_owned(),
             comment: "lost".to_owned(),
         };
@@ -337,11 +524,9 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_annotation_without_a_side_anchors_nothing_in_a_diff() {
+    fn a_recorded_annotation_on_a_file_anchors_nothing_in_a_diff() {
         let annotation = Annotation {
-            file: PathBuf::from("src/new.rs"),
-            side: None,
-            lines: lines(1, 1),
+            anchor: Anchor::File(file_lines("src/new.rs", 1, 1)),
             quote: "a".to_owned(),
             comment: "doc comment".to_owned(),
         };
@@ -353,23 +538,13 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_annotation_without_a_side_is_located_by_its_file_and_lines() {
+    fn a_recorded_annotation_on_a_file_is_located_by_its_file_and_lines() {
         let annotation = Annotation {
-            file: PathBuf::from("/repo/doc.md"),
-            side: None,
-            lines: lines(3, 5),
+            anchor: Anchor::File(file_lines("/repo/doc.md", 3, 5)),
             quote: "a".to_owned(),
             comment: "why".to_owned(),
         };
 
         assert_eq!(recorded_location(&annotation), "/repo/doc.md · lines 3–5");
-    }
-
-    #[test]
-    fn a_range_crossing_from_one_side_to_the_other_anchors_nothing() {
-        let range = DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
-            .with_end_side(DiffSide::Modified);
-
-        assert_eq!(LineAnchor::of(&range, &renamed_file(), "d\nD\n"), None);
     }
 }

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::decision::{Decision, Ruling};
 use crate::session::{NewSession, Session, SessionId, SessionSummary};
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 

@@ -1,9 +1,7 @@
-use std::path::PathBuf;
-
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role};
-use obelus_protocol::test_support::{annotate_filing, lines, review_filing};
-use obelus_protocol::{Annotation, NewSession, Ruling, SessionId, Side, Verdict};
+use obelus_protocol::test_support::{annotate_filing, file_lines, review_filing};
+use obelus_protocol::{Anchor, Annotation, DiffLines, NewSession, Ruling, SessionId, Verdict};
 
 use crate::harness::Harness;
 use crate::scenarios::Scenario;
@@ -43,18 +41,12 @@ fn decided_review_session(harness: &mut Harness) -> anyhow::Result<()> {
             verdict: Verdict::ChangesRequested,
             comment: Some("Close. Log the socket path when the bind fails.".to_owned()),
             annotations: vec![
+                annotation(on_old("src/socket.rs", 4, 5), "Keep the panic message."),
                 annotation(
-                    "src/socket.rs",
-                    Some(Side::Old),
-                    4,
-                    5,
-                    "Keep the panic message.",
-                ),
-                annotation(
-                    "src/socket.rs",
-                    Some(Side::New),
-                    4,
-                    7,
+                    Anchor::Diff(DiffLines::OldAndNew {
+                        old: file_lines("src/socket.rs", 4, 5),
+                        new: file_lines("src/socket.rs", 4, 7),
+                    }),
                     "Return the error rather than logging it here.",
                 ),
             ],
@@ -80,24 +72,15 @@ fn decided_review_session_with_unshown_comments(harness: &mut Harness) -> anyhow
             comment: None,
             annotations: vec![
                 annotation(
-                    "src/socket.rs",
-                    Some(Side::New),
-                    4,
-                    7,
+                    on_new("src/socket.rs", 4, 7),
                     "Return the error rather than logging it here.",
                 ),
                 annotation(
-                    "src/socket.rs",
-                    Some(Side::New),
-                    40,
-                    42,
+                    on_new("src/socket.rs", 40, 42),
                     "This caller still unwraps the bind.",
                 ),
                 annotation(
-                    "src/listener.rs",
-                    Some(Side::New),
-                    12,
-                    12,
+                    on_new("src/listener.rs", 12, 12),
                     "Retry the bind here instead.",
                 ),
             ],
@@ -127,10 +110,7 @@ fn decided_review_session_with_comment_on_folded_context(
             verdict: Verdict::ChangesRequested,
             comment: None,
             annotations: vec![annotation(
-                "src/config.rs",
-                Some(Side::New),
-                6,
-                6,
+                on_new("src/config.rs", 6, 6),
                 "Read the timeout from the environment too.",
             )],
         },
@@ -153,10 +133,7 @@ fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
             verdict: Verdict::Approved,
             comment: None,
             annotations: vec![annotation(
-                "/repos/alpha/release-plan.md",
-                None,
-                3,
-                3,
+                Anchor::File(file_lines("/repos/alpha/release-plan.md", 3, 3)),
                 "Say why the queue comes first.",
             )],
         },
@@ -181,12 +158,18 @@ fn open_from_done(harness: &mut Harness, id: &SessionId) -> anyhow::Result<()> {
     })
 }
 
-fn annotation(file: &str, side: Option<Side>, first: u32, last: u32, comment: &str) -> Annotation {
+fn annotation(anchor: Anchor, comment: &str) -> Annotation {
     Annotation {
-        file: PathBuf::from(file),
-        side,
-        lines: lines(first, last),
+        anchor,
         quote: String::new(),
         comment: comment.to_owned(),
     }
+}
+
+fn on_old(file: &str, first: u32, last: u32) -> Anchor {
+    Anchor::Diff(DiffLines::Old(file_lines(file, first, last)))
+}
+
+fn on_new(file: &str, first: u32, last: u32) -> Anchor {
+    Anchor::Diff(DiffLines::New(file_lines(file, first, last)))
 }

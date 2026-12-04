@@ -41,9 +41,8 @@ fn decision_json(id: &SessionId) -> Value {
         "decided_at": DECIDED_AT,
         "comment": "close, but not yet",
         "annotations": [{
-            "file": "src/lib.rs",
-            "side": "new",
-            "lines": [12, 18],
+            "old": {"file": "src/lib.rs", "lines": [10, 11]},
+            "new": {"file": "src/lib.rs", "lines": [12, 18]},
             "quote": "fn main() {}",
             "comment": "what to change",
         }],

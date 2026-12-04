@@ -347,7 +347,7 @@ impl QueueWindow {
         }) else {
             return;
         };
-        let last_line = unsaved.anchor.last_line();
+        let last_line = unsaved.anchor.last_line().clone();
         let comment = unsaved.comment.focus_handle(cx);
         if let Some(review) = self.shown_diff_mut() {
             review

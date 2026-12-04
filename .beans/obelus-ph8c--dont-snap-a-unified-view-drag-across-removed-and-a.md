@@ -1,11 +1,11 @@
 ---
 # obelus-ph8c
 title: Don't snap a unified-view drag across removed and added lines to the added side
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-12-03T20:53:20Z
-updated_at: 2026-12-04T19:03:07Z
+updated_at: 2026-12-04T21:50:49Z
 blocked_by:
     - obelus-m442
 ---
@@ -23,8 +23,8 @@ Decide what a cross-side drag in unified view should do. Options:
 The second option changes the anchor model, so confirm it with the user before building it.
 
 ## Acceptance
-- [ ] Dragging from removed lines over the matching added lines in unified view no longer moves the selection to the added side without warning
-- [ ] A test covers the cross-side drag in unified view
+- [x] Dragging from removed lines over the matching added lines in unified view no longer moves the selection to the added side without warning
+- [x] A test covers the cross-side drag in unified view
 
 Touches the same code as obelus-tgsm and obelus-c52b; do it with them or after them, not alongside.
 
@@ -39,8 +39,23 @@ Settled with the user while starting this bean:
 - **Upstream follow-up:** offer longbridge/gpui-kit a small `DiffFile` accessor that gives a context row both positions (same shape as #4139), then drop the derivation once it's released.
 
 ## Plan
-- [ ] Protocol: per-side review anchor replaces `side`/`file`/`lines`; spec and skill doc updated
-- [ ] App: `LineAnchor` builds old/new ranges from a cross-side range via `source_lines()`, and rebuilds the `DiffLineRange` from a recorded annotation
-- [ ] App: one anchorability predicate and one restart place per gesture (obelus-tgsm, obelus-c52b); marker drag may cross sides in unified view
-- [ ] Location text shows both ranges (e.g. `old lines 40–42, new lines 40–41`)
-- [ ] File the upstream gpui-kit accessor follow-up bean
+- [x] Protocol: per-side review anchor replaces `side`/`file`/`lines`; spec and skill doc updated
+- [x] App: `LineAnchor` builds old/new ranges from a cross-side range via `source_lines()`, and rebuilds the `DiffLineRange` from a recorded annotation
+- [x] App: one anchorability predicate and one restart place per gesture (obelus-tgsm, obelus-c52b); marker drag may cross sides in unified view
+- [x] Location text shows both ranges (e.g. `old lines 40–42, new lines 40–41`)
+- [x] File the upstream gpui-kit accessor follow-up bean
+
+## Decisions (2026-12-04, while implementing)
+
+- **Context rows count on the new side only.** `source_lines()` reports an added line and a context line identically, so the derivation above can't tell them apart. A cross-side selection's `old` range covers the removed lines it spans; context and added lines go in `new`. The upstream accessor follow-up could later add context lines' old numbers.
+- There is no agent-facing skill doc in the repo; the spec is the only doc updated.
+
+## Summary of Changes
+
+- **Protocol:** `Annotation` carries an `Anchor`: `File(FileLines)` for annotate sessions (`file`, `lines`), or `Diff(DiffLines)` for reviews (`old`, `new` or both, each `{file, lines}`). Decoding rejects mixed or empty anchors. `Side` is gone and `PROTOCOL_VERSION` is 3.
+- **Store:** the decision record is format version 2, with a mirrored `AnchorRecord`. v1 records are not read (clean break), and loading skips them.
+- **App:** a unified-view selection may span removed and added lines. `LineAnchor::of` turns it into old/new ranges using `DiffFile::source_lines()` patch order; context rows count on the new side. `LineAnchor` stores its `DiffLines` and last line, and rebuilds both from a recorded annotation. `ReviewDiff::anchor_of` is the one anchorability predicate (obelus-tgsm, obelus-c52b). The location reads e.g. `src/socket.rs · old lines 4–5, new lines 4–7`.
+- **Spec:** the decision JSON and the review UI text describe the per-side anchor.
+- **Tests:** unit tests for cross-side anchors, round trips and interior context lines. Integration tests for the unified line-number and marker drags across sides, and the split marker drag that restarts. Scenario `diff-lines-commented-across-sides`.
+
+Follow-ups: obelus-mnfj (gpui-kit accessor; context lines and drags from a context old number), obelus-29ft (selection styling), obelus-j4zr (rename `LineAnchor`), obelus-c7sb (anchor kind vs subject).

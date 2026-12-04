@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 
 use crate::{
-    Annotation, Decision, DiffStat, Filing, LineRange, NewSession, Ruling, SessionId,
-    SessionMetadata, SessionSummary, Side, Subject, Title, Verdict,
+    Anchor, Annotation, Decision, DiffLines, DiffStat, FileLines, Filing, LineRange, NewSession,
+    Ruling, SessionId, SessionMetadata, SessionSummary, Subject, Title, Verdict,
 };
 
 pub const MARKDOWN_SNAPSHOT: &str = "# Doc\n";
@@ -89,9 +89,10 @@ pub fn review_decision(decided_at: &str) -> Decision {
             verdict: Verdict::ChangesRequested,
             comment: Some("close, but not yet".to_owned()),
             annotations: vec![Annotation {
-                file: PathBuf::from("src/lib.rs"),
-                side: Some(Side::New),
-                lines: lines(12, 18),
+                anchor: Anchor::Diff(DiffLines::OldAndNew {
+                    old: file_lines("src/lib.rs", 10, 11),
+                    new: file_lines("src/lib.rs", 12, 18),
+                }),
                 quote: "fn main() {}".to_owned(),
                 comment: "what to change".to_owned(),
             }],
@@ -106,14 +107,19 @@ pub fn annotate_decision(decided_at: &str) -> Decision {
             verdict: Verdict::Approved,
             comment: None,
             annotations: vec![Annotation {
-                file: PathBuf::from("/repo/doc.md"),
-                side: None,
-                lines: lines(3, 3),
+                anchor: Anchor::File(file_lines("/repo/doc.md", 3, 3)),
                 quote: "Some prose.".to_owned(),
                 comment: "a nit".to_owned(),
             }],
         },
         decided_at: timestamp(decided_at),
+    }
+}
+
+pub fn file_lines(file: impl Into<PathBuf>, first: u32, last: u32) -> FileLines {
+    FileLines {
+        file: file.into(),
+        lines: lines(first, last),
     }
 }
 

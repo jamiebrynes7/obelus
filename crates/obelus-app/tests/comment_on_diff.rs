@@ -359,16 +359,12 @@ fn decision_on_both_sides() -> serde_json::Value {
         "decision": "changes_requested",
         "annotations": [
             {
-                "file": "src/socket.rs",
-                "side": "old",
-                "lines": [4, 5],
+                "old": {"file": "src/socket.rs", "lines": [4, 5]},
                 "quote": "pub fn bind(path: &Path) -> UnixListener {\n    UnixListener::bind(path).unwrap()",
                 "comment": "keep the panic message",
             },
             {
-                "file": "src/socket.rs",
-                "side": "new",
-                "lines": [4, 7],
+                "new": {"file": "src/socket.rs", "lines": [4, 7]},
                 "quote": "pub fn bind(path: &Path) -> std::io::Result<UnixListener> {\n    UnixListener::bind(path).inspect_err(|error| {\n        tracing::error!(%error, \"failed to bind the socket\");\n    })",
                 "comment": "return the error instead",
             },
@@ -534,9 +530,7 @@ fn dragging_upwards_over_unchanged_lines_anchors_the_old_side_in_order(cx: &mut 
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "old",
-            "lines": [1, 2],
+            "old": {"file": "src/socket.rs", "lines": [1, 2]},
             "quote": "use std::os::unix::net::UnixListener;\nuse std::path::Path;",
             "comment": "sort these",
         }])
@@ -544,7 +538,7 @@ fn dragging_upwards_over_unchanged_lines_anchors_the_old_side_in_order(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn a_drag_that_crosses_to_the_other_side_starts_again_on_that_side(cx: &mut TestAppContext) {
+fn a_unified_drag_from_removed_over_added_lines_anchors_both_sides(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
 
@@ -554,16 +548,67 @@ fn a_drag_that_crosses_to_the_other_side_starts_again_on_that_side(cx: &mut Test
         line(Gutter::Old, 5),
         line(Gutter::New, 5),
         0,
-        "only the new line",
+        "both sides",
     );
     request_changes(cx, window);
 
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "new",
-            "lines": [5, 5],
+            "old": {"file": "src/socket.rs", "lines": [5, 5]},
+            "new": {"file": "src/socket.rs", "lines": [4, 5]},
+            "quote": "    UnixListener::bind(path).unwrap()\npub fn bind(path: &Path) -> std::io::Result<UnixListener> {\n    UnixListener::bind(path).inspect_err(|error| {",
+            "comment": "both sides",
+        }])
+    );
+}
+
+#[gpui_kit::test]
+fn a_unified_drag_from_the_start_comment_button_across_sides_anchors_both_sides(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+
+    pick_from_start_comment(cx, window, line(Gutter::Old, 4), line(Gutter::New, 7));
+    write_comment(cx, window, 0, "both sides");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0],
+        json!({
+            "old": {"file": "src/socket.rs", "lines": [4, 5]},
+            "new": {"file": "src/socket.rs", "lines": [4, 7]},
+            "quote": "pub fn bind(path: &Path) -> UnixListener {\n    UnixListener::bind(path).unwrap()\npub fn bind(path: &Path) -> std::io::Result<UnixListener> {\n    UnixListener::bind(path).inspect_err(|error| {\n        tracing::error!(%error, \"failed to bind the socket\");\n    })",
+            "comment": "both sides",
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn a_split_drag_from_the_start_comment_button_across_sides_starts_again_on_the_other_side(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    show_as(cx, window, DiffMode::Split);
+    let (from, to) = (line(Gutter::Old, 5), line(Gutter::New, 5));
+    hover(cx, window, from);
+
+    act(cx, window, |window, cx| {
+        let pressed = start_comment_button(window, from);
+        window.pointer_down(pressed, MouseButton::Left, cx);
+        let released = line_number(window, to);
+        window.pointer_move(released, Some(MouseButton::Left), cx);
+        window.pointer_up(released, MouseButton::Left, cx);
+    });
+    write_comment(cx, window, 0, "only the new line");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"],
+        json!([{
+            "new": {"file": "src/socket.rs", "lines": [5, 5]},
             "quote": "    UnixListener::bind(path).inspect_err(|error| {",
             "comment": "only the new line",
         }])
@@ -588,9 +633,7 @@ fn clicking_a_line_number_anchors_a_comment_to_that_line(cx: &mut TestAppContext
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "new",
-            "lines": [7, 7],
+            "new": {"file": "src/socket.rs", "lines": [7, 7]},
             "quote": "    })",
             "comment": "drop the braces",
         }])
@@ -616,9 +659,7 @@ fn a_blank_comment_box_moves_to_the_next_selection(cx: &mut TestAppContext) {
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "old",
-            "lines": [4, 4],
+            "old": {"file": "src/socket.rs", "lines": [4, 4]},
             "quote": "pub fn bind(path: &Path) -> UnixListener {",
             "comment": "the old signature",
         }])
@@ -721,9 +762,7 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "new",
-            "lines": [5, 5],
+            "new": {"file": "src/socket.rs", "lines": [5, 5]},
             "quote": "    UnixListener::bind(path).inspect_err(|error| {",
             "comment": "kept",
         }])
@@ -780,9 +819,7 @@ fn dragging_from_the_start_comment_button_anchors_a_comment_to_the_lines_passed_
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "new",
-            "lines": [5, 7],
+            "new": {"file": "src/socket.rs", "lines": [5, 7]},
             "quote": "    UnixListener::bind(path).inspect_err(|error| {\n        tracing::error!(%error, \"failed to bind the socket\");\n    })",
             "comment": "return the error",
         }])
@@ -803,9 +840,7 @@ fn dragging_upwards_from_the_start_comment_button_anchors_the_lines_in_order(
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "old",
-            "lines": [4, 5],
+            "old": {"file": "src/socket.rs", "lines": [4, 5]},
             "quote": "pub fn bind(path: &Path) -> UnixListener {\n    UnixListener::bind(path).unwrap()",
             "comment": "the old body",
         }])
@@ -824,9 +859,7 @@ fn pressing_the_start_comment_button_without_dragging_anchors_that_line(cx: &mut
     assert_eq!(
         decision_json(&daemon, &id)["annotations"],
         json!([{
-            "file": "src/socket.rs",
-            "side": "new",
-            "lines": [7, 7],
+            "new": {"file": "src/socket.rs", "lines": [7, 7]},
             "quote": "    })",
             "comment": "drop the braces",
         }])
@@ -885,7 +918,7 @@ fn shift_pressing_the_start_comment_button_extends_the_selection_to_that_line(
     request_changes(cx, window);
 
     assert_eq!(
-        decision_json(&daemon, &id)["annotations"][0]["lines"],
+        decision_json(&daemon, &id)["annotations"][0]["new"]["lines"],
         json!([5, 7])
     );
 }
@@ -1129,9 +1162,7 @@ fn drag_over_line_numbers_one_move_per_update(
 
 fn decision_on_the_second_hunk() -> serde_json::Value {
     json!([{
-        "file": "src/socket.rs",
-        "side": "new",
-        "lines": [20, 22],
+        "new": {"file": "src/socket.rs", "lines": [20, 22]},
         "quote": "pub fn remove(path: &Path) {\n    std::fs::remove_file(path).ok();\n}",
         "comment": "only the second hunk",
     }])

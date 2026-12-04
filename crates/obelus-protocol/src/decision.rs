@@ -12,13 +12,6 @@ pub enum Verdict {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Side {
-    Old,
-    New,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "[u32; 2]", into = "[u32; 2]")]
 pub struct LineRange {
     first: u32,
@@ -53,11 +46,116 @@ impl From<LineRange> for [u32; 2] {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Annotation {
+pub struct FileLines {
     pub file: PathBuf,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub side: Option<Side>,
     pub lines: LineRange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffLines {
+    Old(FileLines),
+    New(FileLines),
+    OldAndNew { old: FileLines, new: FileLines },
+}
+
+impl DiffLines {
+    pub fn old_lines(&self) -> Option<&FileLines> {
+        match self {
+            Self::Old(old) | Self::OldAndNew { old, .. } => Some(old),
+            Self::New(_) => None,
+        }
+    }
+
+    pub fn new_lines(&self) -> Option<&FileLines> {
+        match self {
+            Self::New(new) | Self::OldAndNew { new, .. } => Some(new),
+            Self::Old(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "AnchorFields", into = "AnchorFields")]
+pub enum Anchor {
+    File(FileLines),
+    Diff(DiffLines),
+}
+
+#[derive(Serialize, Deserialize)]
+struct AnchorFields {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lines: Option<LineRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    old: Option<FileLines>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new: Option<FileLines>,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidAnchor {
+    #[error("an annotation anchors either `file` and `lines` or `old` and `new`, not both")]
+    Mixed,
+    #[error("an annotation needs `file` and `lines`, or `old`, `new` or both")]
+    Missing,
+}
+
+impl TryFrom<AnchorFields> for Anchor {
+    type Error = InvalidAnchor;
+
+    fn try_from(fields: AnchorFields) -> Result<Self, Self::Error> {
+        let file_lines = match (fields.file, fields.lines) {
+            (Some(file), Some(lines)) => Some(FileLines { file, lines }),
+            (None, None) => None,
+            _ => return Err(InvalidAnchor::Missing),
+        };
+        match (file_lines, fields.old, fields.new) {
+            (Some(lines), None, None) => Ok(Self::File(lines)),
+            (Some(_), _, _) => Err(InvalidAnchor::Mixed),
+            (None, Some(old), Some(new)) => Ok(Self::Diff(DiffLines::OldAndNew { old, new })),
+            (None, Some(old), None) => Ok(Self::Diff(DiffLines::Old(old))),
+            (None, None, Some(new)) => Ok(Self::Diff(DiffLines::New(new))),
+            (None, None, None) => Err(InvalidAnchor::Missing),
+        }
+    }
+}
+
+impl From<Anchor> for AnchorFields {
+    fn from(anchor: Anchor) -> Self {
+        let none = Self {
+            file: None,
+            lines: None,
+            old: None,
+            new: None,
+        };
+        match anchor {
+            Anchor::File(FileLines { file, lines }) => Self {
+                file: Some(file),
+                lines: Some(lines),
+                ..none
+            },
+            Anchor::Diff(DiffLines::Old(old)) => Self {
+                old: Some(old),
+                ..none
+            },
+            Anchor::Diff(DiffLines::New(new)) => Self {
+                new: Some(new),
+                ..none
+            },
+            Anchor::Diff(DiffLines::OldAndNew { old, new }) => Self {
+                old: Some(old),
+                new: Some(new),
+                ..none
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Annotation {
+    #[serde(flatten)]
+    pub anchor: Anchor,
     pub quote: String,
     pub comment: String,
 }
@@ -84,7 +182,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{annotate_decision, review_decision};
+    use crate::test_support::{annotate_decision, file_lines, review_decision};
 
     #[test]
     fn a_review_decision_has_the_spec_wire_shape() {
@@ -99,9 +197,8 @@ mod tests {
                 "decided_at": "2026-11-29T12:00:00Z",
                 "comment": "close, but not yet",
                 "annotations": [{
-                    "file": "src/lib.rs",
-                    "side": "new",
-                    "lines": [12, 18],
+                    "old": {"file": "src/lib.rs", "lines": [10, 11]},
+                    "new": {"file": "src/lib.rs", "lines": [12, 18]},
                     "quote": "fn main() {}",
                     "comment": "what to change",
                 }],
@@ -111,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn an_annotate_decision_omits_side_and_an_absent_comment() {
+    fn an_annotate_decision_anchors_a_file_and_omits_an_absent_comment() {
         let decision = annotate_decision("2026-11-29T12:00:00Z");
 
         let json = serde_json::to_value(&decision).unwrap();
@@ -130,6 +227,63 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<Decision>(json).unwrap(), decision);
+    }
+
+    #[test]
+    fn a_review_annotation_may_anchor_one_side_alone() {
+        for (side, lines) in [
+            ("old", DiffLines::Old(file_lines("src/lib.rs", 4, 4))),
+            ("new", DiffLines::New(file_lines("src/lib.rs", 4, 4))),
+        ] {
+            let json = json!({side: {"file": "src/lib.rs", "lines": [4, 4]}});
+
+            assert_eq!(
+                serde_json::to_value(Anchor::Diff(lines.clone())).unwrap(),
+                json
+            );
+            assert_eq!(
+                serde_json::from_value::<Anchor>(json).unwrap(),
+                Anchor::Diff(lines)
+            );
+        }
+    }
+
+    #[test]
+    fn an_anchor_mixing_file_lines_with_diff_lines_is_rejected() {
+        let error = serde_json::from_value::<Annotation>(json!({
+            "file": "src/lib.rs",
+            "lines": [1, 2],
+            "old": {"file": "src/lib.rs", "lines": [1, 2]},
+            "quote": "a",
+            "comment": "b",
+        }))
+        .unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains(&InvalidAnchor::Mixed.to_string()),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_anchor_without_lines_is_rejected() {
+        for anchor in [
+            json!({}),
+            json!({"file": "src/lib.rs"}),
+            json!({"lines": [1, 2]}),
+            json!({"file": "src/lib.rs", "side": "new"}),
+        ] {
+            let error = serde_json::from_value::<Anchor>(anchor).unwrap_err();
+
+            assert!(
+                error
+                    .to_string()
+                    .contains(&InvalidAnchor::Missing.to_string()),
+                "{error}"
+            );
+        }
     }
 
     #[test]

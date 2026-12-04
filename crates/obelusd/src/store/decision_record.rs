@@ -1,10 +1,13 @@
 use std::path::PathBuf;
 
 use jiff::Timestamp;
-use obelus_protocol::{Annotation, Decision, InvalidLineRange, LineRange, Ruling, Side, Verdict};
+use obelus_protocol::{
+    Anchor, Annotation, Decision, DiffLines, FileLines, InvalidLineRange, LineRange, Ruling,
+    Verdict,
+};
 use serde::{Deserialize, Serialize};
 
-const DECISION_RECORD_FORMAT_VERSION: u32 = 1;
+const DECISION_RECORD_FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UnreadableDecisionRecord {
@@ -42,19 +45,28 @@ enum VerdictRecord {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct AnnotationRecord {
-    file: PathBuf,
-    side: Option<SideRecord>,
-    first_line: u32,
-    last_line: u32,
+    anchor: AnchorRecord,
     quote: String,
     comment: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum SideRecord {
-    Old,
-    New,
+enum AnchorRecord {
+    File(FileLinesRecord),
+    Old(FileLinesRecord),
+    New(FileLinesRecord),
+    OldAndNew {
+        old: FileLinesRecord,
+        new: FileLinesRecord,
+    },
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct FileLinesRecord {
+    file: PathBuf,
+    first_line: u32,
+    last_line: u32,
 }
 
 impl DecisionRecord {
@@ -115,12 +127,8 @@ impl TryFrom<DecisionRecord> for Decision {
 
 impl From<&Annotation> for AnnotationRecord {
     fn from(annotation: &Annotation) -> Self {
-        let [first_line, last_line] = <[u32; 2]>::from(annotation.lines);
         Self {
-            file: annotation.file.clone(),
-            side: annotation.side.map(SideRecord::from),
-            first_line,
-            last_line,
+            anchor: AnchorRecord::from(&annotation.anchor),
             quote: annotation.quote.clone(),
             comment: annotation.comment.clone(),
         }
@@ -132,11 +140,61 @@ impl TryFrom<AnnotationRecord> for Annotation {
 
     fn try_from(record: AnnotationRecord) -> Result<Self, Self::Error> {
         Ok(Self {
-            file: record.file,
-            side: record.side.map(Side::from),
-            lines: LineRange::try_from([record.first_line, record.last_line])?,
+            anchor: Anchor::try_from(record.anchor)?,
             quote: record.quote,
             comment: record.comment,
+        })
+    }
+}
+
+impl From<&Anchor> for AnchorRecord {
+    fn from(anchor: &Anchor) -> Self {
+        match anchor {
+            Anchor::File(lines) => Self::File(lines.into()),
+            Anchor::Diff(DiffLines::Old(old)) => Self::Old(old.into()),
+            Anchor::Diff(DiffLines::New(new)) => Self::New(new.into()),
+            Anchor::Diff(DiffLines::OldAndNew { old, new }) => Self::OldAndNew {
+                old: old.into(),
+                new: new.into(),
+            },
+        }
+    }
+}
+
+impl TryFrom<AnchorRecord> for Anchor {
+    type Error = InvalidLineRange;
+
+    fn try_from(record: AnchorRecord) -> Result<Self, Self::Error> {
+        Ok(match record {
+            AnchorRecord::File(lines) => Self::File(lines.try_into()?),
+            AnchorRecord::Old(old) => Self::Diff(DiffLines::Old(old.try_into()?)),
+            AnchorRecord::New(new) => Self::Diff(DiffLines::New(new.try_into()?)),
+            AnchorRecord::OldAndNew { old, new } => Self::Diff(DiffLines::OldAndNew {
+                old: old.try_into()?,
+                new: new.try_into()?,
+            }),
+        })
+    }
+}
+
+impl From<&FileLines> for FileLinesRecord {
+    fn from(lines: &FileLines) -> Self {
+        let [first_line, last_line] = <[u32; 2]>::from(lines.lines);
+        Self {
+            file: lines.file.clone(),
+            first_line,
+            last_line,
+        }
+    }
+}
+
+impl TryFrom<FileLinesRecord> for FileLines {
+    type Error = InvalidLineRange;
+
+    fn try_from(record: FileLinesRecord) -> Result<Self, Self::Error> {
+        Ok(Self {
+            file: record.file,
+            lines: LineRange::try_from([record.first_line, record.last_line])?,
         })
     }
 }
@@ -161,41 +219,33 @@ impl From<VerdictRecord> for Verdict {
     }
 }
 
-impl From<Side> for SideRecord {
-    fn from(side: Side) -> Self {
-        match side {
-            Side::Old => Self::Old,
-            Side::New => Self::New,
-        }
-    }
-}
-
-impl From<SideRecord> for Side {
-    fn from(record: SideRecord) -> Self {
-        match record {
-            SideRecord::Old => Self::Old,
-            SideRecord::New => Self::New,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use obelus_protocol::test_support::{annotate_decision, review_decision};
+    use obelus_protocol::test_support::{annotate_decision, file_lines, review_decision};
 
     use super::*;
 
     const GOLDEN_RECORD: &str = r#"{
-  "format_version": 1,
+  "format_version": 2,
   "verdict": "changes_requested",
   "decided_at": "2026-11-29T12:00:00Z",
   "comment": "close, but not yet",
   "annotations": [
     {
-      "file": "src/lib.rs",
-      "side": "new",
-      "first_line": 12,
-      "last_line": 18,
+      "anchor": {
+        "old_and_new": {
+          "old": {
+            "file": "src/lib.rs",
+            "first_line": 10,
+            "last_line": 11
+          },
+          "new": {
+            "file": "src/lib.rs",
+            "first_line": 12,
+            "last_line": 18
+          }
+        }
+      },
       "quote": "fn main() {}",
       "comment": "what to change"
     }
@@ -225,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn an_annotate_decision_round_trips_without_a_side_or_comment() {
+    fn an_annotate_decision_round_trips_with_a_file_anchor_and_no_comment() {
         let annotate = annotate_decision("2026-11-29T12:00:00Z");
         let encoded = DecisionRecord::from(&annotate).to_json().unwrap();
 
@@ -235,11 +285,27 @@ mod tests {
     }
 
     #[test]
+    fn a_review_decision_anchoring_one_side_round_trips() {
+        for lines in [
+            DiffLines::Old(file_lines("src/old.rs", 4, 5)),
+            DiffLines::New(file_lines("src/new.rs", 4, 7)),
+        ] {
+            let mut one_side = decision();
+            one_side.ruling.annotations[0].anchor = Anchor::Diff(lines);
+            let encoded = DecisionRecord::from(&one_side).to_json().unwrap();
+
+            let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+
+            assert_eq!(Decision::try_from(decoded).unwrap(), one_side);
+        }
+    }
+
+    #[test]
     fn rejects_a_format_version_it_does_not_know() {
-        let error = decode(r#"{"format_version": 2, "shape": "entirely different"}"#).unwrap_err();
+        let error = decode(r#"{"format_version": 3, "shape": "entirely different"}"#).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableDecisionRecord::UnknownFormatVersion(2)),
+            matches!(error, UnreadableDecisionRecord::UnknownFormatVersion(3)),
             "{error:?}"
         );
     }
