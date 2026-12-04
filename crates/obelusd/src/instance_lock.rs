@@ -6,6 +6,7 @@ const LOCK_FILE_NAME: &str = "obelusd.lock";
 
 #[derive(Debug)]
 pub struct InstanceLock {
+    root: PathBuf,
     locked_file: File,
 }
 
@@ -28,10 +29,17 @@ impl InstanceLock {
             Err(source) => return Err(AcquireError::Io { path, source }),
         };
         match file.try_lock() {
-            Ok(()) => Ok(Self { locked_file: file }),
+            Ok(()) => Ok(Self {
+                root: root.to_path_buf(),
+                locked_file: file,
+            }),
             Err(TryLockError::WouldBlock) => Err(AcquireError::HeldElsewhere),
             Err(TryLockError::Error(source)) => Err(AcquireError::Io { path, source }),
         }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 }
 
@@ -68,6 +76,14 @@ mod tests {
 
         assert!(InstanceLock::acquire(root.path()).is_ok());
         drop(surviving_duplicate);
+    }
+
+    #[test]
+    fn the_lock_names_the_root_it_was_acquired_on() {
+        let root = tempfile::tempdir().unwrap();
+        let lock = InstanceLock::acquire(root.path()).unwrap();
+
+        assert_eq!(lock.root(), root.path());
     }
 
     #[test]

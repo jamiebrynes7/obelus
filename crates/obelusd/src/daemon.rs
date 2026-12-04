@@ -75,11 +75,9 @@ impl Daemon {
                 AcquireError::Io { path, source } => StartError::Lock { path, source },
             },
         )?);
-        let store = Store::open(home.root(), Arc::clone(&instance)).map_err(|source| {
-            StartError::OpenStore {
-                root: home.root().to_path_buf(),
-                source,
-            }
+        let store = Store::open(Arc::clone(&instance)).map_err(|source| StartError::OpenStore {
+            root: instance.root().to_path_buf(),
+            source,
         })?;
         let queue = Arc::new(Queue::new(store, clock));
         queue.prune_decided_longer_ago_than(config.retention);

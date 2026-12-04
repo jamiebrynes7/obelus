@@ -61,8 +61,7 @@ pub fn read_stored_decision(root: &Path, id: &SessionId) -> io::Result<Decision>
 }
 
 pub struct Store {
-    _instance: Arc<InstanceLock>,
-    root: PathBuf,
+    instance: Arc<InstanceLock>,
     index: BTreeMap<SessionId, IndexedSession>,
 }
 
@@ -83,8 +82,8 @@ pub enum StoreError {
 }
 
 impl Store {
-    pub fn open(root: &Path, instance: Arc<InstanceLock>) -> io::Result<Self> {
-        let sessions_dir = sessions_dir(root);
+    pub fn open(instance: Arc<InstanceLock>) -> io::Result<Self> {
+        let sessions_dir = sessions_dir(instance.root());
         create_owner_only_dir(&sessions_dir)?;
         let mut index = BTreeMap::new();
         for entry in fs::read_dir(&sessions_dir)? {
@@ -125,11 +124,7 @@ impl Store {
                 ),
             }
         }
-        Ok(Self {
-            _instance: instance,
-            root: root.to_path_buf(),
-            index,
-        })
+        Ok(Self { instance, index })
     }
 
     pub fn create(
@@ -264,7 +259,7 @@ impl Store {
     }
 
     fn session_dir(&self, id: &SessionId) -> PathBuf {
-        session_dir(&self.root, id)
+        session_dir(self.instance.root(), id)
     }
 
     fn unused_id(&self) -> io::Result<SessionId> {
@@ -337,7 +332,7 @@ mod tests {
     use crate::instance_lock::AcquireError;
 
     fn open_store(root: &Path) -> Store {
-        Store::open(root, Arc::new(InstanceLock::acquire(root).unwrap())).unwrap()
+        Store::open(Arc::new(InstanceLock::acquire(root).unwrap())).unwrap()
     }
 
     fn at(timestamp: &str) -> Timestamp {
