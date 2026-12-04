@@ -16,7 +16,7 @@ mod loading;
 mod records;
 mod staging;
 
-use crate::instance_lock::InstanceLock;
+use crate::instance::Instance;
 use crate::owner_only_dir::create_owner_only_dir;
 use decision_record::DecisionRecord;
 use loading::{
@@ -61,7 +61,7 @@ pub fn read_stored_decision(root: &Path, id: &SessionId) -> io::Result<Decision>
 }
 
 pub struct Store {
-    instance: Arc<InstanceLock>,
+    instance: Arc<Instance>,
     index: BTreeMap<SessionId, IndexedSession>,
 }
 
@@ -82,8 +82,8 @@ pub enum StoreError {
 }
 
 impl Store {
-    pub fn open(instance: Arc<InstanceLock>) -> io::Result<Self> {
-        let sessions_dir = sessions_dir(instance.root());
+    pub fn open(instance: Arc<Instance>) -> io::Result<Self> {
+        let sessions_dir = sessions_dir(instance.home().root());
         create_owner_only_dir(&sessions_dir)?;
         let mut index = BTreeMap::new();
         for entry in fs::read_dir(&sessions_dir)? {
@@ -259,7 +259,7 @@ impl Store {
     }
 
     fn session_dir(&self, id: &SessionId) -> PathBuf {
-        session_dir(self.instance.root(), id)
+        session_dir(self.instance.home().root(), id)
     }
 
     fn unused_id(&self) -> io::Result<SessionId> {
@@ -327,12 +327,13 @@ mod tests {
     };
 
     use jiff::SignedDuration;
+    use obelus_protocol::Home;
 
     use super::*;
-    use crate::instance_lock::AcquireError;
+    use crate::instance::ClaimError;
 
     fn open_store(root: &Path) -> Store {
-        Store::open(Arc::new(InstanceLock::acquire(root).unwrap())).unwrap()
+        Store::open(Arc::new(Instance::claim(&Home::new(root)).unwrap())).unwrap()
     }
 
     fn at(timestamp: &str) -> Timestamp {
@@ -345,11 +346,11 @@ mod tests {
         let store = open_store(root.path());
 
         assert!(matches!(
-            InstanceLock::acquire(root.path()),
-            Err(AcquireError::HeldElsewhere)
+            Instance::claim(&Home::new(root.path())),
+            Err(ClaimError::HeldElsewhere)
         ));
         drop(store);
-        assert!(InstanceLock::acquire(root.path()).is_ok());
+        assert!(Instance::claim(&Home::new(root.path())).is_ok());
     }
 
     #[test]

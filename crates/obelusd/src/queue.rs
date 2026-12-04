@@ -83,17 +83,18 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use jiff::{SignedDuration, Timestamp};
+    use obelus_protocol::Home;
     use obelus_protocol::test_support::{annotate_session, review_decision};
     use tokio::sync::broadcast::error::TryRecvError;
 
     use super::*;
-    use crate::instance_lock::InstanceLock;
+    use crate::instance::Instance;
     use crate::test_support::TestClock;
 
     const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
     fn queue_on(root: &std::path::Path, clock: Arc<TestClock>) -> Queue {
-        let store = Store::open(Arc::new(InstanceLock::acquire(root).unwrap())).unwrap();
+        let store = Store::open(Arc::new(Instance::claim(&Home::new(root)).unwrap())).unwrap();
         Queue::new(store, clock)
     }
 

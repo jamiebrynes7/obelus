@@ -52,6 +52,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use obelus_protocol::Home;
     use obelus_protocol::SessionMetadata;
     use obelus_protocol::test_support::annotate_session;
     use tempfile::TempDir;
@@ -59,7 +60,7 @@ mod tests {
 
     use super::*;
     use crate::clock::SystemClock;
-    use crate::instance_lock::InstanceLock;
+    use crate::instance::Instance;
     use crate::queue::Queue;
     use crate::store::Store;
 
@@ -82,7 +83,7 @@ mod tests {
     fn queue_notifying(notifier: Arc<dyn Notifier>) -> NotifiedQueue {
         let root = tempfile::tempdir().unwrap();
         let queue = Arc::new(Queue::new(
-            Store::open(Arc::new(InstanceLock::acquire(root.path()).unwrap())).unwrap(),
+            Store::open(Arc::new(Instance::claim(&Home::new(root.path())).unwrap())).unwrap(),
             Arc::new(SystemClock),
         ));
         let runtime = Runtime::new().unwrap();
