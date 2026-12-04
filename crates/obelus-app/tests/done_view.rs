@@ -130,7 +130,13 @@ fn show_done(cx: &mut TestAppContext, window: AnyWindowHandle) {
 }
 
 fn back_to_pending(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    act(cx, window, |window, cx| window.click("back-to-pending", cx));
+    act(cx, window, |window, cx| {
+        assert_eq!(
+            window.find("back-to-pending").label(),
+            Some("Back to pending sessions")
+        );
+        window.click("back-to-pending", cx);
+    });
 }
 
 fn annotation(file: &str, side: Option<Side>, first: u32, last: u32, comment: &str) -> Annotation {

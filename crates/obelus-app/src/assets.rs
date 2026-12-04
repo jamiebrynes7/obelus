@@ -46,6 +46,7 @@ mod tests {
             IconName::MessageSquare,
             IconName::MessageSquareText,
             IconName::ChevronDown,
+            IconName::ChevronLeft,
             IconName::ChevronsLeft,
             IconName::File,
             IconName::Folder,

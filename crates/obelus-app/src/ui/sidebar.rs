@@ -228,6 +228,7 @@ fn show_done(queue: &SessionQueue, cx: &Context<QueueWindow>) -> Option<AnyEleme
 }
 
 fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+    let back = "Back to pending sessions";
     div()
         .flex()
         .items_center()
@@ -237,9 +238,11 @@ fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
         .border_color(cx.theme().sidebar_border)
         .child(
             Button::new("back-to-pending")
+                .small()
                 .ghost()
-                .xsmall()
-                .label("‹ Back")
+                .icon(Icon::new(IconName::ChevronLeft))
+                .tooltip(back)
+                .accessibility_label(back)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.show_in_sidebar(SidebarView::Pending, cx)
                 })),
