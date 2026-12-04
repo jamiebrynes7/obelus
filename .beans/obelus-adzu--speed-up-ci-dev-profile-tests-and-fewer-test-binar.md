@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-03T22:27:08Z
-updated_at: 2026-12-04T16:29:25Z
+updated_at: 2026-12-04T17:21:31Z
 ---
 
 CI's nix flake check spends ~2m25s compiling nextest in release (crane's default profile) and links 18 test binaries. Build rust-test/rust-clippy in a dev profile with their own deps artifact, keep release for the package, and keep both deps archives small enough that the extra download does not eat the gain.
@@ -29,4 +29,6 @@ Rebuild of the Rust checks with deps cached, 3 cores per build (this Mac is ~3x 
 | build | 18s | 18s |
 | all three in parallel | 69-89s | 41s |
 
-Deps archives a Rust-changing PR downloads: 583 MiB before; 262 MiB (dev) + 182 MiB (release) = 444 MiB after.
+Deps archives a Rust-changing PR downloads: 583 MiB before; 358 MiB (dev) + 238 MiB (release) = 596 MiB after.
+
+-19 --long=27 got them to 262 + 182 MiB, but compressing took ~5 minutes per archive on the CI runner (cold run on #88), against ~2s for --long=27 at the default level.
