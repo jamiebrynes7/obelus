@@ -53,6 +53,13 @@ jobs:
           server-url: https://nimbus.jb7.sh
           skip-push: ${{ github.ref != 'refs/heads/main' }}
 
+      - name: Check everything but the release package
+        run: |
+          nix eval --json .#checks.aarch64-darwin --apply \
+            'checks: builtins.attrNames (removeAttrs checks [ "build" "bundle-layout" "home-manager-module" ])' \
+            | jq -r '.[] | ".#checks.aarch64-darwin." + .' \
+            | xargs nix build --no-link --print-build-logs
+
       - name: Find whether the pull request touches packaging
         id: scope
         if: github.event_name == 'pull_request'
@@ -62,14 +69,6 @@ jobs:
             echo "packaging=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check everything
+      - name: Check the release package
         if: github.event_name != 'pull_request' || steps.scope.outputs.packaging == 'true'
         run: nix flake check --print-build-logs
-
-      - name: Check everything but the release package
-        if: github.event_name == 'pull_request' && steps.scope.outputs.packaging != 'true'
-        run: |
-          nix eval --json .#checks.aarch64-darwin --apply \
-            'checks: builtins.attrNames (removeAttrs checks [ "build" "bundle-layout" "home-manager-module" ])' \
-            | jq -r '.[] | ".#checks.aarch64-darwin." + .' \
-            | xargs nix build --no-link --print-build-logs
