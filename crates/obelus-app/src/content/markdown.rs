@@ -27,6 +27,7 @@ pub enum BlockKind {
     Code,
     Table,
     Quote,
+    Footnote,
     Rule,
     Other,
 }
@@ -44,7 +45,7 @@ impl MarkdownDoc {
             .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
-            .flat_map(anchorable)
+            .flat_map(block_nodes)
             .map(|node| Block::of(node, source, &definitions))
             .collect();
         Self { blocks }
@@ -55,7 +56,7 @@ impl MarkdownDoc {
     }
 }
 
-fn anchorable(node: &Node) -> Vec<&Node> {
+fn block_nodes(node: &Node) -> Vec<&Node> {
     match node {
         Node::List(list) => list.children.iter().collect(),
         Node::Definition(_) => Vec::new(),
@@ -108,6 +109,12 @@ fn rendered_with_its_definitions(node: &Node, verbatim: &str, definitions: &Defi
 }
 
 fn plain_text(node: &Node) -> String {
+    if let Node::FootnoteReference(reference) = node {
+        return format!(
+            "[^{}]",
+            reference.label.as_deref().unwrap_or(&reference.identifier)
+        );
+    }
     let Some(children) = node.children() else {
         return node.to_string();
     };
@@ -156,6 +163,7 @@ impl BlockKind {
             Node::Code(_) => Self::Code,
             Node::Table(_) => Self::Table,
             Node::Blockquote(_) => Self::Quote,
+            Node::FootnoteDefinition(_) => Self::Footnote,
             Node::ThematicBreak(_) => Self::Rule,
             _ => Self::Other,
         }
@@ -263,6 +271,31 @@ mod tests {
             "See [the spec][S] and ![logo][l].\n\n[s]: https://example.com/spec\n[l]: logo.png"
         );
         assert_eq!(&*blocks[1].rendered, "# After");
+    }
+
+    #[test]
+    fn a_footnote_definition_is_its_own_block_and_its_reference_renders_as_written() {
+        let doc = MarkdownDoc::parse(
+            "Queues need care.[^q]\n\n[^q]: See [the spec][s].\n    Twice over.\n\n[s]: https://example.com/spec\n",
+        );
+
+        let blocks: Vec<_> = doc
+            .blocks()
+            .iter()
+            .map(|block| (block.kind, block.lines.clone(), &*block.rendered))
+            .collect();
+        assert_eq!(&*doc.blocks()[0].text, "Queues need care.[^q]");
+        assert_eq!(
+            blocks,
+            [
+                (BlockKind::Paragraph, 1..=1, "Queues need care.[^q]"),
+                (
+                    BlockKind::Footnote,
+                    3..=4,
+                    "[^q]: See [the spec][s].\n    Twice over.\n\n[s]: https://example.com/spec"
+                ),
+            ]
+        );
     }
 
     #[test]
