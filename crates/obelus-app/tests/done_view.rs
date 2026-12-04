@@ -250,7 +250,7 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
         "the diff is shown with its decision and every annotation",
         |window, _| {
             labelled(window, "Approved")
-                && labelled(window, "Collapse src/socket.rs")
+                && labelled(window, "Diff for src/socket.rs")
                 && notes(window).len() == 4
         },
     );

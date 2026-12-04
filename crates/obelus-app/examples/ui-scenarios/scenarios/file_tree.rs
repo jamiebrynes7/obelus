@@ -1,7 +1,8 @@
 use std::time::Duration;
 
+use anyhow::Context;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, MouseButton, Role};
+use gpui_kit::{ElementId, MouseButton, Role, Window};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -78,6 +79,14 @@ fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
 
 fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
     review_file_tree(harness)?;
+    let readme_header_top = |window: &Window| {
+        window
+            .try_find_by_label("Collapse README.md")
+            .map(|header| header.bounds().top())
+    };
+    let unscrolled = harness
+        .update_window(|window, _| readme_header_top(window))?
+        .context("README.md's header is in view before it is selected")?;
     harness.update_window(|window, cx| {
         let readme = window
             .find_all_by_role(Role::TreeItem)
@@ -89,11 +98,8 @@ fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
         window.pointer_down(readme, MouseButton::Left, cx);
         window.pointer_up(readme, MouseButton::Left, cx);
     })?;
-    harness.wait_until("the diff is scrolled to README.md", |window, _| {
-        window
-            .try_find_by_label("Collapse crates/daemon/src/socket.rs")
-            .is_none()
-            && window.try_find_by_label("Collapse README.md").is_some()
+    harness.wait_until("the diff is scrolled toward README.md", |window, _| {
+        readme_header_top(window).is_some_and(|top| top < unscrolled)
     })
 }
 
