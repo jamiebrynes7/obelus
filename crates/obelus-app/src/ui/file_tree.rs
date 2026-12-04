@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::diff::DiffState;
+use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::tooltip::Tooltip;
@@ -17,6 +18,7 @@ use gpui_kit::{
 use crate::ui::QueueWindow;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_change::{FileChange, FileChanges};
+use crate::ui::file_filter::FileFilterField;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FileTreeWidth(Pixels);
@@ -111,21 +113,60 @@ pub fn file_tree(
                     cx,
                 )),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .py_1()
-                .child(tree(review.file_tree(), move |ix, entry, _, _, cx| {
-                    file_tree_row(ix, entry, &diff, &file_changes, cx)
-                })),
-        )
+        .children(review.file_filter().map(|field| file_filter(field, cx)))
+        .child(div().flex_1().min_h_0().py_1().child(matching_files(
+            review,
+            diff,
+            file_changes,
+            cx,
+        )))
         .child(
             resize_handle("file-tree-edge", Axis::Horizontal)
                 .inside(HandleEdge::Trailing)
                 .on_drag(FileTreeEdgeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
         )
         .into_any_element()
+}
+
+fn file_filter(field: &FileFilterField, cx: &Context<QueueWindow>) -> impl IntoElement {
+    div()
+        .id("file-filter")
+        .test_support()
+        .px_2()
+        .py_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            Input::new(field.input())
+                .small()
+                .cleanable(true)
+                .prefix(Icon::new(IconName::Search).xsmall())
+                .aria_label("Filter files"),
+        )
+}
+
+fn matching_files(
+    review: &ReviewDiff,
+    diff: Entity<DiffState>,
+    file_changes: Rc<FileChanges>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    let file_tree = review.file_tree();
+    if file_tree.read(cx).entry(0).is_none() {
+        return div()
+            .id("no-matching-files")
+            .test_support()
+            .px_3()
+            .py_1()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child("No files match")
+            .into_any_element();
+    }
+    tree(file_tree, move |ix, entry, _, _, cx| {
+        file_tree_row(ix, entry, &diff, &file_changes, cx)
+    })
+    .into_any_element()
 }
 
 fn hidden_file_tree(cx: &Context<QueueWindow>) -> AnyElement {

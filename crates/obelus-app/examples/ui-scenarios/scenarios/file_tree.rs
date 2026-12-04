@@ -27,6 +27,14 @@ pub const SCENARIOS: &[Scenario] = &[
         run: review_file_tree_file_selected,
     },
     Scenario {
+        name: "review-file-tree-filtered",
+        run: review_file_tree_filtered,
+    },
+    Scenario {
+        name: "review-file-tree-no-match",
+        run: review_file_tree_no_match,
+    },
+    Scenario {
         name: "review-file-tree-hidden",
         run: review_file_tree_hidden,
     },
@@ -86,6 +94,30 @@ fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
             .try_find_by_label("Collapse crates/daemon/src/socket.rs")
             .is_none()
             && window.try_find_by_label("Collapse README.md").is_some()
+    })
+}
+
+fn filter_files(harness: &mut Harness, text: &str) -> anyhow::Result<()> {
+    harness.update_window(|window, cx| {
+        window.click("file-filter", cx);
+        window.input(text, cx);
+    })
+}
+
+fn review_file_tree_filtered(harness: &mut Harness) -> anyhow::Result<()> {
+    review_file_tree(harness)?;
+    filter_files(harness, "daemon/")?;
+    harness.wait_until("the tree is narrowed to the daemon's files", |window, _| {
+        window.find_all_by_role(Role::TreeItem).len() == 5
+    })
+}
+
+fn review_file_tree_no_match(harness: &mut Harness) -> anyhow::Result<()> {
+    review_file_tree(harness)?;
+    filter_files(harness, "nowhere")?;
+    harness.wait_until("the tree says nothing matches", |window, _| {
+        window.find_all_by_role(Role::TreeItem).is_empty()
+            && window.try_find("no-matching-files").is_some()
     })
 }
 

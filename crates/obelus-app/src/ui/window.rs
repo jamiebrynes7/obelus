@@ -524,6 +524,9 @@ impl Render for QueueWindow {
             )
         });
         self.annotate_selections_of_the_open_diff(window, cx);
+        if let Some(review) = self.shown_diff_mut() {
+            review.prepare_file_filter(window, cx);
+        }
         let decidable = self.decidable_session(cx);
         if let Some(id) = &decidable
             && !self.decision_drafts.contains_key(id)
