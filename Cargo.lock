@@ -4746,6 +4746,7 @@ dependencies = [
  "gpui-pre-platform",
  "jiff",
  "markdown",
+ "obelus-app",
  "obelus-client",
  "obelus-protocol",
  "obelusd",

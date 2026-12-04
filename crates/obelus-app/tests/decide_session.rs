@@ -8,6 +8,7 @@ use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
 use listed_sessions::listed_titles;
+use obelus_app::test_support::{choose_verdict, stage_verdict};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{
@@ -160,23 +161,6 @@ fn act(
 ) {
     cx.update_window(window, |_, window, cx| action(window, cx))
         .unwrap();
-}
-
-fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
-    stage_verdict(window, cx, verdict);
-    window.click("decide", cx);
-}
-
-fn stage_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
-    let label = match verdict {
-        Verdict::Approved => "Approve",
-        Verdict::ChangesRequested => "Request changes",
-        Verdict::Dismissed => "Dismiss",
-    };
-    window.within("verdicts").click("popup", cx);
-    let mut menu = window.within("popup-menu");
-    let item = menu.find_by_label(label).path().last().cloned().unwrap();
-    menu.click(item, cx);
 }
 
 fn shown(window: &Window, id: &'static str) -> bool {
