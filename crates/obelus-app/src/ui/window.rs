@@ -919,6 +919,54 @@ mod tests {
         });
     }
 
+    fn staged_verdict(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        id: &SessionId,
+    ) -> Verdict {
+        window
+            .read_with(cx, |window, _| window.decision_drafts[id].staged_verdict())
+            .unwrap()
+    }
+
+    fn render_so_the_decision_draft_exists(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+    ) {
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_verdict_cannot_be_staged_while_the_decision_is_sending(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Spec");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        render_so_the_decision_draft_exists(cx, window);
+        window
+            .update(cx, |window, _, cx| {
+                window.stage_verdict(Verdict::ChangesRequested, cx)
+            })
+            .unwrap();
+        assert_eq!(staged_verdict(cx, window, &id), Verdict::ChangesRequested);
+
+        window
+            .update(cx, |window, _, cx| {
+                window
+                    .decision_drafts
+                    .get_mut(&id)
+                    .unwrap()
+                    .begin_sending(cx)
+                    .unwrap();
+                window.stage_verdict(Verdict::Dismissed, cx);
+            })
+            .unwrap();
+
+        assert_eq!(staged_verdict(cx, window, &id), Verdict::ChangesRequested);
+    }
+
     fn hide_sidebar(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
         window
             .update(cx, |window, _, cx| window.toggle_sidebar(cx))
