@@ -1,3 +1,5 @@
+mod listed_sessions;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::thread;
@@ -8,6 +10,7 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Pixels, Role, TestAppContext, Window, point, px, size,
 };
+use listed_sessions::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::Home;
@@ -118,10 +121,16 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
 
 fn open_session(cx: &mut TestAppContext, window: AnyWindowHandle, title: &str) {
     wait_until(cx, window, "the session is listed", |window, _| {
-        window.try_find_by_label(title).is_some()
+        listed_titles(window).iter().any(|listed| listed == title)
     });
     cx.update_window(window, |_, window, cx| {
-        let row = window.find_by_label(title).path().last().cloned().unwrap();
+        let row = window
+            .within("sidebar")
+            .find_by_label(title)
+            .path()
+            .last()
+            .cloned()
+            .unwrap();
         window.click(row, cx);
     })
     .unwrap();

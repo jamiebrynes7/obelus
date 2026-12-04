@@ -1,9 +1,12 @@
+mod listed_sessions;
+
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use listed_sessions::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_filing;
@@ -68,7 +71,7 @@ fn open(cx: &mut TestAppContext, daemon: &TestDaemon, title: &str, patch: &str) 
     let id = file_patch(daemon, title, patch);
     let window = start_app(daemon, cx);
     wait_until(cx, window, "the session is listed", |window, _| {
-        window.try_find_by_label(title).is_some()
+        listed_titles(window).iter().any(|listed| listed == title)
     });
     cx.update_window(window, |_, window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);

@@ -1,3 +1,5 @@
+mod listed_sessions;
+
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -5,6 +7,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use listed_sessions::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, lines, review_filing};
@@ -100,14 +103,6 @@ fn labelled(window: &Window, label: &str) -> bool {
     window
         .try_find_by_label(label)
         .is_some_and(|element| element.visible())
-}
-
-fn listed_titles(window: &Window) -> Vec<String> {
-    window
-        .find_all_by_role(Role::ListItem)
-        .into_iter()
-        .map(|row| row.label().unwrap().to_owned())
-        .collect()
 }
 
 fn notes(window: &Window) -> Vec<String> {
