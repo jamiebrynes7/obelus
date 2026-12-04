@@ -1,13 +1,16 @@
+mod listed_sessions;
+
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::component::diff::DiffMode;
-use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point, Role,
+    AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point,
     TestAppContext, Window,
 };
+use listed_sessions::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_session, review_filing};
@@ -106,7 +109,9 @@ fn start_reviewing_patch(
     };
     let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
     wait_until(cx, window, "the session is listed", |window, _| {
-        is_listed(window, "Socket errors")
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Socket errors")
     });
     act(cx, window, |window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
@@ -115,13 +120,6 @@ fn start_reviewing_patch(
         window.find_all("source").len() == shown_rows
     });
     (window, id)
-}
-
-fn is_listed(window: &Window, title: &str) -> bool {
-    window
-        .find_all_by_role(Role::ListItem)
-        .iter()
-        .any(|row| row.label() == Some(title))
 }
 
 fn wait_until(
@@ -504,7 +502,9 @@ fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
             })
             .unwrap();
     wait_until(cx, window, "the second session is listed", |window, _| {
-        is_listed(window, "Socket errors, again")
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Socket errors, again")
     });
 
     show_as(cx, window, DiffMode::Split);
@@ -686,7 +686,7 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
             .create(annotate_session("Other", "/repos/alpha"))
             .unwrap();
     wait_until(cx, window, "the other session is listed", |window, _| {
-        is_listed(window, "Other")
+        listed_titles(window).iter().any(|listed| listed == "Other")
     });
     comment_on(
         cx,
@@ -713,7 +713,9 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
     wait_until(cx, window, "the session is decided", |window, _| {
-        !is_listed(window, "Socket errors")
+        !listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Socket errors")
     });
 
     assert_eq!(
@@ -1017,7 +1019,11 @@ fn choosing_a_verdict_with_an_unsaved_comment_takes_the_reviewer_to_it_instead(
     cx.run_until_parked();
 
     act(cx, window, |window, cx| {
-        assert!(is_listed(window, "Socket errors"));
+        assert!(
+            listed_titles(window)
+                .iter()
+                .any(|listed| listed == "Socket errors")
+        );
         window.within(("annotation", 1usize)).input(", please", cx);
     });
     click_in_comment(cx, window, 1, "save-annotation");
@@ -1060,7 +1066,11 @@ fn choosing_a_verdict_while_a_reopened_comment_is_cleared_still_takes_the_review
     cx.run_until_parked();
 
     act(cx, window, |window, _| {
-        assert!(is_listed(window, "Socket errors"));
+        assert!(
+            listed_titles(window)
+                .iter()
+                .any(|listed| listed == "Socket errors")
+        );
         assert_eq!(
             window
                 .within(("annotation", 0usize))

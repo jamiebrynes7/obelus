@@ -1,3 +1,5 @@
+mod listed_sessions;
+
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -5,6 +7,7 @@ use gpui_kit::base::test_support;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use listed_sessions::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
@@ -103,7 +106,9 @@ fn selecting_an_annotate_session_renders_each_block_of_its_doc(cx: &mut TestAppC
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
     let window = start_app(&daemon, cx);
     wait_until(cx, window, "the session is listed", |window, _| {
-        window.try_find_by_label("Release plan").is_some()
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Release plan")
     });
 
     click(cx, window, &id);
@@ -135,7 +140,9 @@ fn selecting_another_session_replaces_the_doc(cx: &mut TestAppContext) {
     let second = file_doc(&daemon, "Second", "# Second doc\n\nMore.\n");
     let window = start_app(&daemon, cx);
     wait_until(cx, window, "the sessions are listed", |window, _| {
-        window.try_find_by_label("Second").is_some()
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Second")
     });
 
     click(cx, window, &first);
@@ -160,7 +167,9 @@ fn nothing_is_shown_until_a_session_is_opened(cx: &mut TestAppContext) {
     let window = start_app(&daemon, cx);
 
     wait_until(cx, window, "the session is listed", |window, _| {
-        window.try_find_by_label("Release plan").is_some()
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Release plan")
     });
 
     cx.update_window(window, |_, window, _| {
