@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, MouseButton, TestAppContext, Window};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, ElementId, MouseButton, Role, TestAppContext, Window,
+};
 use obelus_app::test_support::{decide_with_staged_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
@@ -76,6 +78,16 @@ fn act(
 }
 
 fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title: &str) {
+    open_showing(cx, window, id, title, "notes.txt");
+}
+
+fn open_showing(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: &SessionId,
+    title: &str,
+    path: &str,
+) {
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window).iter().any(|listed| listed == title)
     });
@@ -83,8 +95,12 @@ fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title:
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
     });
     wait_until(cx, window, "the diff is shown", |window, _| {
-        window.try_find_by_label("Expand notes.txt").is_some()
-            || window.try_find_by_label("Collapse notes.txt").is_some()
+        window
+            .try_find_by_label(&format!("Expand {path}"))
+            .is_some()
+            || window
+                .try_find_by_label(&format!("Collapse {path}"))
+                .is_some()
     });
 }
 
@@ -252,4 +268,74 @@ fn client_sees_decision(daemon: &TestDaemon, id: &SessionId) -> bool {
         .decision(id.clone())
         .unwrap()
         .is_some_and(|decision| decision.ruling.verdict == Verdict::Approved)
+}
+
+fn long_file_then_notes(daemon: &TestDaemon, title: &str) -> SessionId {
+    let added_lines: String = (1..=80).map(|line| format!("+line {line}\n")).collect();
+    client(daemon)
+        .create(NewSession {
+            filing: review_filing(title, "/repos/alpha"),
+            snapshot: format!(
+                "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}{}",
+                TWO_FILES
+                    .split_once("diff --git a/notes.txt")
+                    .map(|(_, notes)| format!("diff --git a/notes.txt{notes}"))
+                    .unwrap()
+            ),
+            description: None,
+        })
+        .unwrap()
+}
+
+fn shows_the_first_file_header_unpinned_at_the_top(window: &Window) -> bool {
+    let diff_top = window.find("diff-body").bounds().top();
+    let headers = window.find_all_by_label("Collapse src/long.rs");
+    let [header] = headers.as_slice() else {
+        return false;
+    };
+    header
+        .path()
+        .contains(&ElementId::from(("diff-file", 0usize)))
+        && header.bounds().top() >= diff_top
+}
+
+#[gpui_kit::test]
+fn a_session_reopened_with_a_later_file_reviewed_opens_at_its_first_file_header(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let first = long_file_then_notes(&daemon, "First");
+    let second = file_patch(&daemon, "Second");
+    let window = start_app(&daemon, cx);
+    open_showing(cx, window, &first, "First", "src/long.rs");
+    act(cx, window, |window, cx| {
+        let row = window
+            .find_all_by_role(Role::TreeItem)
+            .into_iter()
+            .find(|row| row.label() == Some("notes.txt"))
+            .expect("notes.txt is listed in the file tree");
+        let at = row.bounds().center();
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+    wait_until(cx, window, "the diff scrolled to notes.txt", |window, _| {
+        is_ticked(window, "notes.txt").is_some()
+    });
+    tick(cx, window, "notes.txt");
+    wait_until(cx, window, "notes.txt is reviewed", |window, _| {
+        is_ticked(window, "notes.txt") == Some(true)
+    });
+    open(cx, window, &second, "Second");
+
+    open_showing(cx, window, &first, "First", "src/long.rs");
+    wait_until(cx, window, "notes.txt is still reviewed", |window, _| {
+        progress(window).as_deref() == Some("1 / 2 reviewed")
+    });
+
+    act(cx, window, |window, _| {
+        assert!(
+            shows_the_first_file_header_unpinned_at_the_top(window),
+            "the first file's header is pinned over the diff, so it reopened scrolled into the file"
+        );
+    });
 }

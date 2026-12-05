@@ -4,6 +4,7 @@ use gpui_kit::{App, SharedString};
 use crate::content::{AnnotatedDoc, SessionContent};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::matches::Findable;
+use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_doc::ShownDoc;
 
 pub enum ShownContent<Diff = ReviewDiff, Doc = ShownDoc> {
@@ -51,15 +52,25 @@ impl ParsedContent {
         }
     }
 
-    pub fn show(self, diff_mode: DiffMode, shown_lines: ShownLines, cx: &mut App) -> ShownContent {
+    pub fn show(
+        self,
+        diff_mode: DiffMode,
+        shown_lines: ShownLines,
+        reviewed_files: &ReviewedFiles,
+        cx: &mut App,
+    ) -> ShownContent {
         match self {
             Self::Annotate(annotated) => ShownContent::Annotate(ShownDoc::new(annotated, cx)),
             Self::Review { description, patch } => ShownContent::Review {
                 description,
                 patch: match patch {
-                    ShownPatch::Diff(files) => {
-                        ShownPatch::Diff(ReviewDiff::new(files, diff_mode, shown_lines, cx))
-                    }
+                    ShownPatch::Diff(files) => ShownPatch::Diff(ReviewDiff::new(
+                        files,
+                        diff_mode,
+                        shown_lines,
+                        reviewed_files,
+                        cx,
+                    )),
                     ShownPatch::Empty => ShownPatch::Empty,
                     ShownPatch::Unparsed { source, error } => {
                         ShownPatch::Unparsed { source, error }
@@ -144,6 +155,7 @@ mod tests {
             let ShownContent::Review { patch, .. } = ParsedContent::parse(review).show(
                 DiffMode::default(),
                 ShownLines::AroundChanges,
+                &ReviewedFiles::default(),
                 cx,
             ) else {
                 panic!("a review session was shown as a doc");
