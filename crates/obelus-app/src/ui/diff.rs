@@ -3,12 +3,13 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffEvent, DiffFile, DiffGutterMarker,
     DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState,
 };
 use gpui_kit::component::tree::TreeState;
-use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
     MouseMoveEvent, MouseUpEvent, ParentElement, Role, SharedString, Styled, Subscription,
@@ -89,6 +90,21 @@ impl ReviewDiff {
 
     pub fn show_as(&self, mode: DiffMode, cx: &mut App) {
         self.state.update(cx, |state, cx| state.set_mode(mode, cx));
+    }
+
+    pub fn set_files_collapsed(
+        &self,
+        paths: impl IntoIterator<Item = SharedString>,
+        collapsed: bool,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |state, cx| {
+            state.set_files_collapsed(paths, collapsed, cx)
+        });
+    }
+
+    pub fn file_paths(&self) -> &[SharedString] {
+        &self.file_paths
     }
 
     pub fn show_every_carried_line(&self, cx: &mut App) {
@@ -371,6 +387,19 @@ fn drafted_diff(
         Some(card) => card.render(editable, cx),
         None => div().into_any_element(),
     })
+    .render_header_suffix({
+        let reviewed_files = draft.reviewed_files().clone();
+        let queue_window = cx.weak_entity();
+        move |file, _, cx| {
+            reviewed_checkbox(
+                file.path().clone(),
+                reviewed_files.contains(file.path()),
+                editable,
+                queue_window.clone(),
+                cx,
+            )
+        }
+    })
     .gutter_markers([review.start_comment_marker()])
     .render_gutter_marker({
         let queue_window = cx.weak_entity();
@@ -414,6 +443,39 @@ fn drafted_diff(
             .child(diff)
     })
     .into_any_element()
+}
+
+fn reviewed_checkbox(
+    path: SharedString,
+    reviewed: bool,
+    editable: bool,
+    queue_window: WeakEntity<QueueWindow>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .child(
+            Checkbox::new("file-reviewed")
+                .accessibility_label(SharedString::from(format!("Reviewed {path}")))
+                .tooltip("Reviewed")
+                .checked(reviewed)
+                .disabled(!editable)
+                .xsmall()
+                .on_click(move |reviewed, _, cx| {
+                    queue_window
+                        .update(cx, |queue_window, cx| {
+                            queue_window.mark_file_reviewed(path.clone(), *reviewed, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .child(
+            Icon::new(IconName::Eye)
+                .xsmall()
+                .text_color(cx.theme().muted_foreground),
+        )
 }
 
 fn start_comment_button(

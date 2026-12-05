@@ -5,7 +5,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
-    Pixels, Render, Styled, Subscription, Task, Window, div, px,
+    Pixels, Render, SharedString, Styled, Subscription, Task, Window, div, px,
 };
 use obelus_protocol::{SessionId, Verdict};
 
@@ -124,8 +124,17 @@ impl QueueWindow {
         let reconnected_during_fetch =
             self.link.read(cx).times_connected() != connected_before_fetch;
         let diff_mode = self.diff_mode;
-        self.open_session
-            .resolve(id, loaded, |parsed| parsed.show(diff_mode, cx));
+        let reviewed_files = self
+            .decision_drafts
+            .get(id)
+            .map(DecisionDraft::reviewed_files);
+        self.open_session.resolve(id, loaded, |parsed| {
+            let shown = parsed.show(diff_mode, cx);
+            if let (Some(reviewed_files), Some(review)) = (reviewed_files, shown.shown_diff()) {
+                review.set_files_collapsed(reviewed_files.paths().cloned(), true, cx);
+            }
+            shown
+        });
         cx.notify();
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
             self.open(id.clone(), cx);
@@ -274,6 +283,27 @@ impl QueueWindow {
             OpenSession::Showing { content, .. } => content.shown_diff_mut(),
             _ => None,
         }
+    }
+
+    pub fn mark_file_reviewed(
+        &mut self,
+        path: SharedString,
+        reviewed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        let Some(draft) = self.decision_drafts.get_mut(&id) else {
+            return;
+        };
+        if !draft.mark_file_reviewed(path.clone(), reviewed) {
+            return;
+        }
+        if let Some(review) = self.shown_diff() {
+            review.set_files_collapsed([path], reviewed, cx);
+        }
+        cx.notify();
     }
 
     pub fn toggle_review_description(&mut self, cx: &mut Context<Self>) {
@@ -625,7 +655,9 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{TestAppContext, WindowHandle};
     use obelus_client::{Client, ConnectOptions};
-    use obelus_protocol::test_support::{annotate_filing, annotate_session, session_id, summary};
+    use obelus_protocol::test_support::{
+        PATCH_SNAPSHOT, annotate_filing, annotate_session, review_session, session_id, summary,
+    };
     use obelus_protocol::{ErrorCode, Ruling, Verdict};
     use obelusd::test_support::TestDaemon;
 
@@ -1134,5 +1166,66 @@ mod tests {
         wait_for(cx, window, "nothing is open", |open| {
             matches!(open, OpenSession::Nothing)
         });
+    }
+
+    fn file_review(daemon: &TestDaemon, title: &str) -> SessionId {
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .create(review_session(title, "/repo"))
+            .unwrap()
+    }
+
+    fn shown_file_collapsed(window: &QueueWindow, path: &str, cx: &App) -> bool {
+        window
+            .shown_diff()
+            .expect("a diff is shown")
+            .state()
+            .read(cx)
+            .is_file_collapsed(path)
+    }
+
+    #[gpui_kit::test]
+    fn a_late_fetch_for_another_session_leaves_the_shown_diff_as_it_is(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let ticked = file_review(&daemon, "Ticked");
+        let shown = file_review(&daemon, "Shown");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &ticked);
+        window
+            .update(cx, |queue_window, window, cx| {
+                let draft = DecisionDraft::new(window, cx);
+                queue_window.decision_drafts.insert(ticked.clone(), draft);
+                queue_window.mark_file_reviewed("a.txt".into(), true, cx);
+                assert!(shown_file_collapsed(queue_window, "a.txt", cx));
+            })
+            .unwrap();
+        open_and_show(cx, window, &shown);
+
+        window
+            .update(cx, |queue_window, _, cx| {
+                let late = ParsedContent::parse(SessionContent::Review {
+                    patch: PATCH_SNAPSHOT.to_owned(),
+                    description: None,
+                });
+                let connected = queue_window.link.read(cx).times_connected();
+                queue_window.settle_fetch(&ticked, Ok(late), connected, cx);
+                assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_being_sent_refuses_to_mark_a_file_reviewed(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let window = queue_window(&daemon, cx);
+        window
+            .update(cx, |_, window, cx| {
+                let mut draft = DecisionDraft::new(window, cx);
+                draft.begin_sending(cx).unwrap();
+                assert!(!draft.mark_file_reviewed("a.txt".into(), true));
+                assert!(!draft.reviewed_files().contains("a.txt"));
+            })
+            .unwrap();
     }
 }

@@ -11,6 +11,7 @@ use crate::scenarios::Scenario;
 
 const ACROSS_FOLDERS_PATCH: &str = include_str!("../../../tests/fixtures/across-folders.patch");
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
+const PAST_TICK_ANIMATION: Duration = Duration::from_secs(1);
 const MIGRATION_NAME: &str = "rename_session_snapshot_columns_to_patch.rs";
 const MIGRATION_PATH: &str = "crates/obelus-daemon/src/session_store/persistence/migrations/rename_session_snapshot_columns_to_patch.rs";
 const EVERY_FILE_CHANGE_PATCH: &str =
@@ -55,6 +56,14 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "review-file-tree-renamed-file-on-hover",
         run: review_file_tree_renamed_file_on_hover,
     },
+    Scenario {
+        name: "review-file-tree-files-reviewed",
+        run: review_file_tree_files_reviewed,
+    },
+    Scenario {
+        name: "split-diff-files-reviewed",
+        run: split_diff_files_reviewed,
+    },
 ];
 
 fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
@@ -74,6 +83,40 @@ fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
             .try_find_by_label("Collapse crates/daemon/src/socket.rs")
             .is_some()
             && window.find_all_by_role(Role::TreeItem).len() == 9
+    })
+}
+
+fn review_file_tree_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
+    review_file_tree(harness)?;
+    for path in ["crates/cli/src/connect.rs", "crates/daemon/src/main.rs"] {
+        harness.update_window(|window, cx| {
+            let tickbox = window
+                .find_by_label(&format!("Reviewed {path}"))
+                .bounds()
+                .center();
+            window.pointer_down(tickbox, MouseButton::Left, cx);
+            window.pointer_up(tickbox, MouseButton::Left, cx);
+        })?;
+    }
+    harness.advance_clock(PAST_TICK_ANIMATION);
+    harness.wait_until("two files are reviewed and collapsed", |window, _| {
+        window.find_all("file-reviewed-mark").len() == 2
+            && window
+                .try_find_by_label("Expand crates/daemon/src/main.rs")
+                .is_some()
+            && window.try_find_by_label("2 / 4 reviewed").is_some()
+    })
+}
+
+fn split_diff_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
+    review_file_tree_files_reviewed(harness)?;
+    harness.update_window(|window, cx| window.click("split-diff", cx))?;
+    harness.wait_until("the diff is shown in split mode", |window, _| {
+        window
+            .within(("diff-file", 0usize))
+            .within(("old", 0usize))
+            .try_find(("line", 0usize))
+            .is_some()
     })
 }
 

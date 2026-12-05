@@ -7,6 +7,7 @@ icon_assets!(
     AppIcons,
     [
         ChevronsLeft,
+        Eye,
         FolderTree,
         MessageSquare,
         MessageSquareText,

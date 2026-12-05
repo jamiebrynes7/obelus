@@ -1,9 +1,10 @@
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::{App, AppContext, Context, ElementId, Entity, Window};
+use gpui_kit::{App, AppContext, Context, ElementId, Entity, SharedString, Window};
 use obelus_protocol::{Ruling, Verdict};
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DraftAnchor};
+use crate::ui::reviewed_files::ReviewedFiles;
 
 const COMMENT_ROWS: usize = 3;
 const ANNOTATION_ROWS: usize = 3;
@@ -15,6 +16,7 @@ pub struct DecisionDraft {
     overall_comment_revealed: bool,
     staged_verdict: Verdict,
     submission: Submission,
+    reviewed_files: ReviewedFiles,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +53,7 @@ impl DecisionDraft {
             overall_comment_revealed: false,
             staged_verdict: Verdict::Approved,
             submission: Submission::Editing,
+            reviewed_files: ReviewedFiles::default(),
         }
     }
 
@@ -86,6 +89,19 @@ impl DecisionDraft {
         if self.is_editable() {
             self.staged_verdict = verdict;
         }
+    }
+
+    pub fn reviewed_files(&self) -> &ReviewedFiles {
+        &self.reviewed_files
+    }
+
+    #[must_use = "a draft frozen for sending refuses the mark, so its diff must not collapse"]
+    pub fn mark_file_reviewed(&mut self, path: SharedString, reviewed: bool) -> bool {
+        if !self.is_editable() {
+            return false;
+        }
+        self.reviewed_files.mark(path, reviewed);
+        true
     }
 
     pub fn annotations(&self) -> &[AnnotationDraft] {
