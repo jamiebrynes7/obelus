@@ -8,9 +8,9 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{AnnotatedDoc, BlockKind, MarkdownDoc};
+use crate::content::{AnnotatedDoc, BlockKind, CellAlignment, MarkdownDoc, Table};
 use crate::ui::QueueWindow;
-use crate::ui::annotation::{AnnotationDraft, BlockAnchor, recorded_location};
+use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocSpot, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
@@ -29,6 +29,9 @@ const OUTLINE_OUTSET: Pixels = px(4.);
 const COMMENTED_MARK_INSET: Pixels = px(8.);
 const LOCATED_FRAME_INSET: Pixels = px(5.);
 const BLOCK_GROUP: &str = "doc-block";
+const CELL_GROUP: &str = "doc-table-cell";
+const NESTED_LIST_INDENT: f32 = 24.;
+const COMMENT_ON_TABLE_TOP: Pixels = px(28.);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CommentsByBlock<Card> {
@@ -61,7 +64,7 @@ impl<Card> CommentsByBlock<Card> {
 
 fn drafted_cards(draft: &DecisionDraft) -> impl Iterator<Item = (Option<usize>, &AnnotationDraft)> {
     draft.annotations().iter().filter_map(|annotation| {
-        let block = annotation.anchor.on_block()?.block();
+        let block = annotation.anchor.on_doc()?.block();
         Some((Some(block), annotation))
     })
 }
@@ -76,7 +79,7 @@ pub fn annotate_view(
     let (comments, commentable, commenting) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
-            let commenting = blocks_with_unsaved_comments(draft);
+            let commenting = spots_with_unsaved_comments(draft);
             let cards = drafted_cards(draft).map(|(block, annotation)| {
                 let card = div()
                     .id(annotation.id.clone())
@@ -110,11 +113,7 @@ pub fn annotate_view(
         .into_iter()
         .enumerate()
         .map(|(index, cards)| {
-            let state = match (commentable, commenting.contains(&index)) {
-                (false, _) => BlockState::ReadOnly,
-                (true, false) => BlockState::Commentable,
-                (true, true) => BlockState::Commenting,
-            };
+            let state = spot_state(commentable, &commenting, DocSpot::block(index));
             let commented = !cards.is_empty();
             let group = commented.then(|| {
                 let nudge = placements.nudges.get(&index).copied().unwrap_or_default();
@@ -123,7 +122,13 @@ pub fn annotate_view(
             let previous = index
                 .checked_sub(1)
                 .map(|previous| doc.blocks()[previous].kind);
-            doc_row(markdown_block(shown, index, state, commented, cx), group).map(|row| {
+            let block = BlockView {
+                index,
+                state,
+                commented,
+                commentable,
+            };
+            doc_row(markdown_block(shown, block, &commenting, cx), group).map(|row| {
                 match space_before(previous, doc.blocks()[index].kind) {
                     Spacing::None => row,
                     Spacing::WithinList => row.mt_1(),
@@ -244,12 +249,12 @@ fn comment_card(card: AnyElement, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn blocks_with_unsaved_comments(draft: &DecisionDraft) -> Vec<usize> {
+fn spots_with_unsaved_comments(draft: &DecisionDraft) -> Vec<DocSpot> {
     draft
         .annotations()
         .iter()
         .filter(|annotation| !annotation.is_saved())
-        .filter_map(|annotation| Some(annotation.anchor.on_block()?.block()))
+        .filter_map(|annotation| Some(annotation.anchor.on_doc()?.spot()))
         .collect()
 }
 
@@ -258,6 +263,22 @@ enum BlockState {
     ReadOnly,
     Commentable,
     Commenting,
+}
+
+fn spot_state(commentable: bool, commenting: &[DocSpot], spot: DocSpot) -> BlockState {
+    match (commentable, commenting.contains(&spot)) {
+        (false, _) => BlockState::ReadOnly,
+        (true, false) => BlockState::Commentable,
+        (true, true) => BlockState::Commenting,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BlockView {
+    index: usize,
+    state: BlockState,
+    commented: bool,
+    commentable: bool,
 }
 
 fn recorded_cards(
@@ -269,7 +290,7 @@ fn recorded_cards(
         .iter()
         .enumerate()
         .map(|(index, annotation)| {
-            let block = BlockAnchor::of_recorded(annotation, &annotated.doc, &annotated.path)
+            let block = DocAnchor::of_recorded(annotation, &annotated.doc, &annotated.path)
                 .map(|anchor| anchor.block());
             let location = block.is_none().then(|| recorded_location(annotation));
             let card = recorded_annotation(
@@ -285,18 +306,21 @@ fn recorded_cards(
 
 fn markdown_block(
     shown: &ShownDoc,
-    index: usize,
-    state: BlockState,
-    commented: bool,
+    view: BlockView,
+    commenting: &[DocSpot],
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let index = view.index;
     let block = &shown.annotated().doc.blocks()[index];
-    let state = if block.kind.takes_comments() {
-        state
+    let takes_comments = block.kind.takes_comments();
+    let state = if takes_comments {
+        view.state
     } else {
         BlockState::ReadOnly
     };
+    let is_table = block.table.is_some();
+    let cells_commentable = view.commentable && takes_comments;
     div()
         .id(("block", index))
         .role(role(block.kind))
@@ -304,46 +328,202 @@ fn markdown_block(
         .aria_label(SharedString::from(block.accessible_name.clone()))
         .group(BLOCK_GROUP)
         .relative()
-        .w_full()
+        .ml(px(NESTED_LIST_INDENT * block.nesting as f32))
         .when(is_ruled_heading(block.kind), |heading| {
             heading.pb_1().border_b_1().border_color(theme.border)
         })
-        .when(state != BlockState::ReadOnly, |block_div| {
+        .when(state != BlockState::ReadOnly && !is_table, |block_div| {
             block_div.cursor_pointer().on_click(cx.listener(
                 move |queue_window, _: &ClickEvent, window, cx| {
-                    queue_window.annotate_block(index, window, cx)
+                    queue_window.annotate_spot(DocSpot::block(index), window, cx)
                 },
             ))
         })
-        .children(shown.block_text(index).map(|text| {
-            let rows = shown.rows();
-            TextView::new(text).on_reveal(move |line, window, _| rows.bring_into_view(line, window))
-        }))
-        .when(commented, |block_div| {
+        .map(|block_div| {
+            if let Some(table) = &block.table {
+                block_div.child(table_grid(
+                    shown,
+                    table,
+                    index,
+                    cells_commentable,
+                    commenting,
+                    cx,
+                ))
+            } else {
+                block_div.children(shown.text_at(DocSpot::block(index)).map(|text| {
+                    let rows = shown.rows();
+                    TextView::new(text)
+                        .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
+                }))
+            }
+        })
+        .when(view.commented, |block_div| {
             block_div.child(commented_mark(index, cx))
         })
-        .children(match state {
-            BlockState::ReadOnly => None,
-            BlockState::Commentable => Some(
-                block_outline()
-                    .border_color(transparent_black())
-                    .group_hover(BLOCK_GROUP, |hovered| {
-                        hovered
-                            .border_color(theme.info)
-                            .bg(theme.info.opacity(0.08))
-                    })
-                    .into_any_element(),
-            ),
-            BlockState::Commenting => Some(
-                block_outline()
-                    .id("commenting-block")
-                    .test_support()
-                    .border_dashed()
-                    .border_color(theme.info)
-                    .bg(theme.info.opacity(0.08))
-                    .into_any_element(),
-            ),
+        .when(is_table && state != BlockState::ReadOnly, |block_div| {
+            block_div.child(comment_on_table(index, cx))
         })
+        .children(spot_outline(
+            framed_state(state, is_table),
+            BLOCK_GROUP,
+            "commenting-block",
+            -OUTLINE_OUTSET,
+            cx,
+        ))
+        .into_any_element()
+}
+
+fn framed_state(state: BlockState, is_table: bool) -> BlockState {
+    match (state, is_table) {
+        (BlockState::Commentable, true) => BlockState::ReadOnly,
+        (state, _) => state,
+    }
+}
+
+fn spot_outline(
+    state: BlockState,
+    group: &'static str,
+    commenting_id: &'static str,
+    outset: Pixels,
+    cx: &App,
+) -> Option<AnyElement> {
+    let theme = cx.theme();
+    match state {
+        BlockState::ReadOnly => None,
+        BlockState::Commentable => Some(
+            spot_frame(outset)
+                .border_color(transparent_black())
+                .group_hover(group, |hovered| {
+                    hovered
+                        .border_color(theme.info)
+                        .bg(theme.info.opacity(0.08))
+                })
+                .into_any_element(),
+        ),
+        BlockState::Commenting => Some(
+            spot_frame(outset)
+                .id(commenting_id)
+                .test_support()
+                .border_dashed()
+                .border_color(theme.info)
+                .bg(theme.info.opacity(0.08))
+                .into_any_element(),
+        ),
+    }
+}
+
+fn table_grid(
+    shown: &ShownDoc,
+    table: &Table,
+    index: usize,
+    commentable: bool,
+    commenting: &[DocSpot],
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .rounded_md()
+        .border_1()
+        .border_color(theme.border)
+        .children(table.rows.iter().enumerate().map(|(row, cells)| {
+            div()
+                .id(("table-row", row))
+                .role(Role::Row)
+                .test_support()
+                .w_full()
+                .flex()
+                .when(row == 0, |head| {
+                    head.bg(theme.table_head)
+                        .text_color(theme.table_head_foreground)
+                })
+                .when(row > 0, |body| body.border_t_1().border_color(theme.border))
+                .children((0..table.width().max(cells.len())).map(|position| {
+                    let alignment = table
+                        .alignments
+                        .get(position)
+                        .copied()
+                        .unwrap_or(CellAlignment::Start);
+                    let cell_box = div()
+                        .id(("table-cell", position))
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .px_3()
+                        .py_2()
+                        .map(|cell_box| match alignment {
+                            CellAlignment::Start => cell_box,
+                            CellAlignment::Center => cell_box.text_center(),
+                            CellAlignment::End => cell_box.text_right(),
+                        })
+                        .when(position > 0, |cell_box| {
+                            cell_box.border_l_1().border_color(theme.border)
+                        });
+                    let Some(cell) = cells.get(position) else {
+                        return cell_box.into_any_element();
+                    };
+                    let spot = DocSpot::cell(index, row, position);
+                    let state = spot_state(commentable, commenting, spot);
+                    cell_box
+                        .role(if row == 0 {
+                            Role::ColumnHeader
+                        } else {
+                            Role::Cell
+                        })
+                        .test_support()
+                        .aria_label(SharedString::from(cell.accessible_name.clone()))
+                        .group(CELL_GROUP)
+                        .when(state != BlockState::ReadOnly, |cell| {
+                            cell.cursor_pointer().on_click(cx.listener(
+                                move |queue_window, _: &ClickEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    queue_window.annotate_spot(spot, window, cx)
+                                },
+                            ))
+                        })
+                        .children(shown.text_at(spot).map(|text| {
+                            let rows = shown.rows();
+                            TextView::new(text).on_reveal(move |line, window, _| {
+                                rows.bring_into_view(line, window)
+                            })
+                        }))
+                        .children(spot_outline(
+                            state,
+                            CELL_GROUP,
+                            "commenting-cell",
+                            px(0.),
+                            cx,
+                        ))
+                        .into_any_element()
+                }))
+        }))
+        .into_any_element()
+}
+
+fn comment_on_table(block: usize, cx: &Context<QueueWindow>) -> AnyElement {
+    div()
+        .id("comment-on-table")
+        .test_support()
+        .absolute()
+        .top(COMMENT_ON_TABLE_TOP)
+        .left_full()
+        .ml(COMMENTED_MARK_INSET)
+        .child(
+            Button::new("comment-on-whole-table")
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(IconName::Table).text_color(cx.theme().info))
+                .tooltip("Comment on the whole table")
+                .accessibility_label("Comment on the whole table")
+                .on_click(
+                    cx.listener(move |queue_window, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        queue_window.annotate_spot(DocSpot::block(block), window, cx)
+                    }),
+                ),
+        )
         .into_any_element()
 }
 
@@ -370,13 +550,13 @@ fn commented_mark(block: usize, cx: &Context<QueueWindow>) -> AnyElement {
         .into_any_element()
 }
 
-fn block_outline() -> Div {
+fn spot_frame(outset: Pixels) -> Div {
     div()
         .absolute()
-        .top(-OUTLINE_OUTSET)
-        .bottom(-OUTLINE_OUTSET)
-        .left(-OUTLINE_OUTSET)
-        .right(-OUTLINE_OUTSET)
+        .top(outset)
+        .bottom(outset)
+        .left(outset)
+        .right(outset)
         .rounded_md()
         .border_1()
 }

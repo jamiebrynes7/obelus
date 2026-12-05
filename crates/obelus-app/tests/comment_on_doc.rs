@@ -160,6 +160,39 @@ fn comment_on(
     click_in_comment(cx, window, annotation, "save-annotation");
 }
 
+fn comment_on_clicked(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    click: impl FnOnce(&mut Window, &mut App),
+    annotation: usize,
+    comment: &str,
+) {
+    act(cx, window, click);
+    cx.run_until_parked();
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, annotation)
+    });
+    type_comment(cx, window, annotation, comment);
+    click_in_comment(cx, window, annotation, "save-annotation");
+}
+
+fn click_whole_table(table: usize) -> impl FnOnce(&mut Window, &mut App) {
+    move |window, cx| {
+        window
+            .within(("block", table))
+            .click("comment-on-whole-table", cx)
+    }
+}
+
+fn click_cell(table: usize, row: usize, column: usize) -> impl FnOnce(&mut Window, &mut App) {
+    move |window, cx| {
+        window
+            .within(("block", table))
+            .within(("table-row", row))
+            .click(("table-cell", column), cx)
+    }
+}
+
 fn request_changes(cx: &mut TestAppContext, window: AnyWindowHandle) {
     act(cx, window, |window, cx| {
         choose_verdict(window, cx, Verdict::ChangesRequested)
@@ -188,7 +221,7 @@ fn comments_added_edited_and_removed_on_blocks_reach_the_decision_as_last_left(
     let (window, id) = start_annotating(&daemon, EVERY_BLOCK, cx);
     comment_on(cx, window, PARAGRAPH, 0, "say why");
     comment_on(cx, window, CODE, 1, "use the 2024 edition");
-    comment_on(cx, window, TABLE, 2, "who signs off?");
+    comment_on_clicked(cx, window, click_whole_table(TABLE), 2, "who signs off?");
 
     click_in_comment(cx, window, 1, "edit-annotation");
     act(cx, window, |window, cx| {
@@ -214,6 +247,99 @@ fn comments_added_edited_and_removed_on_blocks_reach_the_decision_as_last_left(
                     "lines": [8, 10],
                     "quote": "```rust\nfn main() {}\n```",
                     "comment": "use the 2024 edition, please",
+                },
+            ],
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn a_comment_on_one_table_cell_and_one_on_the_whole_table_both_reach_the_decision(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    comment_on_clicked(cx, window, click_cell(TABLE, 1, 1), 0, "Ada is away");
+    comment_on_clicked(cx, window, click_whole_table(TABLE), 1, "add a when column");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id),
+        json!({
+            "decision": "changes_requested",
+            "annotations": [
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [14, 14],
+                    "columns": [10, 12],
+                    "quote": "Ada",
+                    "comment": "Ada is away",
+                },
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [12, 14],
+                    "quote": "| Step | Owner |\n| ---- | ----- |\n| Cut  | Ada   |",
+                    "comment": "add a when column",
+                },
+            ],
+        })
+    );
+}
+
+#[gpui_kit::test]
+fn a_table_cell_shows_as_being_commented_on_while_its_comment_is_unsaved(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+
+    act(cx, window, click_cell(TABLE, 0, 1));
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+
+    act(cx, window, |window, _| {
+        let commenting = window.find("commenting-cell");
+        assert!(
+            commenting
+                .path()
+                .contains(&ElementId::from(("table-cell", 1usize)))
+        );
+        assert_eq!(commenting_blocks(window), Vec::<usize>::new());
+    });
+}
+
+const NESTED_LIST: &str = "- parent\n  - first child\n    - grandchild\n  - second child\n";
+
+#[gpui_kit::test]
+fn each_nested_list_item_takes_its_own_comment_apart_from_its_parent(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_annotating(&daemon, NESTED_LIST, cx);
+    comment_on(cx, window, 0, 0, "on the parent");
+    comment_on(cx, window, 2, 1, "on the grandchild");
+    comment_on(cx, window, 3, 2, "on the sibling");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id),
+        json!({
+            "decision": "changes_requested",
+            "annotations": [
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [1, 1],
+                    "quote": "- parent",
+                    "comment": "on the parent",
+                },
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [3, 3],
+                    "quote": "- grandchild",
+                    "comment": "on the grandchild",
+                },
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [4, 4],
+                    "quote": "- second child",
+                    "comment": "on the sibling",
                 },
             ],
         })

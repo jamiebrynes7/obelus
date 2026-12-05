@@ -7,8 +7,8 @@ mod session;
 pub mod test_support;
 
 pub use decision::{
-    Anchor, Annotation, Decision, DiffLines, FileLines, InvalidLineRange, LineRange,
-    MisfittingAnchor, Ruling, Verdict,
+    Anchor, Annotation, ColumnRange, Decision, DiffLines, FileLines, FileSpan, InvalidColumnRange,
+    InvalidLineRange, LineRange, MisfittingAnchor, Ruling, Verdict,
 };
 pub use diff_stat::DiffStat;
 pub use home::{Home, HomeError, user_home};

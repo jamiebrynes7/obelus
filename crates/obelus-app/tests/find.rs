@@ -418,6 +418,23 @@ fn cmd_f_finds_the_rendered_text_of_a_doc(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn find_reaches_the_text_of_each_table_cell(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Release plan");
+    wait_until(cx, window, "the doc is shown", |window, _| {
+        window.try_find("markdown-doc").is_some()
+    });
+
+    find(cx, window, "ada");
+
+    wait_until(cx, window, "the cell's text matches", |window, _| {
+        counts(window, "1 of 1")
+    });
+}
+
+#[gpui_kit::test]
 fn the_current_match_of_a_long_doc_is_scrolled_into_view(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let paragraphs: Vec<String> = (1..=60).map(|n| format!("Paragraph {n}.")).collect();

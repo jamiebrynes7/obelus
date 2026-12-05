@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use jiff::Timestamp;
 use obelus_protocol::{
-    Anchor, Annotation, Decision, DiffLines, FileLines, InvalidLineRange, LineRange, Ruling,
-    Verdict,
+    Anchor, Annotation, Decision, DiffLines, FileLines, FileSpan, InvalidColumnRange,
+    InvalidLineRange, LineRange, Ruling, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,15 @@ pub enum UnreadableDecisionRecord {
 
 #[derive(Debug, thiserror::Error)]
 #[error("decision record has an invalid annotation: {0}")]
-pub struct InvalidDecisionRecord(#[from] InvalidLineRange);
+pub struct InvalidDecisionRecord(#[from] InvalidAnchorRecord);
+
+#[derive(Debug, thiserror::Error)]
+pub enum InvalidAnchorRecord {
+    #[error(transparent)]
+    Lines(#[from] InvalidLineRange),
+    #[error(transparent)]
+    Columns(#[from] InvalidColumnRange),
+}
 
 #[derive(Deserialize)]
 struct FormatVersion {
@@ -53,13 +61,21 @@ struct AnnotationRecord {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum AnchorRecord {
-    File(FileLinesRecord),
+    File(FileSpanRecord),
     Old(FileLinesRecord),
     New(FileLinesRecord),
     OldAndNew {
         old: FileLinesRecord,
         new: FileLinesRecord,
     },
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct FileSpanRecord {
+    #[serde(flatten)]
+    lines: FileLinesRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    columns: Option<[u32; 2]>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -136,7 +152,7 @@ impl From<&Annotation> for AnnotationRecord {
 }
 
 impl TryFrom<AnnotationRecord> for Annotation {
-    type Error = InvalidLineRange;
+    type Error = InvalidAnchorRecord;
 
     fn try_from(record: AnnotationRecord) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -150,7 +166,10 @@ impl TryFrom<AnnotationRecord> for Annotation {
 impl From<&Anchor> for AnchorRecord {
     fn from(anchor: &Anchor) -> Self {
         match anchor {
-            Anchor::File(lines) => Self::File(lines.into()),
+            Anchor::File(span) => Self::File(FileSpanRecord {
+                lines: span.lines().into(),
+                columns: span.columns().map(<[u32; 2]>::from),
+            }),
             Anchor::Diff(DiffLines::Old(old)) => Self::Old(old.into()),
             Anchor::Diff(DiffLines::New(new)) => Self::New(new.into()),
             Anchor::Diff(DiffLines::OldAndNew { old, new }) => Self::OldAndNew {
@@ -162,11 +181,11 @@ impl From<&Anchor> for AnchorRecord {
 }
 
 impl TryFrom<AnchorRecord> for Anchor {
-    type Error = InvalidLineRange;
+    type Error = InvalidAnchorRecord;
 
     fn try_from(record: AnchorRecord) -> Result<Self, Self::Error> {
         Ok(match record {
-            AnchorRecord::File(lines) => Self::File(lines.try_into()?),
+            AnchorRecord::File(span) => Self::File(span.try_into()?),
             AnchorRecord::Old(old) => Self::Diff(DiffLines::Old(old.try_into()?)),
             AnchorRecord::New(new) => Self::Diff(DiffLines::New(new.try_into()?)),
             AnchorRecord::OldAndNew { old, new } => Self::Diff(DiffLines::OldAndNew {
@@ -195,6 +214,18 @@ impl TryFrom<FileLinesRecord> for FileLines {
         Ok(Self {
             file: record.file,
             lines: LineRange::try_from([record.first_line, record.last_line])?,
+        })
+    }
+}
+
+impl TryFrom<FileSpanRecord> for FileSpan {
+    type Error = InvalidAnchorRecord;
+
+    fn try_from(record: FileSpanRecord) -> Result<Self, Self::Error> {
+        let lines = FileLines::try_from(record.lines)?;
+        Ok(match record.columns {
+            None => Self::from(lines),
+            Some(columns) => Self::narrowed_to_columns(lines, columns)?,
         })
     }
 }
@@ -282,6 +313,49 @@ mod tests {
         let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
 
         assert_eq!(Decision::try_from(decoded).unwrap(), annotate);
+    }
+
+    #[test]
+    fn an_annotate_anchor_narrowed_to_columns_keeps_them_on_disk() {
+        let mut narrowed = annotate_decision("2026-11-29T12:00:00Z");
+        narrowed.ruling.annotations[0].anchor = Anchor::File(
+            FileSpan::narrowed_to_columns(file_lines("/repo/doc.md", 9, 9), [10, 14]).unwrap(),
+        );
+        let encoded = DecisionRecord::from(&narrowed).to_json().unwrap();
+
+        let on_disk: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(
+            on_disk["annotations"][0]["anchor"],
+            serde_json::json!({
+                "file": {"file": "/repo/doc.md", "first_line": 9, "last_line": 9, "columns": [10, 14]}
+            })
+        );
+        let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+        assert_eq!(Decision::try_from(decoded).unwrap(), narrowed);
+    }
+
+    #[test]
+    fn a_record_with_backwards_columns_on_one_line_is_not_a_decision() {
+        let record = r#"{
+  "format_version": 2,
+  "verdict": "approved",
+  "decided_at": "2026-11-29T12:00:00Z",
+  "comment": null,
+  "annotations": [
+    {
+      "anchor": {"file": {"file": "/repo/doc.md", "first_line": 9, "last_line": 9, "columns": [14, 10]}},
+      "quote": "Ada",
+      "comment": "a nit"
+    }
+  ]
+}"#;
+
+        let error = Decision::try_from(decode(record).unwrap()).unwrap_err();
+
+        assert!(
+            error.to_string().contains("invalid columns [14, 10]"),
+            "{error}"
+        );
     }
 
     #[test]
