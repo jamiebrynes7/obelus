@@ -15,6 +15,7 @@ use obelusd::test_support::TestDaemon;
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
+pub const USER_HOME: &str = "/Users/reviewer";
 
 pub struct Harness {
     cx: HeadlessAppContext,
@@ -36,7 +37,7 @@ impl Harness {
         cx.allow_parking();
         let config = Config {
             home: daemon.home(),
-            user_home: None,
+            user_home: Some(USER_HOME.into()),
             reconnect_interval: RECONNECT_INTERVAL,
             appearance: Appearance::Fixed(appearance),
         };
