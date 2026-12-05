@@ -53,6 +53,67 @@ pub struct FileLines {
     pub lines: LineRange,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColumnRange {
+    first: u32,
+    last: u32,
+}
+
+impl From<ColumnRange> for [u32; 2] {
+    fn from(range: ColumnRange) -> Self {
+        [range.first, range.last]
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid columns [{first}, {last}]: columns start at 1, and within one line the first must not follow the last"
+)]
+pub struct InvalidColumnRange {
+    first: u32,
+    last: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSpan {
+    lines: FileLines,
+    columns: Option<ColumnRange>,
+}
+
+impl FileSpan {
+    pub fn narrowed_to_columns(
+        lines: FileLines,
+        [first, last]: [u32; 2],
+    ) -> Result<Self, InvalidColumnRange> {
+        let [first_line, last_line] = <[u32; 2]>::from(lines.lines);
+        let runs_backwards = first_line == last_line && first > last;
+        if first == 0 || last == 0 || runs_backwards {
+            return Err(InvalidColumnRange { first, last });
+        }
+        Ok(Self {
+            lines,
+            columns: Some(ColumnRange { first, last }),
+        })
+    }
+
+    pub fn lines(&self) -> &FileLines {
+        &self.lines
+    }
+
+    pub fn columns(&self) -> Option<ColumnRange> {
+        self.columns
+    }
+}
+
+impl From<FileLines> for FileSpan {
+    fn from(lines: FileLines) -> Self {
+        Self {
+            lines,
+            columns: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffLines {
     Old(FileLines),
@@ -79,7 +140,7 @@ impl DiffLines {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "AnchorFields", into = "AnchorFields")]
 pub enum Anchor {
-    File(FileLines),
+    File(FileSpan),
     Diff(DiffLines),
 }
 
@@ -110,6 +171,8 @@ struct AnchorFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lines: Option<LineRange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    columns: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     old: Option<FileLines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     new: Option<FileLines>,
@@ -121,19 +184,25 @@ pub enum InvalidAnchor {
     Mixed,
     #[error("an annotation needs `file` and `lines`, or `old`, `new` or both")]
     Missing,
+    #[error(transparent)]
+    Columns(#[from] InvalidColumnRange),
 }
 
 impl TryFrom<AnchorFields> for Anchor {
     type Error = InvalidAnchor;
 
     fn try_from(fields: AnchorFields) -> Result<Self, Self::Error> {
-        let file_lines = match (fields.file, fields.lines) {
-            (Some(file), Some(lines)) => Some(FileLines { file, lines }),
-            (None, None) => None,
+        let file_span = match (fields.file, fields.lines, fields.columns) {
+            (Some(file), Some(lines), None) => Some(FileSpan::from(FileLines { file, lines })),
+            (Some(file), Some(lines), Some(columns)) => Some(FileSpan::narrowed_to_columns(
+                FileLines { file, lines },
+                columns,
+            )?),
+            (None, None, None) => None,
             _ => return Err(InvalidAnchor::Missing),
         };
-        match (file_lines, fields.old, fields.new) {
-            (Some(lines), None, None) => Ok(Self::File(lines)),
+        match (file_span, fields.old, fields.new) {
+            (Some(span), None, None) => Ok(Self::File(span)),
             (Some(_), _, _) => Err(InvalidAnchor::Mixed),
             (None, Some(old), Some(new)) => Ok(Self::Diff(DiffLines::OldAndNew { old, new })),
             (None, Some(old), None) => Ok(Self::Diff(DiffLines::Old(old))),
@@ -148,13 +217,18 @@ impl From<Anchor> for AnchorFields {
         let none = Self {
             file: None,
             lines: None,
+            columns: None,
             old: None,
             new: None,
         };
         match anchor {
-            Anchor::File(FileLines { file, lines }) => Self {
+            Anchor::File(FileSpan {
+                lines: FileLines { file, lines },
+                columns,
+            }) => Self {
                 file: Some(file),
                 lines: Some(lines),
+                columns: columns.map(<[u32; 2]>::from),
                 ..none
             },
             Anchor::Diff(DiffLines::Old(old)) => Self {
@@ -208,7 +282,7 @@ mod tests {
 
     #[test]
     fn a_file_anchor_fits_only_an_annotate_session_and_a_diff_anchor_only_a_review() {
-        let file = Anchor::File(file_lines("/repo/doc.md", 3, 3));
+        let file = Anchor::File(file_lines("/repo/doc.md", 3, 3).into());
         let diff = Anchor::Diff(DiffLines::New(file_lines("src/lib.rs", 1, 2)));
         let annotate = Subject::Annotate {
             path: PathBuf::from("/repo/doc.md"),
@@ -273,6 +347,69 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<Decision>(json).unwrap(), decision);
+    }
+
+    #[test]
+    fn an_annotate_anchor_may_narrow_its_lines_to_columns() {
+        let json = json!({"file": "/repo/doc.md", "lines": [9, 9], "columns": [10, 14]});
+        let anchor = Anchor::File(
+            FileSpan::narrowed_to_columns(file_lines("/repo/doc.md", 9, 9), [10, 14]).unwrap(),
+        );
+
+        assert_eq!(serde_json::to_value(&anchor).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Anchor>(json).unwrap(), anchor);
+    }
+
+    #[test]
+    fn columns_start_at_one_and_run_forwards_within_one_line() {
+        let narrowed = |first_line, last_line, columns| {
+            FileSpan::narrowed_to_columns(
+                file_lines("/repo/doc.md", first_line, last_line),
+                columns,
+            )
+            .map(|span| span.columns().map(<[u32; 2]>::from))
+        };
+
+        assert_eq!(narrowed(4, 4, [3, 3]), Ok(Some([3, 3])));
+        assert_eq!(narrowed(4, 6, [9, 2]), Ok(Some([9, 2])));
+        assert_eq!(
+            narrowed(4, 4, [5, 4]),
+            Err(InvalidColumnRange { first: 5, last: 4 })
+        );
+        assert_eq!(
+            narrowed(4, 6, [0, 2]),
+            Err(InvalidColumnRange { first: 0, last: 2 })
+        );
+        assert_eq!(
+            narrowed(4, 6, [2, 0]),
+            Err(InvalidColumnRange { first: 2, last: 0 })
+        );
+    }
+
+    #[test]
+    fn columns_without_file_lines_or_beside_diff_lines_are_rejected() {
+        for (anchor, rejection) in [
+            (json!({"columns": [1, 2]}), InvalidAnchor::Missing),
+            (
+                json!({"file": "/repo/doc.md", "columns": [1, 2]}),
+                InvalidAnchor::Missing,
+            ),
+            (
+                json!({"new": {"file": "src/lib.rs", "lines": [1, 1]}, "columns": [1, 2]}),
+                InvalidAnchor::Missing,
+            ),
+            (
+                json!({"file": "/repo/doc.md", "lines": [2, 2], "columns": [3, 1]}),
+                InvalidAnchor::Columns(InvalidColumnRange { first: 3, last: 1 }),
+            ),
+        ] {
+            let error = serde_json::from_value::<Anchor>(anchor).unwrap_err();
+
+            assert!(
+                error.to_string().contains(&rejection.to_string()),
+                "{error}"
+            );
+        }
     }
 
     #[test]

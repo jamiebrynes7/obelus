@@ -13,7 +13,7 @@ use obelus_protocol::{SessionId, Verdict};
 use crate::content::{LoadFailure, OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::annotation::{AnnotationDraft, BlockAnchor, Cancelled, DraftAnchor};
+use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
@@ -234,16 +234,16 @@ impl QueueWindow {
         self.annotating_selections_of = Some((state.entity_id(), subscription));
     }
 
-    pub fn annotate_block(&mut self, block: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let anchor = self.shown_doc().and_then(|shown| {
-            BlockAnchor::of(block, &shown.annotated().doc, &shown.annotated().path)
-        });
+    pub fn annotate_spot(&mut self, spot: DocSpot, window: &mut Window, cx: &mut Context<Self>) {
+        let anchor = self
+            .shown_doc()
+            .and_then(|shown| DocAnchor::of(spot, &shown.annotated().doc, &shown.annotated().path));
         let Some(anchor) = anchor else {
             return;
         };
-        self.annotate(DraftAnchor::Block(anchor), window, cx);
+        self.annotate(DraftAnchor::Doc(anchor), window, cx);
         if let Some(shown) = self.shown_doc() {
-            shown.comment_margin().reveal(block);
+            shown.comment_margin().reveal(spot.block);
         }
     }
 
@@ -514,7 +514,7 @@ impl QueueWindow {
                         .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
                 }
             }
-            DraftAnchor::Block(anchor) => {
+            DraftAnchor::Doc(anchor) => {
                 if let Some(shown) = self.shown_doc() {
                     shown.comment_margin().reveal(anchor.block());
                 }

@@ -149,7 +149,7 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
             verdict: Verdict::ChangesRequested,
             comment: Some("Reorder the steps".to_owned()),
             annotations: vec![annotation(
-                Anchor::File(file_lines("/repos/alpha/doc.md", 3, 3)),
+                Anchor::File(file_lines("/repos/alpha/doc.md", 3, 3).into()),
                 "Why first?",
             )],
         },

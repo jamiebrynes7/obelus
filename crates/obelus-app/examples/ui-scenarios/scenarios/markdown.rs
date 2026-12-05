@@ -1,5 +1,5 @@
-use gpui_kit::ElementId;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{App, ElementId, Window};
 use obelus_app::test_support::listed_titles;
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::annotate_filing;
@@ -13,6 +13,10 @@ const FIRST_LIST_ITEM: usize = 2;
 const CODE: usize = 4;
 const SECTIONED_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff view, so agents can file work from day one.\n\n## Scope\n\nThe first release covers filing and deciding sessions.\n\n- File sessions\n- Decide them\n\n### Out of scope\n\nNotifications wait for the second release.\n\n## Rollout\n\nCut the release on a Tuesday.\n\n```rust\nfn main() {}\n```\n\n## Risks\n\n> Nothing ships on a Friday.\n";
 const SCOPE_PARAGRAPH: usize = 3;
+const ROLLOUT_STEPS: &str = "# Rollout\n\n- Cut the release\n  - Tag the commit\n  - Build the bundle\n- Announce it\n\n| Step | Owner | When |\n| ---- | :---: | ---: |\n| Cut  | Ada   | Tue  |\n| Ship | Grace | Wed  |\n| Tell |\n";
+const PARENT_LIST_ITEM: usize = 1;
+const NESTED_LIST_ITEM: usize = 2;
+const STEPS_TABLE: usize = 5;
 const ROLLOUT_PARAGRAPH: usize = 9;
 
 pub const SCENARIOS: &[Scenario] = &[
@@ -35,6 +39,22 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "doc-comments-located-from-their-block",
         run: doc_comments_located_from_their_block,
+    },
+    Scenario {
+        name: "doc-parent-list-item-commented",
+        run: doc_parent_list_item_commented,
+    },
+    Scenario {
+        name: "doc-nested-list-item-commented",
+        run: doc_nested_list_item_commented,
+    },
+    Scenario {
+        name: "doc-table-commented",
+        run: doc_table_commented,
+    },
+    Scenario {
+        name: "doc-table-cell-commented",
+        run: doc_table_cell_commented,
     },
     Scenario {
         name: "doc-contents-hidden",
@@ -74,6 +94,52 @@ fn doc_block_comments(harness: &mut Harness) -> anyhow::Result<()> {
     comment_on(harness, PARAGRAPH, 0, "Say why the queue comes first.")?;
     save(harness, 0)?;
     comment_on(harness, CODE, 1, "Pin the edition.")
+}
+
+fn open_rollout_steps(harness: &mut Harness) -> anyhow::Result<()> {
+    open(harness, ROLLOUT_STEPS)?;
+    harness.update_window(|window, cx| window.click("sidebar-toggle", cx))
+}
+
+fn doc_parent_list_item_commented(harness: &mut Harness) -> anyhow::Result<()> {
+    open_rollout_steps(harness)?;
+    comment_on(harness, PARENT_LIST_ITEM, 0, "Who cuts it?")
+}
+
+fn doc_nested_list_item_commented(harness: &mut Harness) -> anyhow::Result<()> {
+    open_rollout_steps(harness)?;
+    comment_on(harness, PARENT_LIST_ITEM, 0, "Who cuts it?")?;
+    save(harness, 0)?;
+    comment_on(harness, NESTED_LIST_ITEM, 1, "Sign the tag.")
+}
+
+fn doc_table_commented(harness: &mut Harness) -> anyhow::Result<()> {
+    open_rollout_steps(harness)?;
+    comment_on_clicked(
+        harness,
+        |window, cx| {
+            window
+                .within(("block", STEPS_TABLE))
+                .click("comment-on-whole-table", cx)
+        },
+        0,
+        "Add a rollback row.",
+    )
+}
+
+fn doc_table_cell_commented(harness: &mut Harness) -> anyhow::Result<()> {
+    open_rollout_steps(harness)?;
+    comment_on_clicked(
+        harness,
+        |window, cx| {
+            window
+                .within(("block", STEPS_TABLE))
+                .within(("table-row", 2usize))
+                .click(("table-cell", 1usize), cx)
+        },
+        0,
+        "Grace is out that week.",
+    )
 }
 
 fn doc_sections_commented_with_the_sidebar_hidden(harness: &mut Harness) -> anyhow::Result<()> {
@@ -144,8 +210,22 @@ fn comment_on(
     annotation: usize,
     comment: &str,
 ) -> anyhow::Result<()> {
+    comment_on_clicked(
+        harness,
+        |window, cx| window.click(("block", block), cx),
+        annotation,
+        comment,
+    )
+}
+
+fn comment_on_clicked(
+    harness: &mut Harness,
+    click: impl FnOnce(&mut Window, &mut App),
+    annotation: usize,
+    comment: &str,
+) -> anyhow::Result<()> {
     let scope = ElementId::from(("annotation", annotation));
-    harness.update_window(|window, cx| window.click(("block", block), cx))?;
+    harness.update_window(click)?;
     harness.wait_until("the comment box is shown", |window, _| {
         window
             .within(scope.clone())

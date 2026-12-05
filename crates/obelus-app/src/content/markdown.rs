@@ -6,6 +6,8 @@ use std::sync::Arc;
 use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 
+use crate::content::markdown_table::Table;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownDoc {
     blocks: Vec<Block>,
@@ -18,6 +20,8 @@ pub struct Block {
     pub source: Arc<str>,
     pub accessible_name: Arc<str>,
     pub rendered: Arc<str>,
+    pub nesting: usize,
+    pub table: Option<Table>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +37,7 @@ pub enum BlockKind {
     Other,
 }
 
-type Definitions<'a> = HashMap<&'a str, &'a str>;
+pub(super) type Definitions<'a> = HashMap<&'a str, &'a str>;
 
 impl MarkdownDoc {
     pub fn parse(source: &str) -> Self {
@@ -41,14 +45,10 @@ impl MarkdownDoc {
             .expect("markdown parses without error unless MDX is enabled");
         let mut definitions = Definitions::new();
         collect_definitions(&root, source, &mut definitions);
-        let blocks = root
-            .children()
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .flat_map(block_nodes)
-            .map(|node| Block::of(node, source, &definitions))
-            .collect();
+        let mut blocks = Vec::new();
+        for node in root.children().map(Vec::as_slice).unwrap_or_default() {
+            push_blocks(node, 0, source, &definitions, &mut blocks);
+        }
         Self { blocks }
     }
 
@@ -57,11 +57,52 @@ impl MarkdownDoc {
     }
 }
 
-fn block_nodes(node: &Node) -> Vec<&Node> {
+fn push_blocks(
+    node: &Node,
+    nesting: usize,
+    source: &str,
+    definitions: &Definitions,
+    into: &mut Vec<Block>,
+) {
     match node {
-        Node::List(list) => list.children.iter().collect(),
-        Node::Definition(_) => Vec::new(),
-        block => vec![block],
+        Node::List(list) => {
+            for item in &list.children {
+                push_list_item_blocks(item, nesting, source, definitions, into);
+            }
+        }
+        Node::Definition(_) => {}
+        block => into.push(Block::of(block, nesting, source, definitions)),
+    }
+}
+
+fn push_list_item_blocks(
+    item: &Node,
+    nesting: usize,
+    source: &str,
+    definitions: &Definitions,
+    into: &mut Vec<Block>,
+) {
+    let children = item.children().map(Vec::as_slice).unwrap_or_default();
+    let Some(first_nested_list) = children
+        .iter()
+        .position(|child| matches!(child, Node::List(_)))
+    else {
+        into.push(Block::of(item, nesting, source, definitions));
+        return;
+    };
+    let (own_text, nested) = children.split_at(first_nested_list);
+    if let Some(last_of_own_text) = own_text.last() {
+        into.push(Block::of_list_item_text(
+            item,
+            own_text,
+            last_of_own_text,
+            nesting,
+            source,
+            definitions,
+        ));
+    }
+    for child in nested {
+        push_blocks(child, nesting + 1, source, definitions, into);
     }
 }
 
@@ -102,8 +143,41 @@ fn rendered_body<'a>(node: &Node, verbatim: &'a str, source: &'a str) -> Cow<'a,
         Node::FootnoteDefinition(footnote) => {
             Cow::Owned(footnote_body_behind_marker(footnote, source))
         }
-        _ => Cow::Borrowed(verbatim),
+        _ => dedented(verbatim, indent_of(node, source)),
     }
+}
+
+fn indent_of(node: &Node, source: &str) -> usize {
+    let start = position_of(node).start.offset;
+    let line_start = source[..start]
+        .rfind(['\n', '\r'])
+        .map_or(0, |line_ending| line_ending + 1);
+    source[line_start..start]
+        .chars()
+        .fold(0, |column, character| match character {
+            '\t' => (column / TAB_STOP + 1) * TAB_STOP,
+            _ => column + 1,
+        })
+}
+
+fn dedented(verbatim: &str, indent: usize) -> Cow<'_, str> {
+    if indent == 0 {
+        return Cow::Borrowed(verbatim);
+    }
+    Cow::Owned(
+        lines_of(verbatim)
+            .enumerate()
+            .map(|(index, line)| match index {
+                0 => Cow::Borrowed(line),
+                _ => as_written_outside(line, indent),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split("\r\n").flat_map(|line| line.split(['\r', '\n']))
 }
 
 fn written_label<'a>(label: Option<&'a str>, identifier: &'a str) -> &'a str {
@@ -121,14 +195,11 @@ fn footnote_body_behind_marker(footnote: &FootnoteDefinition, source: &str) -> S
     let (Some(first), Some(last)) = (footnote.children.first(), footnote.children.last()) else {
         return marker;
     };
-    let body = source[position_of(first).start.offset..position_of(last).end.offset]
-        .replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .split('\n')
+    let body = lines_of(&source[position_of(first).start.offset..position_of(last).end.offset])
         .enumerate()
         .map(|(index, line)| match index {
             0 => Cow::Borrowed(line),
-            _ => as_written_outside_the_footnote(line),
+            _ => as_written_outside(line, FOOTNOTE_CONTINUATION_INDENT),
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -138,11 +209,11 @@ fn footnote_body_behind_marker(footnote: &FootnoteDefinition, source: &str) -> S
     }
 }
 
-fn as_written_outside_the_footnote(line: &str) -> Cow<'_, str> {
+fn as_written_outside(line: &str, indent: usize) -> Cow<'_, str> {
     let mut column = 0;
     let mut consumed = 0;
     for character in line.chars() {
-        if column >= FOOTNOTE_CONTINUATION_INDENT {
+        if column >= indent {
             break;
         }
         column = match character {
@@ -153,10 +224,10 @@ fn as_written_outside_the_footnote(line: &str) -> Cow<'_, str> {
         consumed += character.len_utf8();
     }
     let rest = &line[consumed..];
-    if column < FOOTNOTE_CONTINUATION_INDENT && !rest.trim().is_empty() {
+    if column < indent && !rest.trim().is_empty() {
         return lazy_continuation(rest);
     }
-    match column.saturating_sub(FOOTNOTE_CONTINUATION_INDENT) {
+    match column.saturating_sub(indent) {
         0 => Cow::Borrowed(rest),
         overshoot => Cow::Owned(format!("{}{rest}", " ".repeat(overshoot))),
     }
@@ -171,7 +242,7 @@ fn lazy_continuation(line: &str) -> Cow<'_, str> {
     }
 }
 
-fn position_of(node: &Node) -> &markdown::unist::Position {
+pub(super) fn position_of(node: &Node) -> &markdown::unist::Position {
     node.position()
         .expect("markdown parsed from source positions every node")
 }
@@ -185,9 +256,15 @@ fn escaped(text: &str) -> String {
         .collect()
 }
 
-fn rendered_with_its_definitions(node: &Node, body: &str, definitions: &Definitions) -> String {
+pub(super) fn rendered_with_its_definitions<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    body: &str,
+    definitions: &Definitions,
+) -> String {
     let mut references = Vec::new();
-    collect_references(node, &mut references);
+    for node in nodes {
+        collect_references(node, &mut references);
+    }
     let in_scope: Vec<&str> = references
         .into_iter()
         .filter_map(|identifier| definitions.get(identifier).copied())
@@ -198,7 +275,7 @@ fn rendered_with_its_definitions(node: &Node, body: &str, definitions: &Definiti
     format!("{body}\n\n{}", in_scope.join("\n"))
 }
 
-fn plain_text(node: &Node) -> String {
+pub(super) fn plain_text(node: &Node) -> String {
     match node {
         Node::FootnoteReference(reference) => format!(
             "[^{}]",
@@ -239,21 +316,59 @@ fn joined_plain_text_of_children(node: &Node) -> String {
 }
 
 impl Block {
-    fn of(node: &Node, source: &str, definitions: &Definitions) -> Self {
+    fn of(node: &Node, nesting: usize, source: &str, definitions: &Definitions) -> Self {
         let verbatim = verbatim(node, source);
         let first_line = position_of(node).start.line;
         Self {
             kind: BlockKind::of(node),
-            lines: first_line..=first_line + verbatim.matches('\n').count(),
+            lines: lines_spanned(first_line, verbatim),
             source: Arc::from(verbatim),
             accessible_name: Arc::from(plain_text(node)),
             rendered: Arc::from(rendered_with_its_definitions(
-                node,
+                [node],
                 &rendered_body(node, verbatim, source),
                 definitions,
             )),
+            nesting,
+            table: Table::of(node, source, definitions),
         }
     }
+
+    fn of_list_item_text(
+        item: &Node,
+        own_text: &[Node],
+        last_of_own_text: &Node,
+        nesting: usize,
+        source: &str,
+        definitions: &Definitions,
+    ) -> Self {
+        let start = position_of(item).start.offset;
+        let end = position_of(last_of_own_text).end.offset;
+        let verbatim = source[start..end].trim_end();
+        Self {
+            kind: BlockKind::ListItem,
+            lines: lines_spanned(position_of(item).start.line, verbatim),
+            source: Arc::from(verbatim),
+            accessible_name: Arc::from(
+                own_text
+                    .iter()
+                    .map(plain_text)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+            rendered: Arc::from(rendered_with_its_definitions(
+                own_text,
+                &dedented(verbatim, indent_of(item, source)),
+                definitions,
+            )),
+            nesting,
+            table: None,
+        }
+    }
+}
+
+fn lines_spanned(first_line: usize, verbatim: &str) -> RangeInclusive<usize> {
+    first_line..=first_line + verbatim.matches('\n').count()
 }
 
 impl BlockKind {
@@ -346,27 +461,115 @@ mod tests {
         );
     }
 
-    #[test]
-    fn each_list_item_is_its_own_block_and_keeps_its_nested_content() {
-        let doc = MarkdownDoc::parse("1. first\n2. second\n   - nested\n\n   more\n\nAfter.\n");
-
-        let items: Vec<_> = doc
-            .blocks()
+    fn nested_outline(doc: &MarkdownDoc) -> Vec<(BlockKind, usize, RangeInclusive<usize>, &str)> {
+        doc.blocks()
             .iter()
-            .map(|block| (block.kind, block.lines.clone(), &*block.source))
-            .collect();
-        assert_eq!(
-            items,
-            [
-                (BlockKind::ListItem, 1..=1, "1. first"),
+            .map(|block| {
                 (
-                    BlockKind::ListItem,
-                    2..=5,
-                    "2. second\n   - nested\n\n   more"
-                ),
-                (BlockKind::Paragraph, 7..=7, "After."),
+                    block.kind,
+                    block.nesting,
+                    block.lines.clone(),
+                    &*block.source,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_list_item_at_every_depth_is_its_own_block_holding_its_own_text() {
+        let doc = MarkdownDoc::parse(
+            "1. first\n2. second\n   - nested\n     - deeper\n       still\n   - sibling\n\nAfter.\n",
+        );
+
+        assert_eq!(
+            nested_outline(&doc),
+            [
+                (BlockKind::ListItem, 0, 1..=1, "1. first"),
+                (BlockKind::ListItem, 0, 2..=2, "2. second"),
+                (BlockKind::ListItem, 1, 3..=3, "- nested"),
+                (BlockKind::ListItem, 2, 4..=5, "- deeper\n       still"),
+                (BlockKind::ListItem, 1, 6..=6, "- sibling"),
+                (BlockKind::Paragraph, 0, 8..=8, "After."),
             ]
         );
+    }
+
+    #[test]
+    fn what_follows_a_nested_list_inside_an_item_is_a_block_at_the_nested_depth() {
+        let doc = MarkdownDoc::parse("- parent\n  - child\n\n  more\n");
+
+        assert_eq!(
+            nested_outline(&doc),
+            [
+                (BlockKind::ListItem, 0, 1..=1, "- parent"),
+                (BlockKind::ListItem, 1, 2..=2, "- child"),
+                (BlockKind::Paragraph, 1, 4..=4, "more"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_opening_straight_into_a_nested_list_has_no_text_of_its_own() {
+        let doc = MarkdownDoc::parse("- - inner\n");
+
+        assert_eq!(
+            nested_outline(&doc),
+            [(BlockKind::ListItem, 1, 1..=1, "- inner")]
+        );
+    }
+
+    #[test]
+    fn a_parent_item_renders_with_the_definitions_its_own_text_references() {
+        let doc = MarkdownDoc::parse("- see [a][x]\n  - and [b][y]\n\n[x]: /x\n[y]: /y\n");
+
+        assert_eq!(&*doc.blocks()[0].rendered, "- see [a][x]\n\n[x]: /x");
+        assert_eq!(&*doc.blocks()[0].accessible_name, "see a");
+    }
+
+    #[test]
+    fn only_a_table_block_carries_a_table() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+
+        let with_table: Vec<_> = doc
+            .blocks()
+            .iter()
+            .filter(|block| block.table.is_some())
+            .map(|block| block.kind)
+            .collect();
+        assert_eq!(with_table, [BlockKind::Table]);
+    }
+
+    #[test]
+    fn a_deeply_nested_item_renders_its_later_lines_as_if_it_stood_alone() {
+        let doc = MarkdownDoc::parse(
+            "- a\n  - b\n    - c\n\n      second paragraph of c\n\n      ```\n      code\n      ```\n",
+        );
+
+        let c = &doc.blocks()[2];
+        assert_eq!(
+            &*c.source,
+            "- c\n\n      second paragraph of c\n\n      ```\n      code\n      ```"
+        );
+        assert_eq!(
+            &*c.rendered,
+            "- c\n\n  second paragraph of c\n\n  ```\n  code\n  ```"
+        );
+    }
+
+    #[test]
+    fn a_block_after_a_nested_list_renders_without_the_item_indent() {
+        let doc = MarkdownDoc::parse("10. a\n    - b\n\n    ```\n    code\n    ```\n");
+
+        assert_eq!(&*doc.blocks()[2].rendered, "```\ncode\n```");
+    }
+
+    #[test]
+    fn a_table_after_a_nested_list_inside_an_item_is_a_table_block_of_its_own() {
+        let doc = MarkdownDoc::parse("- a\n  - b\n\n  | x | y |\n  | - | - |\n");
+
+        let table = &doc.blocks()[2];
+        assert_eq!((table.kind, table.nesting), (BlockKind::Table, 1));
+        assert_eq!(&*table.table.as_ref().unwrap().rows[0][1].source, "y");
     }
 
     #[test]
@@ -526,14 +729,18 @@ mod tests {
 
     #[test]
     fn an_accessible_name_separates_list_items_and_table_cells() {
-        let doc = MarkdownDoc::parse("- one\n  - nested\n\n| A | B |\n| - | - |\n| 1 | 2 |\n");
+        let doc = MarkdownDoc::parse("- one\n  two\n\n| A | B |\n| - | - |\n| 1 | 2 |\n");
 
         let names: Vec<_> = doc
             .blocks()
             .iter()
             .map(|block| &*block.accessible_name)
             .collect();
-        assert_eq!(names, ["one nested", "A B 1 2"]);
+        assert_eq!(names, ["one\ntwo", "A B 1 2"]);
+        assert_eq!(
+            &*doc.blocks()[1].table.as_ref().unwrap().rows[1][0].accessible_name,
+            "1"
+        );
     }
 
     #[test]

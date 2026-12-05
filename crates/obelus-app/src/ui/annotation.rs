@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, ElementId, Entity, SharedString};
-use obelus_protocol::{Anchor, Annotation, DiffLines, FileLines, LineRange};
+use obelus_protocol::{Anchor, Annotation, ColumnRange, DiffLines, FileLines, FileSpan, LineRange};
 
-use crate::content::{Block, MarkdownDoc};
+use crate::content::{Block, Cell, MarkdownDoc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineAnchor {
@@ -165,23 +165,57 @@ fn path_on(side: DiffSide, file: &DiffFile) -> &SharedString {
     path_on_side.unwrap_or(file.path())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellAt {
+    pub row: usize,
+    pub position: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DocSpot {
+    pub block: usize,
+    pub cell: Option<CellAt>,
+}
+
+impl DocSpot {
+    pub fn block(block: usize) -> Self {
+        Self { block, cell: None }
+    }
+
+    pub fn cell(block: usize, row: usize, position: usize) -> Self {
+        Self {
+            block,
+            cell: Some(CellAt { row, position }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlockAnchor {
-    block: usize,
-    lines: FileLines,
+pub struct DocAnchor {
+    spot: DocSpot,
+    span: FileSpan,
     quote: String,
 }
 
-impl BlockAnchor {
-    pub fn of(block: usize, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
-        let anchored = doc.blocks().get(block)?;
+impl DocAnchor {
+    pub fn of(spot: DocSpot, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
+        let anchored = doc.blocks().get(spot.block)?;
+        let lines = commentable_lines(anchored)?;
+        let Some(CellAt { row, position }) = spot.cell else {
+            return Some(Self {
+                spot,
+                span: FileSpan::from(FileLines {
+                    file: file.to_owned(),
+                    lines,
+                }),
+                quote: anchored.source.to_string(),
+            });
+        };
+        let cell = anchored.table.as_ref()?.cell(row, position)?;
         Some(Self {
-            block,
-            lines: FileLines {
-                file: file.to_owned(),
-                lines: commentable_lines(anchored)?,
-            },
-            quote: anchored.source.to_string(),
+            spot,
+            span: cell_span(cell, file)?,
+            quote: cell.source.to_string(),
         })
     }
 
@@ -189,31 +223,73 @@ impl BlockAnchor {
         let Anchor::File(recorded) = &annotation.anchor else {
             return None;
         };
-        if recorded.file != file {
+        if recorded.lines().file != file {
             return None;
         }
-        let block = doc
-            .blocks()
-            .iter()
-            .position(|block| commentable_lines(block) == Some(recorded.lines))?;
+        let spot = match recorded.columns() {
+            None => doc
+                .blocks()
+                .iter()
+                .position(|block| commentable_lines(block) == Some(recorded.lines().lines))
+                .map(DocSpot::block)?,
+            Some(_) => cell_spanning(recorded, doc, file)?,
+        };
         Some(Self {
-            block,
-            lines: recorded.clone(),
+            spot,
+            span: recorded.clone(),
             quote: annotation.quote.clone(),
         })
     }
 
     pub fn block(&self) -> usize {
-        self.block
+        self.spot.block
+    }
+
+    pub fn spot(&self) -> DocSpot {
+        self.spot
     }
 
     fn annotated(&self, comment: String) -> Annotation {
         Annotation {
-            anchor: Anchor::File(self.lines.clone()),
+            anchor: Anchor::File(self.span.clone()),
             quote: self.quote.clone(),
             comment,
         }
     }
+}
+
+fn cell_spanning(recorded: &FileSpan, doc: &MarkdownDoc, file: &Path) -> Option<DocSpot> {
+    doc.blocks()
+        .iter()
+        .enumerate()
+        .filter(|(_, block)| block.kind.takes_comments())
+        .flat_map(|(block, anchored)| {
+            anchored
+                .table
+                .iter()
+                .flat_map(|table| table.rows.iter().enumerate())
+                .flat_map(move |(row, cells)| {
+                    cells
+                        .iter()
+                        .enumerate()
+                        .map(move |(position, cell)| (DocSpot::cell(block, row, position), cell))
+                })
+        })
+        .find(|(_, cell)| cell_span(cell, file).as_ref() == Some(recorded))
+        .map(|(spot, _)| spot)
+}
+
+fn cell_span(cell: &Cell, file: &Path) -> Option<FileSpan> {
+    let line = u32::try_from(cell.line).ok()?;
+    let columns = [
+        u32::try_from(*cell.columns.start()).ok()?,
+        u32::try_from(*cell.columns.end()).ok()?,
+    ];
+    let lines = FileLines {
+        file: file.to_owned(),
+        lines: LineRange::try_from([line, line]).ok()?,
+    };
+    FileSpan::narrowed_to_columns(lines, columns).ok()
 }
 
 fn commentable_lines(block: &Block) -> Option<LineRange> {
@@ -230,20 +306,20 @@ fn commentable_lines(block: &Block) -> Option<LineRange> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DraftAnchor {
     Diff(LineAnchor),
-    Block(BlockAnchor),
+    Doc(DocAnchor),
 }
 
 impl DraftAnchor {
     pub fn on_diff(&self) -> Option<&LineAnchor> {
         match self {
             Self::Diff(lines) => Some(lines),
-            Self::Block(_) => None,
+            Self::Doc(_) => None,
         }
     }
 
-    pub fn on_block(&self) -> Option<&BlockAnchor> {
+    pub fn on_doc(&self) -> Option<&DocAnchor> {
         match self {
-            Self::Block(block) => Some(block),
+            Self::Doc(anchor) => Some(anchor),
             Self::Diff(_) => None,
         }
     }
@@ -251,16 +327,27 @@ impl DraftAnchor {
     fn annotated(&self, comment: String) -> Annotation {
         match self {
             Self::Diff(lines) => lines.annotated(comment),
-            Self::Block(block) => block.annotated(comment),
+            Self::Doc(anchor) => anchor.annotated(comment),
         }
     }
 }
 
 pub fn recorded_location(annotation: &Annotation) -> SharedString {
     match &annotation.anchor {
-        Anchor::File(lines) => {
-            format!("{} · {}", lines.file.display(), line_numbers(lines.lines)).into()
+        Anchor::File(span) => match span.columns() {
+            None => format!(
+                "{} · {}",
+                span.lines().file.display(),
+                line_numbers(span.lines().lines)
+            ),
+            Some(columns) => format!(
+                "{} · {}, {}",
+                span.lines().file.display(),
+                line_numbers(span.lines().lines),
+                column_numbers(columns)
+            ),
         }
+        .into(),
         Anchor::Diff(lines) => diff_location(lines),
     }
 }
@@ -291,6 +378,13 @@ fn line_numbers(lines: LineRange) -> String {
     match <[u32; 2]>::from(lines) {
         [first, last] if first == last => format!("line {first}"),
         [first, last] => format!("lines {first}–{last}"),
+    }
+}
+
+fn column_numbers(columns: ColumnRange) -> String {
+    match <[u32; 2]>::from(columns) {
+        [first, last] if first == last => format!("column {first}"),
+        [first, last] => format!("columns {first}–{last}"),
     }
 }
 
@@ -619,7 +713,7 @@ mod tests {
     #[test]
     fn a_recorded_annotation_on_a_file_anchors_nothing_in_a_diff() {
         let annotation = Annotation {
-            anchor: Anchor::File(file_lines("src/new.rs", 1, 1)),
+            anchor: Anchor::File(file_lines("src/new.rs", 1, 1).into()),
             quote: "a".to_owned(),
             comment: "doc comment".to_owned(),
         };
@@ -637,16 +731,20 @@ mod tests {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let annotations: Vec<_> = (0..doc.blocks().len())
             .map(|block| {
-                BlockAnchor::of(block, &doc, Path::new("/repos/alpha/plan.md"))
-                    .unwrap()
-                    .annotated("why".to_owned())
+                DocAnchor::of(
+                    DocSpot::block(block),
+                    &doc,
+                    Path::new("/repos/alpha/plan.md"),
+                )
+                .unwrap()
+                .annotated("why".to_owned())
             })
             .map(|annotation| (annotation.anchor, annotation.quote))
             .collect();
 
         let on = |first, last, quote: &str| {
             (
-                Anchor::File(file_lines("/repos/alpha/plan.md", first, last)),
+                Anchor::File(file_lines("/repos/alpha/plan.md", first, last).into()),
                 quote.to_owned(),
             )
         };
@@ -673,14 +771,11 @@ mod tests {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let file = Path::new("/repos/alpha/plan.md");
         for block in 0..doc.blocks().len() {
-            let anchor = BlockAnchor::of(block, &doc, file).unwrap();
+            let anchor = DocAnchor::of(DocSpot::block(block), &doc, file).unwrap();
 
             let recorded = anchor.annotated("why".to_owned());
 
-            assert_eq!(
-                BlockAnchor::of_recorded(&recorded, &doc, file),
-                Some(anchor)
-            );
+            assert_eq!(DocAnchor::of_recorded(&recorded, &doc, file), Some(anchor));
         }
     }
 
@@ -689,21 +784,21 @@ mod tests {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let file = Path::new("/repos/alpha/plan.md");
         let on = |file: &str, first, last| Annotation {
-            anchor: Anchor::File(file_lines(file, first, last)),
+            anchor: Anchor::File(file_lines(file, first, last).into()),
             quote: "q".to_owned(),
             comment: "lost".to_owned(),
         };
 
         assert_eq!(
-            BlockAnchor::of_recorded(&on("/repos/alpha/plan.md", 3, 5), &doc, file),
+            DocAnchor::of_recorded(&on("/repos/alpha/plan.md", 3, 5), &doc, file),
             None
         );
         assert_eq!(
-            BlockAnchor::of_recorded(&on("/repos/alpha/other.md", 3, 3), &doc, file),
+            DocAnchor::of_recorded(&on("/repos/alpha/other.md", 3, 3), &doc, file),
             None
         );
         assert_eq!(
-            BlockAnchor::of_recorded(
+            DocAnchor::of_recorded(
                 &Annotation {
                     anchor: Anchor::Diff(DiffLines::New(file_lines("/repos/alpha/plan.md", 3, 3))),
                     ..on("", 1, 1)
@@ -719,14 +814,110 @@ mod tests {
     fn a_rule_or_a_block_past_the_end_anchors_nothing() {
         let doc = MarkdownDoc::parse("Before.\n\n---\n");
 
-        assert_eq!(BlockAnchor::of(1, &doc, Path::new("doc.md")), None);
-        assert_eq!(BlockAnchor::of(2, &doc, Path::new("doc.md")), None);
+        assert_eq!(
+            DocAnchor::of(DocSpot::block(1), &doc, Path::new("doc.md")),
+            None
+        );
+        assert_eq!(
+            DocAnchor::of(DocSpot::block(2), &doc, Path::new("doc.md")),
+            None
+        );
+    }
+
+    const TABLE: usize = 5;
+
+    fn narrowed(file: &str, line: u32, columns: [u32; 2]) -> Anchor {
+        Anchor::File(FileSpan::narrowed_to_columns(file_lines(file, line, line), columns).unwrap())
+    }
+
+    #[test]
+    fn a_table_cell_anchors_its_row_line_narrowed_to_the_cell_columns_and_quotes_the_cell() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+
+        let annotation = DocAnchor::of(
+            DocSpot::cell(TABLE, 1, 1),
+            &doc,
+            Path::new("/repos/alpha/plan.md"),
+        )
+        .unwrap()
+        .annotated("who else?".to_owned());
+
+        assert_eq!(
+            (annotation.anchor, annotation.quote),
+            (
+                narrowed("/repos/alpha/plan.md", 14, [10, 12]),
+                "Ada".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn a_recorded_annotation_on_a_cell_anchors_that_cell_of_its_table() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+        let file = Path::new("/repos/alpha/plan.md");
+        for spot in [
+            DocSpot::cell(TABLE, 0, 0),
+            DocSpot::cell(TABLE, 0, 1),
+            DocSpot::cell(TABLE, 1, 0),
+            DocSpot::cell(TABLE, 1, 1),
+        ] {
+            let anchor = DocAnchor::of(spot, &doc, file).unwrap();
+
+            let recorded = anchor.annotated("why".to_owned());
+
+            assert_eq!(DocAnchor::of_recorded(&recorded, &doc, file), Some(anchor));
+        }
+    }
+
+    #[test]
+    fn a_cell_past_the_table_or_columns_matching_no_cell_anchor_nothing() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+        let file = Path::new("/repos/alpha/plan.md");
+        let recorded = |anchor| Annotation {
+            anchor,
+            quote: "Ada".to_owned(),
+            comment: "lost".to_owned(),
+        };
+
+        assert_eq!(DocAnchor::of(DocSpot::cell(TABLE, 2, 0), &doc, file), None);
+        assert_eq!(DocAnchor::of(DocSpot::cell(TABLE, 0, 2), &doc, file), None);
+        assert_eq!(DocAnchor::of(DocSpot::cell(1, 0, 0), &doc, file), None);
+        assert_eq!(
+            DocAnchor::of_recorded(
+                &recorded(narrowed("/repos/alpha/plan.md", 14, [10, 11])),
+                &doc,
+                file
+            ),
+            None
+        );
+        assert_eq!(
+            DocAnchor::of_recorded(
+                &recorded(narrowed("/repos/alpha/other.md", 14, [10, 12])),
+                &doc,
+                file
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_recorded_annotation_on_a_cell_is_located_by_its_line_and_columns() {
+        let annotation = Annotation {
+            anchor: narrowed("/repo/doc.md", 14, [10, 12]),
+            quote: "Ada".to_owned(),
+            comment: "why".to_owned(),
+        };
+
+        assert_eq!(
+            recorded_location(&annotation),
+            "/repo/doc.md · line 14, columns 10–12"
+        );
     }
 
     #[test]
     fn a_recorded_annotation_on_a_file_is_located_by_its_file_and_lines() {
         let annotation = Annotation {
-            anchor: Anchor::File(file_lines("/repo/doc.md", 3, 5)),
+            anchor: Anchor::File(file_lines("/repo/doc.md", 3, 5).into()),
             quote: "a".to_owned(),
             comment: "why".to_owned(),
         };

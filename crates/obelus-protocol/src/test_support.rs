@@ -107,7 +107,7 @@ pub fn annotate_decision(decided_at: &str) -> Decision {
             verdict: Verdict::Approved,
             comment: None,
             annotations: vec![Annotation {
-                anchor: Anchor::File(file_lines("/repo/doc.md", 3, 3)),
+                anchor: Anchor::File(file_lines("/repo/doc.md", 3, 3).into()),
                 quote: "Some prose.".to_owned(),
                 comment: "a nit".to_owned(),
             }],
