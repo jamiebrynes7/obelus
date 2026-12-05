@@ -2,8 +2,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, MouseButton, Pixels, Point,
+    TestAppContext, Window, point, px,
+};
 use obelus_app::test_support::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
@@ -132,6 +135,76 @@ fn each_file_of_a_patch_renders_on_its_own_and_collapses(cx: &mut TestAppContext
         window.try_find_by_label("Collapse notes.txt").is_some()
             && source_lines(window) == lines(&[&NOTES_LINES])
     });
+}
+
+fn click_file_header(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    file: usize,
+    at: impl FnOnce(Bounds<Pixels>) -> Point<Pixels>,
+) {
+    cx.update_window(window, |_, window, cx| {
+        let header = window
+            .within(("diff-file", file))
+            .find("file-header-toggle")
+            .bounds();
+        let at = at(header);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn clicking_a_file_header_collapses_the_file_and_clicking_again_expands_it(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = open(cx, &daemon, "Two files", TWO_FILES);
+    wait_until(cx, window, "both files are rendered", |window, _| {
+        source_lines(window) == lines(&[&QUEUE_LINES, &NOTES_LINES])
+    });
+
+    click_file_header(cx, window, 1, |header| {
+        point(header.left() + px(8.), header.center().y)
+    });
+    wait_until(cx, window, "notes.txt is collapsed", |window, _| {
+        window.try_find_by_label("Expand notes.txt").is_some()
+            && source_lines(window) == lines(&[&QUEUE_LINES])
+    });
+
+    click_file_header(cx, window, 1, |header| {
+        point(header.right() - px(1.), header.top() + px(1.))
+    });
+    wait_until(cx, window, "notes.txt is expanded again", |window, _| {
+        window.try_find_by_label("Collapse notes.txt").is_some()
+            && source_lines(window) == lines(&[&QUEUE_LINES, &NOTES_LINES])
+    });
+}
+
+#[gpui_kit::test]
+fn a_file_headers_click_target_spans_the_header_bar_beside_the_chevron(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open(cx, &daemon, "Two files", TWO_FILES);
+    wait_until(cx, window, "both files are rendered", |window, _| {
+        source_lines(window) == lines(&[&QUEUE_LINES, &NOTES_LINES])
+    });
+
+    cx.update_window(window, |_, window, _| {
+        for file in 0..2usize {
+            let file = window.within(("diff-file", file));
+            let target = file.find("file-header-toggle").bounds();
+            let bar = file.find("file-header").bounds();
+            let chevron = file.find("collapse-file").bounds();
+            assert_eq!(target.right(), bar.right(), "the target reaches the bar's right edge");
+            assert_eq!(target.left(), chevron.right(), "the target starts at the chevron");
+            assert!(
+                target.top() < chevron.top() && chevron.bottom() < target.bottom(),
+                "the target {target:?} spans the bar's padding above and below the chevron {chevron:?}"
+            );
+        }
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

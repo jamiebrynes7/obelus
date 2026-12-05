@@ -27,6 +27,7 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
 use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
+use crate::ui::file_header::{HeaderSuffix, file_header};
 use crate::ui::find_query::FindQuery;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
@@ -130,9 +131,11 @@ impl ReviewDiff {
         &self.file_changes
     }
 
-    fn view(&self, cx: &App) -> Diff {
+    fn view(&self, header_suffix: Option<HeaderSuffix>, cx: &App) -> Diff {
+        let state = self.state.clone();
         Diff::new(&self.state)
             .size_full()
+            .render_header(move |file, _, cx| file_header(file, &state, header_suffix.as_ref(), cx))
             .change_indicator(DiffChangeIndicator::None)
             .span_highlights(self.match_highlights(cx))
     }
@@ -404,7 +407,7 @@ fn annotated_diff(
     match decision {
         Some(OpenDecision::Drafting(draft)) => drafted_diff(review, draft, cx),
         Some(OpenDecision::Decided(decision)) => recorded_diff(review, decision, cx),
-        None => review.view(cx).into_any_element(),
+        None => review.view(None, cx).into_any_element(),
     }
 }
 
@@ -434,19 +437,15 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .into_iter()
         .map(|(id, anchor, comment)| (id, (anchor.location(), comment)))
         .collect();
-    let diff =
-        review
-            .view(cx)
-            .annotations(annotations)
-            .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-                Some((location, comment)) => recorded_annotation(
-                    annotation.id().clone(),
-                    Some(location.clone()),
-                    comment,
-                    cx,
-                ),
-                None => div().into_any_element(),
-            });
+    let diff = review
+        .view(None, cx)
+        .annotations(annotations)
+        .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
+            Some((location, comment)) => {
+                recorded_annotation(annotation.id().clone(), Some(location.clone()), comment, cx)
+            }
+            None => div().into_any_element(),
+        });
     div()
         .size_full()
         .flex()
@@ -480,8 +479,8 @@ fn drafted_diff(
     draft: &DecisionDraft,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    let diff = review.view(cx);
     let editable = draft.is_editable();
+    let diff = review.view(Some(reviewed_checkbox_suffix(draft, editable, cx)), cx);
     let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
         draft
             .annotations()
@@ -503,19 +502,6 @@ fn drafted_diff(
     .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
         Some(card) => card.render(editable, cx),
         None => div().into_any_element(),
-    })
-    .render_header_suffix({
-        let reviewed_files = draft.reviewed_files().clone();
-        let queue_window = cx.weak_entity();
-        move |file, _, cx| {
-            reviewed_checkbox(
-                file.path().clone(),
-                reviewed_files.contains(file.path()),
-                editable,
-                queue_window.clone(),
-                cx,
-            )
-        }
     })
     .gutter_markers([review.start_comment_marker()])
     .render_gutter_marker({
@@ -560,6 +546,25 @@ fn drafted_diff(
             .child(diff)
     })
     .into_any_element()
+}
+
+fn reviewed_checkbox_suffix(
+    draft: &DecisionDraft,
+    editable: bool,
+    cx: &Context<QueueWindow>,
+) -> HeaderSuffix {
+    let reviewed_files = draft.reviewed_files().clone();
+    let queue_window = cx.weak_entity();
+    Rc::new(move |file, cx| {
+        reviewed_checkbox(
+            file.path().clone(),
+            reviewed_files.contains(file.path()),
+            editable,
+            queue_window.clone(),
+            cx,
+        )
+        .into_any_element()
+    })
 }
 
 fn reviewed_checkbox(
