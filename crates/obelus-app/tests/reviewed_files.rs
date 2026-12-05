@@ -1,0 +1,257 @@
+mod listed_sessions;
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::ThemeMode;
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
+use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, MouseButton, TestAppContext, Window};
+use listed_sessions::listed_titles;
+use obelus_app::{Appearance, Config};
+use obelus_client::{Client, ConnectOptions};
+use obelus_protocol::test_support::review_filing;
+use obelus_protocol::{NewSession, SessionId, Verdict};
+use obelusd::test_support::TestDaemon;
+
+const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
+const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
+const UI_DEADLINE: Duration = Duration::from_secs(10);
+const UI_POLL: Duration = Duration::from_millis(10);
+
+fn client(daemon: &TestDaemon) -> Client {
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
+}
+
+fn file_patch(daemon: &TestDaemon, title: &str) -> SessionId {
+    client(daemon)
+        .create(NewSession {
+            filing: review_filing(title, "/repos/alpha"),
+            snapshot: TWO_FILES.to_owned(),
+            description: None,
+        })
+        .unwrap()
+}
+
+fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
+    cx.executor().allow_parking();
+    let config = Config {
+        home: daemon.home(),
+        reconnect_interval: RECONNECT_INTERVAL,
+        appearance: Appearance::Fixed(ThemeMode::Light),
+    };
+    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+}
+
+fn wait_until(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    what: &str,
+    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
+) {
+    let give_up_at = Instant::now() + UI_DEADLINE;
+    loop {
+        cx.run_until_parked();
+        let met = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                condition(window, cx)
+            })
+            .unwrap();
+        if met {
+            return;
+        }
+        assert!(
+            Instant::now() < give_up_at,
+            "timed out waiting until {what}"
+        );
+        thread::sleep(UI_POLL);
+    }
+}
+
+fn act(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    action: impl FnOnce(&mut Window, &mut App),
+) {
+    cx.update_window(window, |_, window, cx| action(window, cx))
+        .unwrap();
+}
+
+fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title: &str) {
+    wait_until(cx, window, "the session is listed", |window, _| {
+        listed_titles(window).iter().any(|listed| listed == title)
+    });
+    act(cx, window, |window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    });
+    wait_until(cx, window, "the diff is shown", |window, _| {
+        window.try_find_by_label("Expand notes.txt").is_some()
+            || window.try_find_by_label("Collapse notes.txt").is_some()
+    });
+}
+
+fn tick(cx: &mut TestAppContext, window: AnyWindowHandle, path: &str) {
+    act(cx, window, |window, cx| {
+        let at = window
+            .find_by_label(&format!("Reviewed {path}"))
+            .bounds()
+            .center();
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+}
+
+fn is_ticked(window: &Window, path: &str) -> Option<bool> {
+    window
+        .try_find_by_label(&format!("Reviewed {path}"))
+        .and_then(|tickbox| tickbox.checked())
+}
+
+fn is_collapsed(window: &Window, path: &str) -> bool {
+    window
+        .try_find_by_label(&format!("Expand {path}"))
+        .is_some()
+}
+
+fn progress(window: &Window) -> Option<String> {
+    window
+        .try_find("reviewed-progress")
+        .and_then(|progress| progress.label().map(str::to_owned))
+}
+
+fn reviewed_marks(window: &Window) -> usize {
+    window.find_all("file-reviewed-mark").len()
+}
+
+fn shows_src_queue_rs_reviewed(window: &Window) -> bool {
+    is_ticked(window, "src/queue.rs") == Some(true)
+        && is_ticked(window, "notes.txt") == Some(false)
+        && is_collapsed(window, "src/queue.rs")
+        && !is_collapsed(window, "notes.txt")
+        && reviewed_marks(window) == 1
+        && progress(window).as_deref() == Some("1 / 2 reviewed")
+}
+
+fn ticking_a_file_collapses_it_marks_it_and_counts_it(cx: &mut TestAppContext, split: bool) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Ticked");
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Ticked");
+    if split {
+        act(cx, window, |window, cx| window.click("split-diff", cx));
+    }
+    wait_until(cx, window, "no file is reviewed yet", |window, _| {
+        is_ticked(window, "src/queue.rs") == Some(false)
+            && !is_collapsed(window, "src/queue.rs")
+            && reviewed_marks(window) == 0
+            && progress(window).as_deref() == Some("0 / 2 reviewed")
+    });
+
+    tick(cx, window, "src/queue.rs");
+    wait_until(
+        cx,
+        window,
+        "src/queue.rs is reviewed and collapsed",
+        |window, _| shows_src_queue_rs_reviewed(window),
+    );
+
+    tick(cx, window, "src/queue.rs");
+    wait_until(
+        cx,
+        window,
+        "src/queue.rs is unreviewed and expanded again",
+        |window, _| {
+            is_ticked(window, "src/queue.rs") == Some(false)
+                && !is_collapsed(window, "src/queue.rs")
+                && reviewed_marks(window) == 0
+                && progress(window).as_deref() == Some("0 / 2 reviewed")
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn ticking_a_file_in_the_unified_view_collapses_it_marks_it_and_counts_it(cx: &mut TestAppContext) {
+    ticking_a_file_collapses_it_marks_it_and_counts_it(cx, false);
+}
+
+#[gpui_kit::test]
+fn ticking_a_file_in_the_split_view_collapses_it_marks_it_and_counts_it(cx: &mut TestAppContext) {
+    ticking_a_file_collapses_it_marks_it_and_counts_it(cx, true);
+}
+
+#[gpui_kit::test]
+fn reviewed_files_survive_switching_to_another_session_and_back(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let first = file_patch(&daemon, "First");
+    let second = file_patch(&daemon, "Second");
+    let window = start_app(&daemon, cx);
+    open(cx, window, &first, "First");
+    tick(cx, window, "src/queue.rs");
+    wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
+        shows_src_queue_rs_reviewed(window)
+    });
+
+    open(cx, window, &second, "Second");
+    wait_until(
+        cx,
+        window,
+        "the second session has no file reviewed",
+        |window, _| {
+            is_ticked(window, "src/queue.rs") == Some(false)
+                && !is_collapsed(window, "src/queue.rs")
+                && progress(window).as_deref() == Some("0 / 2 reviewed")
+        },
+    );
+
+    open(cx, window, &first, "First");
+    wait_until(
+        cx,
+        window,
+        "the first session still has src/queue.rs reviewed",
+        |window, _| shows_src_queue_rs_reviewed(window),
+    );
+}
+
+#[gpui_kit::test]
+fn a_decided_review_shows_no_reviewed_files(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Decided");
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Decided");
+    tick(cx, window, "src/queue.rs");
+    wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
+        shows_src_queue_rs_reviewed(window)
+    });
+    act(cx, window, |window, cx| window.click("decide", cx));
+    wait_until(cx, window, "the session is decided", |window, _| {
+        client_sees_decision(&daemon, &id) && window.try_find("show-done").is_some()
+    });
+
+    act(cx, window, |window, cx| window.click("show-done", cx));
+    wait_until(cx, window, "Done lists the decided session", |window, _| {
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Decided")
+    });
+    act(cx, window, |window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    });
+    wait_until(
+        cx,
+        window,
+        "the decided diff shows no tickboxes, marks or progress",
+        |window, _| {
+            window.try_find_by_label("Collapse notes.txt").is_some()
+                && is_ticked(window, "src/queue.rs").is_none()
+                && reviewed_marks(window) == 0
+                && progress(window).is_none()
+        },
+    );
+}
+
+fn client_sees_decision(daemon: &TestDaemon, id: &SessionId) -> bool {
+    client(daemon)
+        .decision(id.clone())
+        .unwrap()
+        .is_some_and(|decision| decision.ruling.verdict == Verdict::Approved)
+}

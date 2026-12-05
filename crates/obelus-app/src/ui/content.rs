@@ -12,6 +12,7 @@ use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::{FileTreeColumn, file_tree};
 use crate::ui::review_description::review_description;
+use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_content::{ShownContent, ShownPatch};
 use crate::ui::{diff, markdown, notice};
 
@@ -97,7 +98,12 @@ fn shown_patch(
         ShownPatch::Diff(review) => div()
             .size_full()
             .flex()
-            .child(file_tree(review, file_tree_column, cx))
+            .child(file_tree(
+                review,
+                reviewed_files_of(decision),
+                file_tree_column,
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -114,6 +120,13 @@ fn shown_patch(
         ShownPatch::Unparsed { source, error } => {
             scrolling_patch(diff::unparsed_patch(source, error, cx))
         }
+    }
+}
+
+fn reviewed_files_of<'a>(decision: Option<&OpenDecision<'a>>) -> Option<&'a ReviewedFiles> {
+    match decision {
+        Some(OpenDecision::Drafting(draft)) => Some(draft.reviewed_files()),
+        Some(OpenDecision::Decided(_)) | None => None,
     }
 }
 

@@ -19,6 +19,7 @@ use crate::ui::QueueWindow;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_change::{FileChange, FileChanges};
 use crate::ui::file_filter::FileFilterField;
+use crate::ui::reviewed_files::ReviewedFiles;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FileTreeWidth(Pixels);
@@ -61,6 +62,7 @@ const INDENT_PER_DEPTH: Pixels = px(8.);
 
 pub fn file_tree(
     review: &ReviewDiff,
+    reviewed_files: Option<&ReviewedFiles>,
     column: FileTreeColumn,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
@@ -70,6 +72,8 @@ pub fn file_tree(
     let theme = cx.theme();
     let diff = review.state().clone();
     let file_changes = review.file_changes().clone();
+    let progress = reviewed_files.map(|reviewed| reviewed.progress_through(review.file_paths()));
+    let reviewed_files = reviewed_files.cloned().map(Rc::new);
     div()
         .id("file-tree")
         .test_support()
@@ -101,10 +105,14 @@ pub fn file_tree(
                 .border_color(theme.border)
                 .child(
                     div()
+                        .flex()
+                        .items_baseline()
+                        .gap_2()
+                        .min_w_0()
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.muted_foreground)
-                        .child("Files"),
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Files"))
+                        .children(progress.map(reviewed_progress)),
                 )
                 .child(file_tree_toggle(
                     "hide-file-tree",
@@ -118,6 +126,7 @@ pub fn file_tree(
             review,
             diff,
             file_changes,
+            reviewed_files,
             cx,
         )))
         .child(
@@ -149,6 +158,7 @@ fn matching_files(
     review: &ReviewDiff,
     diff: Entity<DiffState>,
     file_changes: Rc<FileChanges>,
+    reviewed_files: Option<Rc<ReviewedFiles>>,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let file_tree = review.file_tree();
@@ -164,7 +174,10 @@ fn matching_files(
             .into_any_element();
     }
     tree(file_tree, move |ix, entry, _, _, cx| {
-        file_tree_row(ix, entry, &diff, &file_changes, cx)
+        let reviewed = reviewed_files
+            .as_ref()
+            .is_some_and(|reviewed| reviewed.contains(&entry.item().id));
+        file_tree_row(ix, entry, &diff, &file_changes, reviewed, cx)
     })
     .into_any_element()
 }
@@ -207,6 +220,7 @@ fn file_tree_row(
     entry: &TreeEntry,
     diff: &Entity<DiffState>,
     file_changes: &Rc<FileChanges>,
+    reviewed: bool,
     cx: &App,
 ) -> ListItem {
     let item = entry.item();
@@ -247,7 +261,15 @@ fn file_tree_row(
                         .child(Icon::new(icon).xsmall())
                         .child(div().truncate().child(item.label.clone())),
                 )
-                .children(change.map(|change| file_change_mark(&change, cx))),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .flex_shrink_0()
+                        .when(reviewed, |marks| marks.child(reviewed_mark(cx)))
+                        .children(change.map(|change| file_change_mark(&change, cx))),
+                ),
         );
     if entry.is_folder() {
         return row;
@@ -256,6 +278,25 @@ fn file_tree_row(
     row.on_click(move |_, _, cx| {
         diff.update(cx, |diff, cx| diff.scroll_to_file(&path, cx));
     })
+}
+
+fn reviewed_progress(progress: SharedString) -> impl IntoElement {
+    div()
+        .id("reviewed-progress")
+        .test_support()
+        .aria_label(progress.clone())
+        .truncate()
+        .child(progress)
+}
+
+fn reviewed_mark(cx: &App) -> AnyElement {
+    div()
+        .id("file-reviewed-mark")
+        .test_support()
+        .aria_label("Reviewed")
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(IconName::Check).xsmall())
+        .into_any_element()
 }
 
 fn file_change_mark(change: &FileChange, cx: &App) -> AnyElement {
