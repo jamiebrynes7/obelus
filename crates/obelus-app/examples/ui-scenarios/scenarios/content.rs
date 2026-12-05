@@ -8,7 +8,13 @@ use crate::scenarios::Scenario;
 
 const RELEASE_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff view.\n\n- File sessions\n- Decide them\n\n```rust\nfn main() {}\n```\n\n| Step | Owner |\n| --- | --- |\n| Cut | Ada |\n\n> Nothing ships on a Friday.\n";
 
+const FOOTNOTED_PLAN: &str = "# Release plan\n\nShip the queue first.[^why]\n\n[^why]: The diff view needs the queue.\n\n    It waits on two pieces:\n\n    - filing\n    - deciding\n\n    ```rust\n    fn main() {}\n    ```\n";
+
 pub const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "open-footnoted-session",
+        run: open_footnoted_session,
+    },
     Scenario {
         name: "open-annotate-session",
         run: open_annotate_session,
@@ -45,6 +51,23 @@ fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     })?;
     harness.wait_until("the markdown document is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
+    })
+}
+
+fn open_footnoted_session(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: annotate_filing("Draft the release plan", "/repos/alpha"),
+        snapshot: FOOTNOTED_PLAN.to_owned(),
+        description: None,
+    })?;
+    harness.wait_until("the filed session is listed", |window, _| {
+        window.find_all_by_role(Role::ListItem).len() == 1
+    })?;
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("the footnote is shown", |window, _| {
+        !window.find_all_by_role(Role::DocFootnote).is_empty()
     })
 }
 
