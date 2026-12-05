@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-03T21:00:09Z
-updated_at: 2026-12-03T21:00:14Z
+updated_at: 2026-12-05T15:24:22Z
 parent: obelus-255b
 ---
 
@@ -20,3 +20,7 @@ Clicks on controls inside the header, such as the reviewed tickbox (obelus-ukbu)
 - [ ] Controls inside the header keep their own click and don't toggle the collapse
 - [ ] The header reads as clickable (cursor, hover) and stays keyboard reachable
 - [ ] A test covers collapsing and expanding from the header
+
+## Feedback (e2e pass on 5191c77)
+
+Clicking the filename in the file header should collapse/expand the file too; today it does not.
