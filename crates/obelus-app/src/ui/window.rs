@@ -15,7 +15,7 @@ use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, BlockAnchor, Cancelled, DraftAnchor};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
-use crate::ui::diff::ReviewDiff;
+use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::file_tree::{FileTreeColumn, FileTreeWidth};
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent, ShownDoc};
@@ -97,11 +97,15 @@ impl QueueWindow {
         let fetched = link.fetch_session(id.clone());
         cx.spawn(async move |this, cx| {
             let loaded = match fetched.await {
-                Ok(session) => Ok(cx
-                    .background_spawn(
-                        async move { ParsedContent::parse(SessionContent::of(&session)) },
-                    )
-                    .await),
+                Ok(session) => {
+                    let shown_lines = ShownLines::of(&session.summary);
+                    let parsed = cx
+                        .background_spawn(async move {
+                            ParsedContent::parse(SessionContent::of(&session))
+                        })
+                        .await;
+                    Ok((parsed, shown_lines))
+                }
                 Err(error) => {
                     tracing::warn!(%id, %error, "failed to load a session");
                     Err(LoadFailure::of(&error))
@@ -117,7 +121,7 @@ impl QueueWindow {
     fn settle_fetch(
         &mut self,
         id: &SessionId,
-        loaded: Result<ParsedContent, LoadFailure>,
+        loaded: Result<(ParsedContent, ShownLines), LoadFailure>,
         connected_before_fetch: u64,
         cx: &mut Context<Self>,
     ) {
@@ -128,13 +132,14 @@ impl QueueWindow {
             .decision_drafts
             .get(id)
             .map(DecisionDraft::reviewed_files);
-        self.open_session.resolve(id, loaded, |parsed| {
-            let shown = parsed.show(diff_mode, cx);
-            if let (Some(reviewed_files), Some(review)) = (reviewed_files, shown.shown_diff()) {
-                review.set_files_collapsed(reviewed_files.paths().cloned(), true, cx);
-            }
-            shown
-        });
+        self.open_session
+            .resolve(id, loaded, |(parsed, shown_lines)| {
+                let shown = parsed.show(diff_mode, shown_lines, cx);
+                if let (Some(reviewed_files), Some(review)) = (reviewed_files, shown.shown_diff()) {
+                    review.set_files_collapsed(reviewed_files.paths().cloned(), true, cx);
+                }
+                shown
+            });
         cx.notify();
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
             self.open(id.clone(), cx);
@@ -500,7 +505,7 @@ impl QueueWindow {
         }
     }
 
-    fn show_the_open_diff_whole_once_decided(&self, decidable: Option<&SessionId>, cx: &mut App) {
+    fn show_every_carried_line_once_decided(&self, decidable: Option<&SessionId>, cx: &mut App) {
         let decided = matches!(
             self.open_decision(decidable, cx),
             Some(OpenDecision::Decided(_))
@@ -594,7 +599,7 @@ impl Render for QueueWindow {
             let draft = DecisionDraft::new(window, cx);
             self.decision_drafts.insert(id.clone(), draft);
         }
-        self.show_the_open_diff_whole_once_decided(decidable.as_ref(), cx);
+        self.show_every_carried_line_once_decided(decidable.as_ref(), cx);
         let open_decision = self.open_decision(decidable.as_ref(), cx);
         let shown_session = match &self.open_session {
             OpenSession::Showing { id, content } => self
@@ -1209,7 +1214,12 @@ mod tests {
                     description: None,
                 });
                 let connected = queue_window.link.read(cx).times_connected();
-                queue_window.settle_fetch(&ticked, Ok(late), connected, cx);
+                queue_window.settle_fetch(
+                    &ticked,
+                    Ok((late, ShownLines::AroundChanges)),
+                    connected,
+                    cx,
+                );
                 assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
             })
             .unwrap();

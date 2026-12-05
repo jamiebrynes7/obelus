@@ -2,7 +2,7 @@ use gpui_kit::component::diff::{DiffFile, DiffMode};
 use gpui_kit::{App, ScrollHandle, SharedString};
 
 use crate::content::{AnnotatedDoc, SessionContent};
-use crate::ui::diff::ReviewDiff;
+use crate::ui::diff::{ReviewDiff, ShownLines};
 
 pub enum ShownContent<Diff = ReviewDiff, Doc = ShownDoc> {
     Annotate(Doc),
@@ -54,7 +54,7 @@ impl ParsedContent {
         }
     }
 
-    pub fn show(self, diff_mode: DiffMode, cx: &mut App) -> ShownContent {
+    pub fn show(self, diff_mode: DiffMode, shown_lines: ShownLines, cx: &mut App) -> ShownContent {
         match self {
             Self::Annotate(annotated) => ShownContent::Annotate(ShownDoc {
                 annotated,
@@ -64,7 +64,7 @@ impl ParsedContent {
                 description,
                 patch: match patch {
                     ShownPatch::Diff(files) => {
-                        ShownPatch::Diff(ReviewDiff::new(files, diff_mode, cx))
+                        ShownPatch::Diff(ReviewDiff::new(files, diff_mode, shown_lines, cx))
                     }
                     ShownPatch::Empty => ShownPatch::Empty,
                     ShownPatch::Unparsed { source, error } => {
@@ -131,9 +131,11 @@ mod tests {
                 patch: patch.to_owned(),
                 description: None,
             };
-            let ShownContent::Review { patch, .. } =
-                ParsedContent::parse(review).show(DiffMode::default(), cx)
-            else {
+            let ShownContent::Review { patch, .. } = ParsedContent::parse(review).show(
+                DiffMode::default(),
+                ShownLines::AroundChanges,
+                cx,
+            ) else {
                 panic!("a review session was shown as a doc");
             };
             match patch {

@@ -16,7 +16,7 @@ use gpui_kit::{
     TestSupportExt, WeakEntity, Window, div, prelude::*,
 };
 
-use obelus_protocol::Decision;
+use obelus_protocol::{Decision, SessionSummary};
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
@@ -28,6 +28,22 @@ use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::recorded_decision::recorded_annotation;
+
+#[derive(Clone, Copy)]
+pub enum ShownLines {
+    AroundChanges,
+    EveryCarried,
+}
+
+impl ShownLines {
+    pub fn of(session: &SessionSummary) -> Self {
+        if session.is_pending() {
+            Self::AroundChanges
+        } else {
+            Self::EveryCarried
+        }
+    }
+}
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
@@ -41,11 +57,22 @@ pub struct ReviewDiff {
 }
 
 impl ReviewDiff {
-    pub fn new(files: Vec<DiffFile>, mode: DiffMode, cx: &mut App) -> Self {
+    pub fn new(
+        files: Vec<DiffFile>,
+        mode: DiffMode,
+        shown_lines: ShownLines,
+        cx: &mut App,
+    ) -> Self {
         let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
         let file_tree = cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths)));
         let file_changes = Rc::new(FileChanges::of(&files));
-        let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
+        let state = cx.new(|cx| {
+            let state = DiffState::new(files, cx).with_mode(mode);
+            match shown_lines {
+                ShownLines::AroundChanges => state,
+                ShownLines::EveryCarried => state.with_context_lines(None),
+            }
+        });
         let diff_follows_the_selected_file = diff_follows_the_selected_file(&file_tree, &state, cx);
         Self {
             state,
