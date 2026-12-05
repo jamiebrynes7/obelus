@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, MouseButton, TestAppContext, Window};
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{decide_with_staged_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_filing;
@@ -220,7 +220,7 @@ fn a_decided_review_shows_no_reviewed_files(cx: &mut TestAppContext) {
     wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
         shows_src_queue_rs_reviewed(window)
     });
-    act(cx, window, |window, cx| window.click("decide", cx));
+    act(cx, window, decide_with_staged_verdict);
     wait_until(cx, window, "the session is decided", |window, _| {
         client_sees_decision(&daemon, &id) && window.try_find("show-done").is_some()
     });

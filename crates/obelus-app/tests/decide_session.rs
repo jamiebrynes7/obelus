@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
-use obelus_app::test_support::{choose_verdict, listed_titles, stage_verdict};
+use obelus_app::test_support::{
+    choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles, stage_verdict,
+};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{
@@ -360,7 +362,7 @@ fn a_verdict_picked_from_the_menu_is_staged_on_the_button_and_sent_only_when_pre
     });
     open(cx, window, &id);
     act(cx, window, |window, _| {
-        assert_eq!(label_of(window, "decide"), "Approve");
+        assert!(is_verdict_staged(window, Verdict::Approved));
     });
 
     act(cx, window, |window, cx| {
@@ -371,7 +373,7 @@ fn a_verdict_picked_from_the_menu_is_staged_on_the_button_and_sent_only_when_pre
         cx,
         window,
         "the button offers to request changes",
-        |window, _| label_of(window, "decide") == "Request changes",
+        |window, _| is_verdict_staged(window, Verdict::ChangesRequested),
     );
     let settled_at = Instant::now() + SETTLE;
     while Instant::now() < settled_at {
@@ -383,7 +385,7 @@ fn a_verdict_picked_from_the_menu_is_staged_on_the_button_and_sent_only_when_pre
         assert_eq!(listed_titles(window), ["Spec"]);
     });
 
-    act(cx, window, |window, cx| window.click("decide", cx));
+    act(cx, window, decide_with_staged_verdict);
 
     wait_until(cx, window, "the session is decided", |window, _| {
         shown(window, "empty-queue")
@@ -410,17 +412,17 @@ fn every_session_starts_with_approve_staged_and_keeps_its_own_staged_verdict(
         stage_verdict(window, cx, Verdict::Dismissed)
     });
     wait_until(cx, window, "the button offers to dismiss", |window, _| {
-        label_of(window, "decide") == "Dismiss"
+        is_verdict_staged(window, Verdict::Dismissed)
     });
 
     open(cx, window, &other);
     act(cx, window, |window, _| {
-        assert_eq!(label_of(window, "decide"), "Approve");
+        assert!(is_verdict_staged(window, Verdict::Approved));
     });
 
     open(cx, window, &staged);
     act(cx, window, |window, _| {
-        assert_eq!(label_of(window, "decide"), "Dismiss");
+        assert!(is_verdict_staged(window, Verdict::Dismissed));
     });
 }
 

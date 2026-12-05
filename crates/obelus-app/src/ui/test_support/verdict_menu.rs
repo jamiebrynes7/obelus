@@ -7,6 +7,10 @@ use crate::ui::verdict::verdict_action;
 
 pub fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     stage_verdict(window, cx, verdict);
+    decide_with_staged_verdict(window, cx);
+}
+
+pub fn decide_with_staged_verdict(window: &mut Window, cx: &mut App) {
     window.click(DECIDE_ID, cx);
 }
 
