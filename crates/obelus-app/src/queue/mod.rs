@@ -262,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn replacing_the_sessions_drops_those_not_in_the_new_snapshot() {
+    fn replacing_the_sessions_drops_those_not_in_the_replacement() {
         let mut queue = queue_of([
             session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
             session("ob-bbbbb1", "/b", "2026-11-29T11:00:00Z"),
@@ -306,7 +306,7 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_lists_only_its_undecided_sessions_as_pending() {
+    fn a_queue_lists_only_its_undecided_sessions_as_pending() {
         let queue = queue_of([
             session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z"),
             decided(
