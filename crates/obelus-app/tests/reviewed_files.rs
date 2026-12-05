@@ -5,7 +5,8 @@ use gpui_kit::base::Scrollbar;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, MouseButton, Role, TestAppContext, Window,
+    AnyWindowHandle, App, AppContext, ElementId, MouseButton, Role, ScrollDelta, TestAppContext,
+    Window, point, px,
 };
 use obelus_app::test_support::{decide_with_staged_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
@@ -391,4 +392,53 @@ fn the_reviewed_tickbox_label_stays_clear_of_the_vertical_scrollbar(cx: &mut Tes
             );
         }
     });
+}
+
+#[gpui_kit::test]
+fn clicking_a_pinned_file_headers_name_collapses_the_file_and_shows_its_header(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let id = long_file_then_notes(&daemon, "Pinned");
+    let window = start_app(&daemon, cx);
+    open_showing(cx, window, &id, "Pinned", "src/long.rs");
+    act(cx, window, |window, cx| {
+        window.scroll(
+            "diff-body",
+            ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            cx,
+        );
+    });
+    wait_until(cx, window, "src/long.rs's header is pinned", |window, _| {
+        window.try_find("file-header-toggle").is_some_and(|header| {
+            header
+                .path()
+                .contains(&ElementId::from(("diff-pinned-header", 0usize)))
+        })
+    });
+
+    act(cx, window, |window, cx| {
+        let name = window.find("file-header-toggle").bounds();
+        let at = point(name.left() + px(8.), name.center().y);
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    });
+
+    wait_until(
+        cx,
+        window,
+        "src/long.rs is collapsed with its own header at the top, followed by notes.txt",
+        |window, _| {
+            let diff_top = window.find("diff-body").bounds().top();
+            let headers = window.find_all_by_label("Expand src/long.rs");
+            let [header] = headers.as_slice() else {
+                return false;
+            };
+            header
+                .path()
+                .contains(&ElementId::from(("diff-file", 0usize)))
+                && header.bounds().top() >= diff_top
+                && window.try_find_by_label("Collapse notes.txt").is_some()
+        },
+    );
 }
