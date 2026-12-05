@@ -199,12 +199,26 @@ fn rendered_with_its_definitions(node: &Node, body: &str, definitions: &Definiti
 }
 
 fn plain_text(node: &Node) -> String {
-    if let Node::FootnoteReference(reference) = node {
-        return format!(
+    match node {
+        Node::FootnoteReference(reference) => format!(
             "[^{}]",
             written_label(reference.label.as_deref(), &reference.identifier)
-        );
+        ),
+        Node::FootnoteDefinition(footnote) => {
+            let marker = format!(
+                "[^{}]:",
+                written_label(footnote.label.as_deref(), &footnote.identifier)
+            );
+            match joined_plain_text_of_children(node) {
+                body if body.is_empty() => marker,
+                body => format!("{marker} {body}"),
+            }
+        }
+        _ => joined_plain_text_of_children(node),
     }
+}
+
+fn joined_plain_text_of_children(node: &Node) -> String {
     let Some(children) = node.children() else {
         return node.to_string();
     };
@@ -474,6 +488,19 @@ mod tests {
         let doc = MarkdownDoc::parse("[^a_b]: - item\n");
 
         assert_eq!(&*doc.blocks()[0].rendered, "*\\[\\^a\\_b\\]:*\n\n- item");
+    }
+
+    #[test]
+    fn a_footnote_plain_text_opens_with_the_marker_it_draws() {
+        let doc = MarkdownDoc::parse(
+            "[^Q]: See [the spec](https://example.com).\n\n    Twice over.\n\n[^l]: - one\n    - two\n\n[^e]:\n",
+        );
+
+        let texts: Vec<_> = doc.blocks().iter().map(|block| &*block.text).collect();
+        assert_eq!(
+            texts,
+            ["[^Q]: See the spec. Twice over.", "[^l]: one two", "[^e]:"]
+        );
     }
 
     #[test]
