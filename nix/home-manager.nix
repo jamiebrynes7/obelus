@@ -34,7 +34,7 @@ in
       enable = true;
       config = {
         ProgramArguments = [ "${cfg.package}/${cfg.package.daemonPath}" ];
-        KeepAlive = true;
+        KeepAlive.SuccessfulExit = false;
         RunAtLoad = true;
         StandardOutPath = daemonLog;
         StandardErrorPath = daemonLog;

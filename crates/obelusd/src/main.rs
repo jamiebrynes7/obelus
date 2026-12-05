@@ -2,7 +2,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use obelus_protocol::Home;
-use obelusd::{Config, Daemon, SilentNotifier, SystemClock};
+use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
 
 mod logging;
 
@@ -18,6 +18,10 @@ async fn main() -> ExitCode {
     };
     let daemon = match Daemon::start(&config, Arc::new(SystemClock), Arc::new(SilentNotifier)) {
         Ok(daemon) => daemon,
+        Err(error @ StartError::AlreadyRunning { .. }) => {
+            tracing::info!(%error, "leaving the home to the running obelusd");
+            return ExitCode::SUCCESS;
+        }
         Err(error) => {
             tracing::error!(%error, "cannot start obelusd");
             return ExitCode::FAILURE;
