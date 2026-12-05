@@ -58,6 +58,7 @@ fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.executor().allow_parking();
     let config = Config {
         home: daemon.home(),
+        user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
         appearance: Appearance::Fixed(ThemeMode::Light),
     };

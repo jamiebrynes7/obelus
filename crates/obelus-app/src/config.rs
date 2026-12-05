@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::component::ThemeMode;
@@ -14,6 +15,7 @@ pub enum Appearance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub home: Home,
+    pub user_home: Option<PathBuf>,
     pub reconnect_interval: Duration,
     pub appearance: Appearance,
 }
@@ -22,6 +24,7 @@ impl Config {
     pub fn new(home: Home) -> Self {
         Self {
             home,
+            user_home: None,
             reconnect_interval: DEFAULT_RECONNECT_INTERVAL,
             appearance: Appearance::System,
         }

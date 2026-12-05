@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -118,9 +119,18 @@ fn file(daemon: &TestDaemon, title: &str) -> SessionId {
 }
 
 fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
+    start_app_for_user(home, None, cx)
+}
+
+fn start_app_for_user(
+    home: Home,
+    user_home: Option<PathBuf>,
+    cx: &mut TestAppContext,
+) -> AnyWindowHandle {
     cx.executor().allow_parking();
     let config = Config {
         home,
+        user_home,
         reconnect_interval: RECONNECT_INTERVAL,
         appearance: Appearance::Fixed(ThemeMode::Light),
     };
@@ -445,6 +455,25 @@ fn the_header_names_the_open_session_its_group_and_kind(cx: &mut TestAppContext)
         assert_eq!(label_of(window, "session-group"), "/repos/beta");
         assert_eq!(label_of(window, "session-kind"), "Review");
         assert!(shown(window, "unified-diff") && shown(window, "split-diff"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_header_shows_a_group_under_the_user_home_from_the_tilde(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+        .unwrap()
+        .create(review_session("Socket errors", "/Users/jo/repos/beta"))
+        .unwrap();
+    let window = start_app_for_user(daemon.home(), Some("/Users/jo".into()), cx);
+    wait_until(cx, window, "the session is listed", |window, _| {
+        listed_titles(window) == ["Socket errors"]
+    });
+
+    open(cx, window, &id);
+
+    act(cx, window, |window, _| {
+        assert_eq!(label_of(window, "session-group"), "~/repos/beta");
     });
 }
 

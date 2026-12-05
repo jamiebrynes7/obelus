@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use anyhow::anyhow;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Window,
@@ -15,6 +17,7 @@ use crate::ui::{self, QueueWindow, unified_title_bar};
 struct ObelusApp {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
+    user_home: Option<PathBuf>,
     window: Option<AnyWindowHandle>,
     appearance: AppearanceSource,
     dock_follows_pending_count: Option<Subscription>,
@@ -37,6 +40,7 @@ pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     cx.set_global(ObelusApp {
         link,
         queue,
+        user_home: config.user_home.clone(),
         window: None,
         appearance,
         dock_follows_pending_count: None,
@@ -68,6 +72,7 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
         .ok_or_else(|| anyhow!("the queue window was requested before the app started"))?;
     let link = app.link.clone();
     let queue = app.queue.clone();
+    let user_home = app.user_home.clone();
     if let Some(open) = app.window.filter(|window| cx.windows().contains(window)) {
         open.update(cx, |_, window, _| window.activate_window())?;
         return Ok(open);
@@ -87,7 +92,7 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
         window
             .observe_window_appearance(match_theme_to_appearance)
             .detach();
-        cx.new(|cx| QueueWindow::new(link, queue, window, cx))
+        cx.new(|cx| QueueWindow::new(link, queue, user_home, window, cx))
     })?;
     cx.global_mut::<ObelusApp>().window = Some(window);
     Ok(window)

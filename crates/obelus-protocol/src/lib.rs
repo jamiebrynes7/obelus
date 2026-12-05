@@ -11,7 +11,7 @@ pub use decision::{
     MisfittingAnchor, Ruling, Verdict,
 };
 pub use diff_stat::DiffStat;
-pub use home::{Home, HomeError};
+pub use home::{Home, HomeError, user_home};
 pub use messages::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
     Response, VersionMismatch,

@@ -28,6 +28,7 @@ fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.executor().allow_parking();
     let config = Config {
         home,
+        user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
         appearance: Appearance::Fixed(ThemeMode::Light),
     };

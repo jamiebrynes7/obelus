@@ -19,6 +19,14 @@ pub struct Home {
 )]
 pub struct HomeError;
 
+pub fn user_home() -> Option<PathBuf> {
+    set(env::var_os("HOME")).map(PathBuf::from)
+}
+
+fn set(variable: Option<OsString>) -> Option<OsString> {
+    variable.filter(|value| !value.is_empty())
+}
+
 impl Home {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
@@ -34,10 +42,10 @@ impl Home {
         override_root: Option<OsString>,
         user_home: Option<OsString>,
     ) -> Result<Self, HomeError> {
-        if let Some(root) = override_root.filter(|root| !root.is_empty()) {
+        if let Some(root) = set(override_root) {
             return Ok(Self::new(root));
         }
-        let user_home = PathBuf::from(user_home.filter(|home| !home.is_empty()).ok_or(HomeError)?);
+        let user_home = PathBuf::from(set(user_home).ok_or(HomeError)?);
         Ok(Self {
             root: user_home.join("Library/Application Support/obelus"),
             logs: user_home.join("Library/Logs/obelus"),

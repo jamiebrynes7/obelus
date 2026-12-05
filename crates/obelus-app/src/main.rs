@@ -3,11 +3,14 @@ mod logging;
 use std::process::ExitCode;
 
 use obelus_app::{AppAssets, Config};
-use obelus_protocol::Home;
+use obelus_protocol::{Home, user_home};
 
 fn main() -> ExitCode {
     let config = match Home::from_env() {
-        Ok(home) => Config::new(home),
+        Ok(home) => Config {
+            user_home: user_home(),
+            ..Config::new(home)
+        },
         Err(error) => {
             logging::install_stderr_logger();
             tracing::error!(%error, "cannot start obelus-app");

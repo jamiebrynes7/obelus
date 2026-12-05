@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
@@ -36,6 +37,7 @@ pub struct QueueWindow {
     focus_handle: FocusHandle,
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
+    user_home: Option<PathBuf>,
     open_session: OpenSession<ShownContent>,
     pending_order: PendingOrder,
     decided_ids: BTreeSet<SessionId>,
@@ -58,6 +60,7 @@ impl QueueWindow {
     pub fn new(
         link: Entity<Link>,
         queue: Entity<SessionQueue>,
+        user_home: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -93,6 +96,7 @@ impl QueueWindow {
             focus_handle,
             link,
             queue,
+            user_home,
             open_session: OpenSession::default(),
             pending_order,
             decided_ids,
@@ -721,6 +725,7 @@ impl Render for QueueWindow {
                     let diff_mode = content.shown_diff().is_some().then_some(self.diff_mode);
                     session_header(
                         session,
+                        self.user_home.as_deref(),
                         sidebar_toggle,
                         title_bar_rows.content,
                         diff_mode,
@@ -823,7 +828,8 @@ mod tests {
                 )
             })
             .unwrap();
-        let window = cx.add_window(|window, cx| QueueWindow::new(link, queue.clone(), window, cx));
+        let window =
+            cx.add_window(|window, cx| QueueWindow::new(link, queue.clone(), None, window, cx));
         (window, queue)
     }
 

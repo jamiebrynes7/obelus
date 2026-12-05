@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants, DropdownButton};
 use gpui_kit::component::diff::DiffMode;
@@ -15,7 +17,7 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Submission};
 use crate::ui::diff;
 use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
-use crate::ui::session_labels::kind_label;
+use crate::ui::session_labels::{display_path, kind_label};
 use crate::ui::title_bar::{CONTENT_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::{
     solid_verdict_button_divider, verdict_action, verdict_button_is_filled, verdict_button_variant,
@@ -26,6 +28,7 @@ pub(crate) const DECIDE_ID: &str = "decide";
 
 pub fn session_header(
     session: &SessionSummary,
+    user_home: Option<&Path>,
     sidebar_toggle: Button,
     traffic_lights: TrafficLights,
     diff_mode: Option<DiffMode>,
@@ -56,7 +59,7 @@ pub fn session_header(
                 .justify_between()
                 .gap_3()
                 .child(sidebar_toggle)
-                .child(identity(session, cx))
+                .child(identity(session, user_home, cx))
                 .child(
                     div()
                         .flex()
@@ -83,11 +86,15 @@ pub fn header_without_summary(
         .into_any_element()
 }
 
-fn identity(session: &SessionSummary, cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+fn identity(
+    session: &SessionSummary,
+    user_home: Option<&Path>,
+    cx: &Context<QueueWindow>,
+) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
     let filing = &session.metadata.filing;
     let title = SharedString::from(filing.title.as_str().to_owned());
-    let group = SharedString::from(filing.group.display().to_string());
+    let group = SharedString::from(display_path(&filing.group, user_home));
     let kind = kind_label(&filing.subject);
     div()
         .flex()
