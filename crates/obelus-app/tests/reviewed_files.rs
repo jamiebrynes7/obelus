@@ -1,6 +1,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::Scrollbar;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
@@ -337,5 +338,57 @@ fn a_session_reopened_with_a_later_file_reviewed_opens_at_its_first_file_header(
             shows_the_first_file_header_unpinned_at_the_top(window),
             "the first file's header is pinned over the diff, so it reopened scrolled into the file"
         );
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_the_reviewed_tickbox_label_ticks_the_file(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Eye");
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Eye");
+    wait_until(cx, window, "no file is reviewed yet", |window, _| {
+        progress(window).as_deref() == Some("0 / 2 reviewed")
+            && !window.find_all("file-reviewed-label").is_empty()
+    });
+
+    act(cx, window, |window, cx| {
+        let label = window.find_all("file-reviewed-label")[0].bounds().center();
+        window.pointer_down(label, MouseButton::Left, cx);
+        window.pointer_up(label, MouseButton::Left, cx);
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the file behind the label is reviewed",
+        |window, _| progress(window).as_deref() == Some("1 / 2 reviewed"),
+    );
+}
+
+#[gpui_kit::test]
+fn the_reviewed_tickbox_label_stays_clear_of_the_vertical_scrollbar(cx: &mut TestAppContext) {
+    let scrollbar_width = Scrollbar::width();
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Clear");
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Clear");
+    wait_until(
+        cx,
+        window,
+        "both files have a tickbox label",
+        |window, _| window.find_all("file-reviewed-label").len() == 2,
+    );
+
+    act(cx, window, |window, _| {
+        let diff_right = window.find("diff-body").bounds().right();
+        for label in window.find_all("file-reviewed-label") {
+            let label_right = label.bounds().right();
+            assert!(
+                label_right <= diff_right - scrollbar_width,
+                "the tickbox label ends at {label_right:?}, under the scrollbar that starts at {:?}",
+                diff_right - scrollbar_width
+            );
+        }
     });
 }

@@ -14,8 +14,8 @@ use gpui_kit::component::tree::TreeState;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Role, SharedString, Styled, Subscription,
-    TestSupportExt, WeakEntity, Window, div, prelude::*,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role, SharedString, Styled, Subscription,
+    TestSupportExt, WeakEntity, Window, div, prelude::*, px,
 };
 
 use obelus_protocol::{Decision, SessionSummary};
@@ -33,6 +33,8 @@ use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::reviewed_files::ReviewedFiles;
+
+const HEADER_SUFFIX_TRAILING_MARGIN: Pixels = px(8.);
 
 #[derive(Clone, Copy)]
 pub enum ShownLines {
@@ -567,30 +569,29 @@ fn reviewed_checkbox(
     queue_window: WeakEntity<QueueWindow>,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    div()
-        .flex()
+    Checkbox::new("file-reviewed")
+        .accessibility_label(SharedString::from(format!("Reviewed {path}")))
+        .tooltip("Reviewed")
+        .checked(reviewed)
+        .disabled(!editable)
+        .xsmall()
         .items_center()
         .gap_1p5()
+        .mr(HEADER_SUFFIX_TRAILING_MARGIN)
         .child(
-            Checkbox::new("file-reviewed")
-                .accessibility_label(SharedString::from(format!("Reviewed {path}")))
-                .tooltip("Reviewed")
-                .checked(reviewed)
-                .disabled(!editable)
-                .xsmall()
-                .on_click(move |reviewed, _, cx| {
-                    queue_window
-                        .update(cx, |queue_window, cx| {
-                            queue_window.mark_file_reviewed(path.clone(), *reviewed, cx)
-                        })
-                        .ok();
-                }),
+            div().id("file-reviewed-label").test_support().child(
+                Icon::new(IconName::Eye)
+                    .xsmall()
+                    .text_color(cx.theme().muted_foreground),
+            ),
         )
-        .child(
-            Icon::new(IconName::Eye)
-                .xsmall()
-                .text_color(cx.theme().muted_foreground),
-        )
+        .on_click(move |reviewed, _, cx| {
+            queue_window
+                .update(cx, |queue_window, cx| {
+                    queue_window.mark_file_reviewed(path.clone(), *reviewed, cx)
+                })
+                .ok();
+        })
 }
 
 fn start_comment_button(
