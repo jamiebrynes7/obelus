@@ -8,6 +8,8 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, div, prelude::*,
 };
 
+use crate::ui::line_counts::{CountedLabel, LineCounts};
+
 pub type HeaderSuffix = Rc<dyn Fn(&DiffFile, &mut App) -> AnyElement>;
 
 pub fn file_header(
@@ -41,11 +43,12 @@ pub fn file_header(
                 .child(shown_name(file)),
         )
         .when(!is_single_column(file), |row| {
-            row.child(div().text_xs().text_color(foreground).child(format!(
-                "+{} −{}",
-                file.additions(),
-                file.deletions()
-            )))
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(foreground)
+                    .child(CountedLabel::counts(LineCounts::of_file(file)).styled(cx.theme())),
+            )
         })
         .when_some(status_label(file.status()), |row, label| {
             row.child(div().text_xs().text_color(foreground).child(label))
