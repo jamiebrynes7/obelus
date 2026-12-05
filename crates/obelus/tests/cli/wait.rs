@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use obelus_protocol::SessionId;
-use obelus_protocol::test_support::{annotate_session, review_decision};
+use obelus_protocol::test_support::{review_decision, review_session};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -22,7 +22,7 @@ const DECIDED_AT: &str = "2027-03-04T05:06:07Z";
 fn file(daemon: &TestDaemon) -> SessionId {
     daemon
         .client()
-        .create(annotate_session("Spec", "/repo"))
+        .create(review_session("Diff", "/repo"))
         .unwrap()
 }
 

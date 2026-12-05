@@ -100,6 +100,10 @@ fn failure(context: &str, error: StoreError) -> Response {
             code: ErrorCode::AlreadyDecided,
             message: error.to_string(),
         },
+        StoreError::MisfittingAnchor(..) => Response::Error {
+            code: ErrorCode::MalformedRequest,
+            message: format!("malformed request: {error}"),
+        },
         StoreError::Storage(source) => {
             tracing::error!(context, error = %source, "storage failure");
             Response::Error {

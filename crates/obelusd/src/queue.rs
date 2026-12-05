@@ -84,7 +84,7 @@ impl Queue {
 mod tests {
     use jiff::{SignedDuration, Timestamp};
     use obelus_protocol::Home;
-    use obelus_protocol::test_support::{annotate_session, review_decision};
+    use obelus_protocol::test_support::{annotate_decision, annotate_session};
     use tokio::sync::broadcast::error::TryRecvError;
 
     use super::*;
@@ -117,7 +117,7 @@ mod tests {
             .create(annotate_session("Recent", "/repo"))
             .unwrap()
             .id;
-        let ruling = review_decision("2027-01-01T00:00:00Z").ruling;
+        let ruling = annotate_decision("2027-01-01T00:00:00Z").ruling;
         queue.decide(&expired, ruling.clone()).unwrap();
         clock.set(decided_at + SignedDuration::from_hours(24));
         queue.decide(&recent, ruling).unwrap();

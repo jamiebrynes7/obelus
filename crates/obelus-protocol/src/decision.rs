@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::session::Subject;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
@@ -79,6 +81,26 @@ impl DiffLines {
 pub enum Anchor {
     File(FileLines),
     Diff(DiffLines),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MisfittingAnchor {
+    #[error("an annotation on a review must anchor `old`, `new` or both")]
+    ReviewNeedsDiffLines,
+    #[error("an annotation on an annotate session must anchor `file` and `lines`")]
+    AnnotateNeedsFileLines,
+}
+
+impl Anchor {
+    pub fn fit(&self, subject: &Subject) -> Result<(), MisfittingAnchor> {
+        match (self, subject) {
+            (Self::File(_), Subject::Annotate { .. }) | (Self::Diff(_), Subject::Review) => Ok(()),
+            (Self::File(_), Subject::Review) => Err(MisfittingAnchor::ReviewNeedsDiffLines),
+            (Self::Diff(_), Subject::Annotate { .. }) => {
+                Err(MisfittingAnchor::AnnotateNeedsFileLines)
+            }
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -183,6 +205,30 @@ mod tests {
 
     use super::*;
     use crate::test_support::{annotate_decision, file_lines, review_decision};
+
+    #[test]
+    fn a_file_anchor_fits_only_an_annotate_session_and_a_diff_anchor_only_a_review() {
+        let file = Anchor::File(file_lines("/repo/doc.md", 3, 3));
+        let diff = Anchor::Diff(DiffLines::New(file_lines("src/lib.rs", 1, 2)));
+        let annotate = Subject::Annotate {
+            path: PathBuf::from("/repo/doc.md"),
+        };
+
+        assert_eq!(
+            [
+                file.fit(&annotate),
+                diff.fit(&Subject::Review),
+                file.fit(&Subject::Review),
+                diff.fit(&annotate),
+            ],
+            [
+                Ok(()),
+                Ok(()),
+                Err(MisfittingAnchor::ReviewNeedsDiffLines),
+                Err(MisfittingAnchor::AnnotateNeedsFileLines),
+            ]
+        );
+    }
 
     #[test]
     fn a_review_decision_has_the_spec_wire_shape() {
