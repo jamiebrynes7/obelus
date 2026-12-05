@@ -199,7 +199,7 @@ fn markdown_block(
         .id(("block", index))
         .role(role(block.kind))
         .test_support()
-        .aria_label(SharedString::from(block.text.clone()))
+        .aria_label(SharedString::from(block.accessible_name.clone()))
         .group(BLOCK_GROUP)
         .relative()
         .flex_none()
