@@ -20,6 +20,7 @@ use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::file_tree::{FileTreeColumn, FileTreeWidth};
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
 use crate::ui::matches::{FindDirection, Findable};
+use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
@@ -149,17 +150,14 @@ impl QueueWindow {
         let reconnected_during_fetch =
             self.link.read(cx).times_connected() != connected_before_fetch;
         let diff_mode = self.diff_mode;
+        let nothing_reviewed = ReviewedFiles::default();
         let reviewed_files = self
             .decision_drafts
             .get(id)
-            .map(DecisionDraft::reviewed_files);
+            .map_or(&nothing_reviewed, DecisionDraft::reviewed_files);
         self.open_session
             .resolve(id, loaded, |(parsed, shown_lines)| {
-                let shown = parsed.show(diff_mode, shown_lines, cx);
-                if let (Some(reviewed_files), Some(review)) = (reviewed_files, shown.shown_diff()) {
-                    review.set_files_collapsed(reviewed_files.paths().cloned(), true, cx);
-                }
-                shown
+                parsed.show(diff_mode, shown_lines, reviewed_files, cx)
             });
         self.find_again(cx);
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
@@ -598,7 +596,7 @@ impl QueueWindow {
             Some(OpenDecision::Decided(_))
         );
         if decided && let Some(review) = self.shown_diff() {
-            review.show_every_carried_line(cx);
+            review.show_every_carried_line_from_the_top(cx);
         }
     }
 
@@ -767,7 +765,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{TestAppContext, WindowHandle};
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::{
@@ -1335,6 +1333,81 @@ mod tests {
                 assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_diff_returns_to_its_first_file_header_once_its_open_session_is_decided(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let added_lines: String = (1..=80).map(|line| format!("+line {line}\n")).collect();
+        let long_patch = format!(
+            "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}"
+        );
+        let mut client =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap();
+        let id = client.create(review_session("Long", "/repo")).unwrap();
+        client
+            .decide(
+                id.clone(),
+                Ruling {
+                    verdict: Verdict::Approved,
+                    comment: None,
+                    annotations: Vec::new(),
+                },
+            )
+            .unwrap();
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        let give_up_at = Instant::now() + DEADLINE;
+        while queue.read_with(cx, |queue, _| queue.decision(&id).is_none()) {
+            assert!(
+                Instant::now() < give_up_at,
+                "timed out waiting for the decision"
+            );
+            thread::sleep(RECONNECT_INTERVAL);
+            cx.run_until_parked();
+        }
+
+        window
+            .update(cx, |queue_window, _, cx| {
+                queue_window.open_session = OpenSession::Loading { id: id.clone() };
+                let fetched_while_pending = ParsedContent::parse(SessionContent::Review {
+                    patch: long_patch,
+                    description: None,
+                });
+                let connected = queue_window.link.read(cx).times_connected();
+                queue_window.settle_fetch(
+                    &id,
+                    Ok((fetched_while_pending, ShownLines::AroundChanges)),
+                    connected,
+                    cx,
+                );
+            })
+            .unwrap();
+        for _ in 0..2 {
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+
+        cx.update_window(window.into(), |_, window, _| {
+            let diff_top = window.find("diff-body").bounds().top();
+            let headers = window.find_all_by_label("Collapse src/long.rs");
+            let [header] = headers.as_slice() else {
+                panic!(
+                    "expected one header for src/long.rs, found {}",
+                    headers.len()
+                );
+            };
+            assert!(
+                header
+                    .path()
+                    .contains(&ElementId::from(("diff-file", 0usize))),
+                "the file header is pinned over the diff, so deciding scrolled into the file"
+            );
+            assert!(header.bounds().top() >= diff_top);
+        })
+        .unwrap();
     }
 
     fn match_count_of_the_shown_content(window: &QueueWindow) -> Option<MatchCount> {

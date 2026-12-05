@@ -32,6 +32,7 @@ use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
 use crate::ui::recorded_decision::recorded_annotation;
+use crate::ui::reviewed_files::ReviewedFiles;
 
 #[derive(Clone, Copy)]
 pub enum ShownLines {
@@ -71,17 +72,24 @@ impl ReviewDiff {
         files: Vec<DiffFile>,
         mode: DiffMode,
         shown_lines: ShownLines,
+        reviewed_files: &ReviewedFiles,
         cx: &mut App,
     ) -> Self {
         let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
         let file_tree = cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths)));
         let file_changes = Rc::new(FileChanges::of(&files));
+        let first_file = file_paths.first().cloned();
         let state = cx.new(|cx| {
             let state = DiffState::new(files, cx).with_mode(mode);
-            match shown_lines {
+            let mut state = match shown_lines {
                 ShownLines::AroundChanges => state,
                 ShownLines::EveryCarried => state.with_context_lines(None),
+            };
+            state.set_files_collapsed(reviewed_files.paths().cloned(), true, cx);
+            if let Some(first_file) = first_file {
+                state.scroll_to_file(&first_file, cx);
             }
+            state
         });
         let diff_follows_the_selected_file = diff_follows_the_selected_file(&file_tree, &state, cx);
         Self {
@@ -166,9 +174,21 @@ impl ReviewDiff {
         &self.file_paths
     }
 
-    pub fn show_every_carried_line(&self, cx: &mut App) {
+    pub fn show_every_carried_line_from_the_top(&self, cx: &mut App) {
+        if self.state.read(cx).context_lines().is_none() {
+            return;
+        }
         self.state
             .update(cx, |state, cx| state.set_context_lines(None, cx));
+        self.scroll_to_first_file_header(cx);
+    }
+
+    fn scroll_to_first_file_header(&self, cx: &mut App) {
+        let Some(first) = self.file_paths.first() else {
+            return;
+        };
+        self.state
+            .update(cx, |state, cx| state.scroll_to_file(first, cx));
     }
 
     pub fn marker_moved_to(&mut self, line: &DiffLinePosition, cx: &mut App) -> bool {
