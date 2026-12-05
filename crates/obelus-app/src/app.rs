@@ -10,7 +10,7 @@ use crate::daemon::Link;
 use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
 use crate::theme;
-use crate::ui::{self, QueueWindow};
+use crate::ui::{self, QueueWindow, unified_title_bar};
 
 struct ObelusApp {
     link: Entity<Link>,
@@ -78,6 +78,8 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
             size(px(960.), px(640.)),
             cx,
         ))),
+        titlebar: Some(unified_title_bar()),
+        app_owns_titlebar_drag: true,
         ..WindowOptions::default()
     };
     let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {

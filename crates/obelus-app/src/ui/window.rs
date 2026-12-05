@@ -25,6 +25,7 @@ use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
 use crate::ui::sidebar::{SidebarView, SidebarWidth};
+use crate::ui::title_bar::{TitleBarPress, TitleBarRows};
 use crate::ui::{content, markdown, sidebar};
 
 pub const QUEUE_WINDOW_CONTEXT: &str = "QueueWindow";
@@ -43,6 +44,7 @@ pub struct QueueWindow {
     sidebar_view: SidebarView,
     sidebar_hidden: bool,
     sidebar_width: SidebarWidth,
+    title_bar_press: TitleBarPress,
     file_tree_column: FileTreeColumn,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     find_bar: Option<FindBar>,
@@ -99,6 +101,7 @@ impl QueueWindow {
             sidebar_view: SidebarView::default(),
             sidebar_hidden: false,
             sidebar_width: SidebarWidth::default(),
+            title_bar_press: TitleBarPress::default(),
             file_tree_column: FileTreeColumn::default(),
             annotating_selections_of: None,
             find_bar: None,
@@ -379,6 +382,10 @@ impl QueueWindow {
         }
         self.sidebar_hidden = !self.sidebar_hidden;
         cx.notify();
+    }
+
+    pub(super) fn title_bar_press(&mut self) -> &mut TitleBarPress {
+        &mut self.title_bar_press
     }
 
     pub fn resize_sidebar(&mut self, width: SidebarWidth, cx: &mut Context<Self>) {
@@ -666,6 +673,7 @@ fn decided_ids(queue: &SessionQueue) -> BTreeSet<SessionId> {
 impl Render for QueueWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar_hidden = self.is_sidebar_hidden();
+        let title_bar_rows = TitleBarRows::placed(sidebar_hidden, window);
         let sidebar = (!sidebar_hidden).then(|| {
             sidebar::sidebar(
                 self.link.read(cx).connection(),
@@ -673,6 +681,7 @@ impl Render for QueueWindow {
                 self.open_session.open_id(),
                 self.sidebar_view,
                 self.sidebar_width,
+                title_bar_rows.sidebar,
                 cx,
             )
         });
@@ -705,12 +714,13 @@ impl Render for QueueWindow {
                     session_header(
                         session,
                         sidebar_toggle,
+                        title_bar_rows.content,
                         diff_mode,
                         open_decision.as_ref(),
                         cx,
                     )
                 }
-                None => header_without_summary(sidebar_toggle, cx),
+                None => header_without_summary(sidebar_toggle, title_bar_rows.content, cx),
             }
         });
         let shown_find_bar = self
@@ -766,7 +776,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
-    use gpui_kit::{TestAppContext, WindowHandle};
+    use gpui_kit::{TestAppContext, WindowHandle, point};
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::{
         PATCH_SNAPSHOT, annotate_filing, annotate_session, review_session, session_id, summary,
@@ -777,6 +787,9 @@ mod tests {
     use super::*;
     use crate::ui::find_query::{FindQuery, MatchCase};
     use crate::ui::matches::MatchCount;
+    use crate::ui::title_bar::{
+        CONTENT_TITLE_BAR_ID, SIDEBAR_TITLE_BAR_ID, TITLE_BAR_ROW_HEIGHT, TRAFFIC_LIGHTS_CLEARANCE,
+    };
 
     const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
     const DEADLINE: Duration = Duration::from_secs(10);
@@ -1176,6 +1189,95 @@ mod tests {
         open_and_show(cx, window, &next);
 
         assert!(!sidebar_hidden(cx, window));
+    }
+
+    fn open_in_a_fresh_window(cx: &mut TestAppContext) -> (WindowHandle<QueueWindow>, SessionId) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Plan");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        (window, id)
+    }
+
+    fn sidebar_toggle_inset(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) -> Pixels {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.find("sidebar-toggle").bounds().left()
+                - window.find(CONTENT_TITLE_BAR_ID).bounds().left()
+        })
+        .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn the_session_header_is_the_title_bar_beside_the_sidebar_below_it(cx: &mut TestAppContext) {
+        let (window, id) = open_in_a_fresh_window(cx);
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let header_bar = window.find(CONTENT_TITLE_BAR_ID).bounds();
+            let sidebar_bar = window.find(SIDEBAR_TITLE_BAR_ID).bounds();
+            let row = ElementId::Name(id.as_str().to_owned().into());
+            let first_row = window.find(row).bounds();
+            assert_eq!(header_bar.top(), px(0.));
+            assert_eq!(header_bar.size.height, TITLE_BAR_ROW_HEIGHT);
+            assert_eq!(sidebar_bar.top(), px(0.));
+            assert_eq!(sidebar_bar.size.height, TITLE_BAR_ROW_HEIGHT);
+            assert!(first_row.top() >= TITLE_BAR_ROW_HEIGHT);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_title_bar_gives_way_to_the_traffic_lights_once_the_sidebar_hides(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, _) = open_in_a_fresh_window(cx);
+        assert!(sidebar_toggle_inset(cx, window) < TRAFFIC_LIGHTS_CLEARANCE);
+
+        hide_sidebar(cx, window);
+        assert!(sidebar_toggle_inset(cx, window) >= TRAFFIC_LIGHTS_CLEARANCE);
+
+        cx.update_window(window.into(), |_, window, _| window.toggle_fullscreen())
+            .unwrap();
+        assert!(sidebar_toggle_inset(cx, window) < TRAFFIC_LIGHTS_CLEARANCE);
+    }
+
+    #[gpui_kit::test]
+    fn a_press_on_a_title_bar_control_keeps_its_click(cx: &mut TestAppContext) {
+        let (window, _) = open_in_a_fresh_window(cx);
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let toggle = window.find("sidebar-toggle").bounds().center();
+            window.drag(toggle, point(toggle.x + px(1.), toggle.y), cx);
+        })
+        .unwrap();
+
+        assert!(sidebar_hidden(cx, window));
+    }
+
+    fn drag_from(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &'static str) {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find(id).bounds().center();
+            window.drag(from, point(from.x + px(40.), from.y + px(40.)), cx);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_sidebar_title_bar_hands_the_move_to_the_platform(cx: &mut TestAppContext) {
+        let (window, _) = open_in_a_fresh_window(cx);
+        drag_from(cx, window, SIDEBAR_TITLE_BAR_ID);
+    }
+
+    #[gpui_kit::test]
+    #[should_panic(expected = "not implemented")]
+    fn dragging_the_session_identity_hands_the_move_to_the_platform(cx: &mut TestAppContext) {
+        let (window, _) = open_in_a_fresh_window(cx);
+        drag_from(cx, window, "session-title");
     }
 
     #[gpui_kit::test]

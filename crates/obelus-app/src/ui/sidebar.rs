@@ -15,6 +15,7 @@ use obelus_protocol::{SessionId, SessionSummary};
 use crate::daemon::Connection;
 use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
 use crate::ui::session_labels::{age, kind_and_size};
+use crate::ui::title_bar::{SIDEBAR_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::{verdict_color, verdict_label};
 use crate::ui::{QueueWindow, notice, status};
 
@@ -65,6 +66,7 @@ pub fn sidebar(
     open_id: Option<&SessionId>,
     view: SidebarView,
     width: SidebarWidth,
+    traffic_lights: TrafficLights,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
@@ -78,6 +80,7 @@ pub fn sidebar(
         .flex_col()
         .bg(theme.sidebar)
         .text_color(theme.sidebar_foreground)
+        .child(title_bar_row(SIDEBAR_TITLE_BAR_ID, traffic_lights, cx))
         .on_drag_move(
             cx.listener(|this, event: &DragMoveEvent<SidebarEdgeDrag>, _, cx| {
                 let width = event.event.position.x - event.bounds.left();
