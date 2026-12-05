@@ -243,6 +243,10 @@ impl Block {
 }
 
 impl BlockKind {
+    pub fn takes_comments(self) -> bool {
+        self != Self::Rule
+    }
+
     fn of(node: &Node) -> Self {
         match node {
             Node::Heading(heading) => Self::Heading {

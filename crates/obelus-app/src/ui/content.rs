@@ -63,14 +63,7 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Annotate(doc),
             ..
-        } => {
-            let recorded = match decision {
-                Some(OpenDecision::Decided(decision)) => decision.ruling.annotations.as_slice(),
-                Some(OpenDecision::Drafting(_)) | None => &[],
-            };
-            pane.overflow_y_scroll()
-                .child(markdown::markdown_doc(doc, recorded, cx))
-        }
+        } => pane.child(markdown::markdown_doc(doc, decision, cx)),
         OpenSession::Showing {
             content: ShownContent::Review { description, patch },
             ..

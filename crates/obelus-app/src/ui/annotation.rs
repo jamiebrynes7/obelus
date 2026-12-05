@@ -6,6 +6,8 @@ use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, ElementId, Entity, SharedString};
 use obelus_protocol::{Anchor, Annotation, DiffLines, FileLines, LineRange};
 
+use crate::content::{Block, MarkdownDoc};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineAnchor {
     shown_as: SharedString,
@@ -163,6 +165,97 @@ fn path_on(side: DiffSide, file: &DiffFile) -> &SharedString {
     path_on_side.unwrap_or(file.path())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockAnchor {
+    block: usize,
+    lines: FileLines,
+    quote: String,
+}
+
+impl BlockAnchor {
+    pub fn of(block: usize, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
+        let anchored = doc.blocks().get(block)?;
+        Some(Self {
+            block,
+            lines: FileLines {
+                file: file.to_owned(),
+                lines: commentable_lines(anchored)?,
+            },
+            quote: anchored.source.to_string(),
+        })
+    }
+
+    pub fn of_recorded(annotation: &Annotation, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
+        let Anchor::File(recorded) = &annotation.anchor else {
+            return None;
+        };
+        if recorded.file != file {
+            return None;
+        }
+        let block = doc
+            .blocks()
+            .iter()
+            .position(|block| commentable_lines(block) == Some(recorded.lines))?;
+        Some(Self {
+            block,
+            lines: recorded.clone(),
+            quote: annotation.quote.clone(),
+        })
+    }
+
+    pub fn block(&self) -> usize {
+        self.block
+    }
+
+    fn annotated(&self, comment: String) -> Annotation {
+        Annotation {
+            anchor: Anchor::File(self.lines.clone()),
+            quote: self.quote.clone(),
+            comment,
+        }
+    }
+}
+
+fn commentable_lines(block: &Block) -> Option<LineRange> {
+    if !block.kind.takes_comments() {
+        return None;
+    }
+    let (first, last) = (
+        u32::try_from(*block.lines.start()).ok()?,
+        u32::try_from(*block.lines.end()).ok()?,
+    );
+    LineRange::try_from([first, last]).ok()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftAnchor {
+    Diff(LineAnchor),
+    Block(BlockAnchor),
+}
+
+impl DraftAnchor {
+    pub fn on_diff(&self) -> Option<&LineAnchor> {
+        match self {
+            Self::Diff(lines) => Some(lines),
+            Self::Block(_) => None,
+        }
+    }
+
+    pub fn on_block(&self) -> Option<&BlockAnchor> {
+        match self {
+            Self::Block(block) => Some(block),
+            Self::Diff(_) => None,
+        }
+    }
+
+    fn annotated(&self, comment: String) -> Annotation {
+        match self {
+            Self::Diff(lines) => lines.annotated(comment),
+            Self::Block(block) => block.annotated(comment),
+        }
+    }
+}
+
 pub fn recorded_location(annotation: &Annotation) -> SharedString {
     match &annotation.anchor {
         Anchor::File(lines) => {
@@ -221,13 +314,13 @@ pub enum Cancelled {
 
 pub struct AnnotationDraft {
     pub id: ElementId,
-    pub anchor: LineAnchor,
+    pub anchor: DraftAnchor,
     pub comment: Entity<TextareaState>,
     stage: CommentStage,
 }
 
 impl AnnotationDraft {
-    pub fn new(id: ElementId, anchor: LineAnchor, comment: Entity<TextareaState>) -> Self {
+    pub fn new(id: ElementId, anchor: DraftAnchor, comment: Entity<TextareaState>) -> Self {
         Self {
             id,
             anchor,
@@ -535,6 +628,99 @@ mod tests {
             LineAnchor::of_recorded(&annotation, &[renamed_file()]),
             None
         );
+    }
+
+    const EVERY_BLOCK: &str = include_str!("../../tests/fixtures/every-block.md");
+
+    #[test]
+    fn each_block_of_a_doc_anchors_its_file_source_lines_and_verbatim_source() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+        let annotations: Vec<_> = (0..doc.blocks().len())
+            .map(|block| {
+                BlockAnchor::of(block, &doc, Path::new("/repos/alpha/plan.md"))
+                    .unwrap()
+                    .annotated("why".to_owned())
+            })
+            .map(|annotation| (annotation.anchor, annotation.quote))
+            .collect();
+
+        let on = |first, last, quote: &str| {
+            (
+                Anchor::File(file_lines("/repos/alpha/plan.md", first, last)),
+                quote.to_owned(),
+            )
+        };
+        assert_eq!(
+            annotations,
+            [
+                on(1, 1, "# Release plan"),
+                on(3, 3, "Ship the queue *before* the diff view."),
+                on(5, 5, "- File sessions"),
+                on(6, 6, "- Decide them"),
+                on(8, 10, "```rust\nfn main() {}\n```"),
+                on(
+                    12,
+                    14,
+                    "| Step | Owner |\n| ---- | ----- |\n| Cut  | Ada   |"
+                ),
+                on(16, 16, "> Nothing ships on a Friday."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_recorded_annotation_on_a_doc_anchors_the_block_it_came_from() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+        let file = Path::new("/repos/alpha/plan.md");
+        for block in 0..doc.blocks().len() {
+            let anchor = BlockAnchor::of(block, &doc, file).unwrap();
+
+            let recorded = anchor.annotated("why".to_owned());
+
+            assert_eq!(
+                BlockAnchor::of_recorded(&recorded, &doc, file),
+                Some(anchor)
+            );
+        }
+    }
+
+    #[test]
+    fn a_recorded_annotation_matching_no_block_or_on_another_file_anchors_nothing() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+        let file = Path::new("/repos/alpha/plan.md");
+        let on = |file: &str, first, last| Annotation {
+            anchor: Anchor::File(file_lines(file, first, last)),
+            quote: "q".to_owned(),
+            comment: "lost".to_owned(),
+        };
+
+        assert_eq!(
+            BlockAnchor::of_recorded(&on("/repos/alpha/plan.md", 3, 5), &doc, file),
+            None
+        );
+        assert_eq!(
+            BlockAnchor::of_recorded(&on("/repos/alpha/other.md", 3, 3), &doc, file),
+            None
+        );
+        assert_eq!(
+            BlockAnchor::of_recorded(
+                &Annotation {
+                    anchor: Anchor::Diff(DiffLines::New(file_lines("/repos/alpha/plan.md", 3, 3))),
+                    ..on("", 1, 1)
+                },
+                &doc,
+                file
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_rule_or_a_block_past_the_end_anchors_nothing() {
+        let doc = MarkdownDoc::parse("Before.\n\n---\n");
+
+        assert_eq!(BlockAnchor::of(1, &doc, Path::new("doc.md")), None);
+        assert_eq!(BlockAnchor::of(2, &doc, Path::new("doc.md")), None);
     }
 
     #[test]

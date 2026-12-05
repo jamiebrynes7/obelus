@@ -1,11 +1,11 @@
 use gpui_kit::component::diff::{DiffFile, DiffMode};
-use gpui_kit::{App, SharedString};
+use gpui_kit::{App, ScrollHandle, SharedString};
 
-use crate::content::{MarkdownDoc, SessionContent};
+use crate::content::{AnnotatedDoc, SessionContent};
 use crate::ui::diff::ReviewDiff;
 
-pub enum ShownContent<Diff = ReviewDiff> {
-    Annotate(MarkdownDoc),
+pub enum ShownContent<Diff = ReviewDiff, Doc = ShownDoc> {
+    Annotate(Doc),
     Review {
         description: Option<ReviewDescription>,
         patch: ShownPatch<Diff>,
@@ -21,12 +21,17 @@ pub enum ShownPatch<Diff> {
     },
 }
 
+pub struct ShownDoc {
+    pub annotated: AnnotatedDoc,
+    pub scroll: ScrollHandle,
+}
+
 pub struct ReviewDescription {
     pub text: SharedString,
     pub collapsed: bool,
 }
 
-pub type ParsedContent = ShownContent<Vec<DiffFile>>;
+pub type ParsedContent = ShownContent<Vec<DiffFile>, AnnotatedDoc>;
 
 impl ParsedContent {
     pub fn parse(content: SessionContent) -> Self {
@@ -51,7 +56,10 @@ impl ParsedContent {
 
     pub fn show(self, diff_mode: DiffMode, cx: &mut App) -> ShownContent {
         match self {
-            Self::Annotate(doc) => ShownContent::Annotate(doc),
+            Self::Annotate(annotated) => ShownContent::Annotate(ShownDoc {
+                annotated,
+                scroll: ScrollHandle::new(),
+            }),
             Self::Review { description, patch } => ShownContent::Review {
                 description,
                 patch: match patch {
@@ -68,7 +76,14 @@ impl ParsedContent {
     }
 }
 
-impl<Diff> ShownContent<Diff> {
+impl<Diff, Doc> ShownContent<Diff, Doc> {
+    pub fn shown_doc(&self) -> Option<&Doc> {
+        match self {
+            Self::Annotate(doc) => Some(doc),
+            Self::Review { .. } => None,
+        }
+    }
+
     pub fn shown_diff(&self) -> Option<&Diff> {
         match self {
             Self::Review {

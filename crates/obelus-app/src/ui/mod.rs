@@ -1,4 +1,5 @@
 mod annotation;
+mod annotation_card;
 mod change_colors;
 mod content;
 mod decision_draft;
