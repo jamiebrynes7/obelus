@@ -26,7 +26,7 @@ launched_program = agent["ProgramArguments"][-1]
 assert launched_program == daemon or launched_program.endswith(
     f"exec {daemon}"
 ), agent["ProgramArguments"]
-assert agent["KeepAlive"] is True, agent["KeepAlive"]
+assert agent["KeepAlive"] == {"SuccessfulExit": False}, agent["KeepAlive"]
 assert agent["RunAtLoad"] is True, agent["RunAtLoad"]
 
 log = os.path.join(home_directory, "Library", "Logs", "obelus", "obelusd.log")
