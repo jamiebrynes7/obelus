@@ -1,10 +1,11 @@
 ---
 # obelus-0zob
 title: Give obelus-app's shared test helpers one home and scope the CLI's listed check
-status: todo
+status: completed
 type: task
+priority: normal
 created_at: 2026-12-04T22:01:15Z
-updated_at: 2026-12-04T22:01:15Z
+updated_at: 2026-12-05T12:20:33Z
 ---
 
 Spawned by obelus-lycm (ontological review).
@@ -13,5 +14,9 @@ Shared obelus-app test helpers now live in two places: crates/obelus-app/tests/l
 
 A pub fn in test_support does not trip the per-binary dead_code lint that made 41ab35d avoid an is_listed helper.
 
-- [ ] Move `listed_titles` into `obelus_app::test_support` and delete tests/listed_sessions
-- [ ] decide_in_app's listed check uses the sidebar-scoped query
+- [x] Move `listed_titles` into `obelus_app::test_support` and delete tests/listed_sessions
+- [x] decide_in_app's listed check uses the sidebar-scoped query
+
+## Summary of Changes
+
+Already delivered by 6f8ea0b (obelus-43gg): listed_titles, listed_pending_groups and listed_row live in obelus-app's src/ui/listed_sessions.rs and are re-exported from `obelus_app::test_support`, scoped to the sidebar via SIDEBAR_ID; tests/listed_sessions is gone; and decide_in_app's listed() counts through the sidebar-scoped listed_titles. No code change was needed here.
