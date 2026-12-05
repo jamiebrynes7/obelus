@@ -6,7 +6,7 @@ use obelus_app::test_support::{
 use obelus_protocol::Verdict;
 use obelus_protocol::test_support::{annotate_session, review_session};
 
-use crate::harness::Harness;
+use crate::harness::{Harness, USER_HOME};
 use crate::scenarios::Scenario;
 
 pub const SCENARIOS: &[Scenario] = &[
@@ -30,7 +30,27 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "dismiss-staged",
         run: dismiss_staged,
     },
+    Scenario {
+        name: "group-under-user-home",
+        run: group_under_user_home,
+    },
 ];
+
+fn group_under_user_home(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file(review_session(
+        "Tighten socket error handling",
+        format!("{USER_HOME}/repos/beta"),
+    ))?;
+    harness.wait_until("the filed session is listed", |window, _| {
+        listed_titles(window).len() == 1
+    })?;
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("the session header names the group", |window, _| {
+        window.try_find("session-group").is_some()
+    })
+}
 
 fn decision_with_comment(harness: &mut Harness) -> anyhow::Result<()> {
     write_comment(harness)?;
