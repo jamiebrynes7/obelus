@@ -274,6 +274,73 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_decided_diff_taller_than_its_viewport_opens_at_its_first_file_header(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let added_lines: String = (1..=80).map(|line| format!("+line {line}\n")).collect();
+    let decided = file(
+        &daemon,
+        NewSession {
+            filing: review_filing("Long file", "/repos/beta"),
+            snapshot: format!(
+                "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}"
+            ),
+            description: None,
+        },
+    );
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "nothing is waiting", |window, _| {
+        shown(window, "empty-queue") && shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "Done lists the decided session", |window, _| {
+        listed_titles(window) == ["Long file"]
+    });
+
+    click_row(cx, window, &decided);
+
+    wait_until(cx, window, "the decided diff is shown", |window, _| {
+        labelled(window, "Approved") && labelled(window, "Diff for src/long.rs")
+    });
+    act(cx, window, |window, _| {
+        let diff_top = window.find("diff-body").bounds().top();
+        let headers = window.find_all_by_label("Collapse src/long.rs");
+        let [header] = headers.as_slice() else {
+            panic!(
+                "expected one header for src/long.rs, found {}",
+                headers.len()
+            );
+        };
+        assert!(
+            header
+                .path()
+                .contains(&ElementId::from(("diff-file", 0usize))),
+            "the file header is pinned over the diff, so it opened scrolled into the file"
+        );
+        assert!(header.bounds().top() >= diff_top);
+        let first_line = window
+            .find_all("source")
+            .into_iter()
+            .find(|line| line.value() == Some("line 1"))
+            .expect("the first line is shown");
+        assert!(first_line.bounds().top() >= header.bounds().bottom());
+        let last_line_shown = window
+            .find_all("source")
+            .iter()
+            .any(|line| line.value() == Some("line 80") && line.visible());
+        assert!(!last_line_shown, "the diff must overflow its viewport");
+    });
+}
+
+#[gpui_kit::test]
 fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let decided = file(

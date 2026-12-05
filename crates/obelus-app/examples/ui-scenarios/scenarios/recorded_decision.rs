@@ -24,6 +24,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: decided_review_session_with_comment_on_folded_context,
     },
     Scenario {
+        name: "decided-review-session-taller-than-the-window",
+        run: decided_review_session_taller_than_the_window,
+    },
+    Scenario {
         name: "decided-annotate-session",
         run: decided_annotate_session,
     },
@@ -118,6 +122,34 @@ fn decided_review_session_with_comment_on_folded_context(
     open_from_done(harness, &id)?;
     harness.wait_until("the diff is shown with its comment inline", |window, _| {
         window.find_all_by_role(Role::Note).len() == 1
+    })
+}
+
+fn decided_review_session_taller_than_the_window(harness: &mut Harness) -> anyhow::Result<()> {
+    let added_lines: String = (1..=60)
+        .map(|line| format!("+    retry_attempt({line});\n"))
+        .collect();
+    let id = harness.file(NewSession {
+        filing: review_filing("Retry every bind attempt", "/repos/beta"),
+        snapshot: format!(
+            "diff --git a/src/retries.rs b/src/retries.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/retries.rs\n@@ -0,0 +1,60 @@\n{added_lines}"
+        ),
+        description: None,
+    })?;
+    harness.decide(
+        &id,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    )?;
+    open_from_done(harness, &id)?;
+    harness.wait_until("the diff is shown with its decision", |window, _| {
+        window.try_find("recorded-decision").is_some()
+            && window
+                .try_find_by_label("Diff for src/retries.rs")
+                .is_some()
     })
 }
 
