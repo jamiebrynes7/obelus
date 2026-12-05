@@ -40,7 +40,7 @@ pub const SCENARIOS: &[Scenario] = &[
     },
 ];
 
-fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
+pub fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),

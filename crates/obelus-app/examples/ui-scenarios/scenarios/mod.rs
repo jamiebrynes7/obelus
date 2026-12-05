@@ -1,6 +1,7 @@
 mod content;
 mod diff;
 mod file_tree;
+mod find_bar;
 mod markdown;
 mod recorded_decision;
 mod review_description;
@@ -22,6 +23,7 @@ const GROUPS: &[&[Scenario]] = &[
     recorded_decision::SCENARIOS,
     diff::SCENARIOS,
     file_tree::SCENARIOS,
+    find_bar::SCENARIOS,
     review_description::SCENARIOS,
 ];
 

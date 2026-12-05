@@ -1,8 +1,10 @@
 use gpui_kit::component::diff::{DiffFile, DiffMode};
-use gpui_kit::{App, ScrollHandle, SharedString};
+use gpui_kit::{App, SharedString};
 
 use crate::content::{AnnotatedDoc, SessionContent};
 use crate::ui::diff::{ReviewDiff, ShownLines};
+use crate::ui::matches::Findable;
+use crate::ui::shown_doc::ShownDoc;
 
 pub enum ShownContent<Diff = ReviewDiff, Doc = ShownDoc> {
     Annotate(Doc),
@@ -19,11 +21,6 @@ pub enum ShownPatch<Diff> {
         source: SharedString,
         error: SharedString,
     },
-}
-
-pub struct ShownDoc {
-    pub annotated: AnnotatedDoc,
-    pub scroll: ScrollHandle,
 }
 
 pub struct ReviewDescription {
@@ -56,10 +53,7 @@ impl ParsedContent {
 
     pub fn show(self, diff_mode: DiffMode, shown_lines: ShownLines, cx: &mut App) -> ShownContent {
         match self {
-            Self::Annotate(annotated) => ShownContent::Annotate(ShownDoc {
-                annotated,
-                scroll: ScrollHandle::new(),
-            }),
+            Self::Annotate(annotated) => ShownContent::Annotate(ShownDoc::new(annotated, cx)),
             Self::Review { description, patch } => ShownContent::Review {
                 description,
                 patch: match patch {
@@ -72,6 +66,22 @@ impl ParsedContent {
                     }
                 },
             },
+        }
+    }
+}
+
+impl ShownContent {
+    pub fn findable(&self) -> Option<&dyn Findable> {
+        match self {
+            Self::Annotate(doc) => Some(doc),
+            Self::Review { .. } => self.shown_diff().map(|diff| diff as &dyn Findable),
+        }
+    }
+
+    pub fn findable_mut(&mut self) -> Option<&mut dyn Findable> {
+        match self {
+            Self::Annotate(doc) => Some(doc),
+            Self::Review { .. } => self.shown_diff_mut().map(|diff| diff as &mut dyn Findable),
         }
     }
 }

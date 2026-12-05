@@ -10,7 +10,7 @@ use crate::daemon::Link;
 use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
 use crate::theme;
-use crate::ui::QueueWindow;
+use crate::ui::{self, QueueWindow};
 
 struct ObelusApp {
     link: Entity<Link>,
@@ -24,6 +24,7 @@ impl Global for ObelusApp {}
 
 pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
+    ui::bind_keys(cx);
     theme::install_dark_palette(cx);
     let appearance = AppearanceSource::for_config(config.appearance)?;
     let queue = cx.new(|_| SessionQueue::default());
@@ -84,7 +85,7 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
         window
             .observe_window_appearance(match_theme_to_appearance)
             .detach();
-        cx.new(|cx| QueueWindow::new(link, queue, cx))
+        cx.new(|cx| QueueWindow::new(link, queue, window, cx))
     })?;
     cx.global_mut::<ObelusApp>().window = Some(window);
     Ok(window)

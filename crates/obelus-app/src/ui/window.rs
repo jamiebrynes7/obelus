@@ -4,8 +4,9 @@ use std::time::Duration;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
 use gpui_kit::{
-    App, AppContext, Context, ElementId, Entity, EntityId, Focusable, IntoElement, ParentElement,
-    Pixels, Render, SharedString, Styled, Subscription, Task, Window, div, px,
+    App, AppContext, Context, ElementId, Entity, EntityId, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Styled,
+    Subscription, Task, Window, div, px,
 };
 use obelus_protocol::{SessionId, Verdict};
 
@@ -17,15 +18,20 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::file_tree::{FileTreeColumn, FileTreeWidth};
+use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
+use crate::ui::matches::{FindDirection, Findable};
 use crate::ui::session_header::{header_without_summary, session_header};
-use crate::ui::shown_content::{ParsedContent, ShownContent, ShownDoc};
+use crate::ui::shown_content::{ParsedContent, ShownContent};
+use crate::ui::shown_doc::ShownDoc;
 use crate::ui::sidebar::{SidebarView, SidebarWidth};
 use crate::ui::{content, markdown, sidebar};
 
+pub const QUEUE_WINDOW_CONTEXT: &str = "QueueWindow";
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
 const SIDEBAR_AGE_REFRESH: Duration = Duration::from_secs(60);
 
 pub struct QueueWindow {
+    focus_handle: FocusHandle,
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
     open_session: OpenSession<ShownContent>,
@@ -38,13 +44,25 @@ pub struct QueueWindow {
     sidebar_width: SidebarWidth,
     file_tree_column: FileTreeColumn,
     annotating_selections_of: Option<(EntityId, Subscription)>,
+    find_bar: Option<FindBar>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
     _rerender_as_sidebar_ages_pass: Task<()>,
+    _keeps_focus_within_the_window: Subscription,
 }
 
 impl QueueWindow {
-    pub fn new(link: Entity<Link>, queue: Entity<SessionQueue>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        link: Entity<Link>,
+        queue: Entity<SessionQueue>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        let keeps_focus_within_the_window = cx.on_focus_lost(window, |this, window, cx| {
+            window.focus(&this.focus_handle, cx)
+        });
         let rerender_on_link_change = cx.observe(&link, |this, link, cx| {
             if *link.read(cx).connection() == Connection::Connected {
                 this.retry_session_waiting_for_daemon(cx);
@@ -69,6 +87,7 @@ impl QueueWindow {
         let pending_order = PendingOrder::of(queue.read(cx));
         let decided_ids = decided_ids(queue.read(cx));
         Self {
+            focus_handle,
             link,
             queue,
             open_session: OpenSession::default(),
@@ -81,9 +100,11 @@ impl QueueWindow {
             sidebar_width: SidebarWidth::default(),
             file_tree_column: FileTreeColumn::default(),
             annotating_selections_of: None,
+            find_bar: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
             _rerender_as_sidebar_ages_pass: rerender_as_sidebar_ages_pass,
+            _keeps_focus_within_the_window: keeps_focus_within_the_window,
         }
     }
 
@@ -140,7 +161,7 @@ impl QueueWindow {
                 }
                 shown
             });
-        cx.notify();
+        self.find_again(cx);
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
             self.open(id.clone(), cx);
         }
@@ -213,9 +234,9 @@ impl QueueWindow {
     }
 
     pub fn annotate_block(&mut self, block: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let anchor = self
-            .shown_doc()
-            .and_then(|shown| BlockAnchor::of(block, &shown.annotated.doc, &shown.annotated.path));
+        let anchor = self.shown_doc().and_then(|shown| {
+            BlockAnchor::of(block, &shown.annotated().doc, &shown.annotated().path)
+        });
         if let Some(anchor) = anchor {
             self.annotate(DraftAnchor::Block(anchor), window, cx);
         }
@@ -381,6 +402,72 @@ impl QueueWindow {
         }
     }
 
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_session.open_id().is_none() {
+            return;
+        }
+        let bar = match &mut self.find_bar {
+            Some(bar) => bar,
+            None => self.find_bar.insert(FindBar::new(window, cx)),
+        };
+        bar.open(window, cx);
+        self.find_again(cx);
+    }
+
+    pub fn find_again(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(bar) = self.find_bar.as_ref().filter(|bar| bar.is_open()) else {
+            return;
+        };
+        let query = bar.query(cx);
+        if let Some(findable) = self.shown_findable_mut() {
+            findable.find(&query, cx);
+        }
+    }
+
+    pub fn step_match(&mut self, direction: FindDirection, cx: &mut Context<Self>) {
+        if !self.find_bar.as_ref().is_some_and(FindBar::is_open) {
+            return;
+        }
+        if let Some(findable) = self.shown_findable_mut() {
+            findable.step(direction, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_find_match_case(&mut self, cx: &mut Context<Self>) {
+        if let Some(bar) = &mut self.find_bar {
+            bar.toggle_match_case();
+            self.find_again(cx);
+        }
+    }
+
+    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bar) = self.find_bar.as_mut().filter(|bar| bar.is_open()) else {
+            return;
+        };
+        bar.close();
+        if let Some(findable) = self.shown_findable_mut() {
+            findable.clear_matches(cx);
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    fn shown_findable(&self) -> Option<&dyn Findable> {
+        match &self.open_session {
+            OpenSession::Showing { content, .. } => content.findable(),
+            _ => None,
+        }
+    }
+
+    fn shown_findable_mut(&mut self) -> Option<&mut dyn Findable> {
+        match &mut self.open_session {
+            OpenSession::Showing { content, .. } => content.findable_mut(),
+            _ => None,
+        }
+    }
+
     fn reveal_annotation(
         &mut self,
         annotation: &ElementId,
@@ -414,9 +501,9 @@ impl QueueWindow {
             DraftAnchor::Block(_) => {
                 if let Some(shown) = self.shown_doc()
                     && let Some(row) =
-                        markdown::row_of_annotation(&shown.annotated.doc, draft, annotation)
+                        markdown::row_of_annotation(&shown.annotated().doc, draft, annotation)
                 {
-                    shown.scroll.scroll_to_item(row);
+                    shown.scroll().scroll_to_item(row);
                 }
             }
         }
@@ -558,6 +645,9 @@ impl QueueWindow {
     fn close_open_session(&mut self) {
         self.open_session.close();
         self.sidebar_hidden = false;
+        if let Some(bar) = &mut self.find_bar {
+            bar.close();
+        }
     }
 
     fn retry_session_waiting_for_daemon(&mut self, cx: &mut Context<Self>) {
@@ -625,6 +715,16 @@ impl Render for QueueWindow {
                 None => header_without_summary(sidebar_toggle, cx),
             }
         });
+        let shown_find_bar = self
+            .find_bar
+            .as_ref()
+            .filter(|bar| bar.is_open() && self.open_session.open_id().is_some())
+            .map(|bar| {
+                let count = self
+                    .shown_findable()
+                    .and_then(|findable| findable.match_count());
+                find_bar(bar, count, cx)
+            });
         let content = content::content_pane(
             &self.open_session,
             self.link.read(cx).connection(),
@@ -635,6 +735,15 @@ impl Render for QueueWindow {
         let theme = cx.theme();
         div()
             .size_full()
+            .key_context(QUEUE_WINDOW_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &FindNext, _, cx| this.step_match(FindDirection::Next, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FindPrevious, _, cx| {
+                this.step_match(FindDirection::Previous, cx)
+            }))
             .flex()
             .bg(theme.background)
             .text_color(theme.foreground)
@@ -647,6 +756,7 @@ impl Render for QueueWindow {
                     .flex()
                     .flex_col()
                     .children(header)
+                    .children(shown_find_bar)
                     .child(content),
             )
     }
@@ -667,6 +777,8 @@ mod tests {
     use obelusd::test_support::TestDaemon;
 
     use super::*;
+    use crate::ui::find_query::{FindQuery, MatchCase};
+    use crate::ui::matches::MatchCount;
 
     const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
     const DEADLINE: Duration = Duration::from_secs(10);
@@ -692,7 +804,7 @@ mod tests {
                 )
             })
             .unwrap();
-        let window = cx.add_window(|_, cx| QueueWindow::new(link, queue.clone(), cx));
+        let window = cx.add_window(|window, cx| QueueWindow::new(link, queue.clone(), window, cx));
         (window, queue)
     }
 
@@ -1221,6 +1333,34 @@ mod tests {
                     cx,
                 );
                 assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
+            })
+            .unwrap();
+    }
+
+    fn match_count_of_the_shown_content(window: &QueueWindow) -> Option<MatchCount> {
+        window.shown_findable()?.match_count()
+    }
+
+    #[gpui_kit::test]
+    fn closing_find_forgets_what_it_found_in_the_shown_content(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file_review(&daemon, "Found");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.open_find(window, cx);
+                queue_window
+                    .shown_findable_mut()
+                    .expect("a diff is shown")
+                    .find(&FindQuery::new("new", MatchCase::Ignore), cx);
+                assert!(match_count_of_the_shown_content(queue_window).is_some());
+
+                queue_window.close_find(window, cx);
+
+                assert_eq!(match_count_of_the_shown_content(queue_window), None);
             })
             .unwrap();
     }

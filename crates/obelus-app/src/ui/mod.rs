@@ -8,9 +8,12 @@ mod file_change;
 mod file_filter;
 mod file_tree;
 mod file_tree_items;
+mod find_bar;
+mod find_query;
 mod line_number_selection;
 mod markdown;
 mod marker_selection;
+mod matches;
 mod notice;
 mod recorded_decision;
 mod review_description;
@@ -18,6 +21,7 @@ mod reviewed_files;
 mod session_header;
 mod session_labels;
 mod shown_content;
+mod shown_doc;
 mod sidebar;
 mod status;
 #[cfg(feature = "test-support")]
@@ -25,4 +29,5 @@ pub(crate) mod test_support;
 mod verdict;
 mod window;
 
+pub use find_bar::bind_keys;
 pub use window::QueueWindow;
