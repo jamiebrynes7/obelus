@@ -36,6 +36,7 @@ impl Harness {
         cx.allow_parking();
         let config = Config {
             home: daemon.home(),
+            user_home: None,
             reconnect_interval: RECONNECT_INTERVAL,
             appearance: Appearance::Fixed(appearance),
         };

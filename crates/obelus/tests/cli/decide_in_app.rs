@@ -143,6 +143,7 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
     cx.executor().allow_parking();
     let config = Config {
         home: daemon.home(),
+        user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
         appearance: Appearance::Fixed(ThemeMode::Light),
     };

@@ -11,6 +11,7 @@ fn a_dark_appearance_opens_the_queue_window_in_the_dark_theme(cx: &mut TestAppCo
     cx.executor().allow_parking();
     let config = Config {
         home: daemon.home(),
+        user_home: None,
         reconnect_interval: Duration::from_millis(20),
         appearance: Appearance::Fixed(ThemeMode::Dark),
     };
