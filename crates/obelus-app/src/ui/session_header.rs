@@ -20,6 +20,9 @@ use crate::ui::verdict::{
     solid_verdict_button_divider, verdict_action, verdict_button_is_filled, verdict_button_variant,
 };
 
+pub(crate) const VERDICTS_ID: &str = "verdicts";
+pub(crate) const DECIDE_ID: &str = "decide";
+
 pub fn session_header(
     session: &SessionSummary,
     sidebar_toggle: Button,
@@ -164,9 +167,9 @@ fn comment_toggle(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> Button {
 fn verdict_menu(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> DropdownButton {
     let queue_window = cx.entity().downgrade();
     let staged = draft.staged_verdict();
-    DropdownButton::new("verdicts")
+    DropdownButton::new(VERDICTS_ID)
         .button(
-            Button::new("decide")
+            Button::new(DECIDE_ID)
                 .px_3()
                 .label(verdict_action(staged))
                 .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx))),
