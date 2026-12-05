@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -6,7 +7,8 @@ use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffEvent, DiffFile, DiffGutterMarker,
-    DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState,
+    DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
+    DiffState,
 };
 use gpui_kit::component::tree::TreeState;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
@@ -25,8 +27,10 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
 use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
+use crate::ui::find_query::FindQuery;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
+use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
 use crate::ui::recorded_decision::recorded_annotation;
 
 #[derive(Clone, Copy)]
@@ -53,7 +57,13 @@ pub struct ReviewDiff {
     file_changes: Rc<FileChanges>,
     marker_selection: MarkerSelection,
     line_number_selection: LineNumberSelection,
+    matches: Matches<DiffMatch>,
     _diff_follows_the_selected_file: Subscription,
+}
+
+struct DiffMatch {
+    line: DiffLinePosition,
+    range: Range<usize>,
 }
 
 impl ReviewDiff {
@@ -82,6 +92,7 @@ impl ReviewDiff {
             file_changes,
             marker_selection: MarkerSelection::default(),
             line_number_selection: LineNumberSelection::default(),
+            matches: Matches::default(),
             _diff_follows_the_selected_file: diff_follows_the_selected_file,
         }
     }
@@ -109,10 +120,31 @@ impl ReviewDiff {
         &self.file_changes
     }
 
-    fn view(&self) -> Diff {
+    fn view(&self, cx: &App) -> Diff {
         Diff::new(&self.state)
             .size_full()
             .change_indicator(DiffChangeIndicator::None)
+            .span_highlights(self.match_highlights(cx))
+    }
+
+    fn match_highlights(&self, cx: &App) -> Vec<DiffSpanHighlight> {
+        let colors = MatchColors::of(cx.theme());
+        self.matches
+            .iter()
+            .enumerate()
+            .map(|(index, found)| {
+                DiffSpanHighlight::new(found.line.clone(), found.range.clone())
+                    .with_background(colors.background(self.matches.is_current(index)))
+            })
+            .collect()
+    }
+
+    fn reveal_current_match(&self, cx: &mut App) {
+        if let Some(current) = self.matches.current() {
+            let line = current.line.clone();
+            self.state
+                .update(cx, |state, cx| state.scroll_to_line(line, cx));
+        }
     }
 
     pub fn show_as(&self, mode: DiffMode, cx: &mut App) {
@@ -243,6 +275,42 @@ impl ReviewDiff {
     }
 }
 
+impl Findable for ReviewDiff {
+    fn find(&mut self, query: &FindQuery, cx: &mut App) {
+        let matches = self
+            .state
+            .read(cx)
+            .files()
+            .iter()
+            .flat_map(DiffFile::source_lines)
+            .flat_map(|(line, text)| {
+                query
+                    .matches_in(text)
+                    .into_iter()
+                    .map(move |range| DiffMatch {
+                        line: line.clone(),
+                        range,
+                    })
+            })
+            .collect();
+        self.matches = Matches::new(matches);
+        self.reveal_current_match(cx);
+    }
+
+    fn step(&mut self, direction: FindDirection, cx: &mut App) {
+        self.matches.step(direction);
+        self.reveal_current_match(cx);
+    }
+
+    fn clear_matches(&mut self, _: &mut App) {
+        self.matches = Matches::default();
+    }
+
+    fn match_count(&self) -> Option<MatchCount> {
+        self.matches.count()
+    }
+}
+
 fn diff_follows_the_selected_file(
     file_tree: &Entity<TreeState>,
     diff: &Entity<DiffState>,
@@ -314,7 +382,7 @@ fn annotated_diff(
     match decision {
         Some(OpenDecision::Drafting(draft)) => drafted_diff(review, draft, cx),
         Some(OpenDecision::Decided(decision)) => recorded_diff(review, decision, cx),
-        None => review.view().into_any_element(),
+        None => review.view(cx).into_any_element(),
     }
 }
 
@@ -346,7 +414,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .collect();
     let diff =
         review
-            .view()
+            .view(cx)
             .annotations(annotations)
             .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
                 Some((location, comment)) => recorded_annotation(
@@ -390,7 +458,7 @@ fn drafted_diff(
     draft: &DecisionDraft,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    let diff = review.view();
+    let diff = review.view(cx);
     let editable = draft.is_editable();
     let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
         draft

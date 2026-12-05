@@ -34,7 +34,7 @@ pub const SCENARIOS: &[Scenario] = &[
     },
 ];
 
-fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
+pub fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     harness.file(review_session(
         "Tighten socket error handling",
         "/repos/beta",

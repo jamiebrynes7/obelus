@@ -154,7 +154,7 @@ fn decided_review_session_taller_than_the_window(harness: &mut Harness) -> anyho
     })
 }
 
-fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
+pub fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: RELEASE_PLAN.to_owned(),

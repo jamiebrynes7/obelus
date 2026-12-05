@@ -1,8 +1,9 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::text::TextView;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement, Pixels, Role,
-    SharedString, Styled, TestSupportExt, div, prelude::*, px, transparent_black,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement,
+    Pixels, Role, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div, prelude::*, px,
+    transparent_black,
 };
 use obelus_protocol::Annotation;
 
@@ -13,11 +14,22 @@ use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::recorded_decision::recorded_annotation;
-use crate::ui::shown_content::ShownDoc;
+use crate::ui::shown_doc::ShownDoc;
 
 pub const READING_WIDTH: Pixels = px(720.);
 const OUTLINE_OUTSET: Pixels = px(4.);
 const BLOCK_GROUP: &str = "doc-block";
+
+fn scroll_line_into_view(scroll: &ScrollHandle, line: Bounds<Pixels>, window: &mut Window) {
+    let viewport = scroll.bounds();
+    if line.top() >= viewport.top() && line.bottom() <= viewport.bottom() {
+        return;
+    }
+    let mut offset = scroll.offset();
+    offset.y += viewport.center().y - line.center().y;
+    scroll.set_offset(offset);
+    window.refresh();
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DocRow<Card> {
@@ -69,7 +81,7 @@ pub fn markdown_doc(
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    let doc = &shown.annotated.doc;
+    let doc = &shown.annotated().doc;
     let (rows, commentable, commenting) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
@@ -85,7 +97,7 @@ pub fn markdown_doc(
             (doc_rows(doc, cards), editable, commenting)
         }
         Some(OpenDecision::Decided(decision)) => {
-            let cards = recorded_cards(&shown.annotated, &decision.ruling.annotations, cx);
+            let cards = recorded_cards(shown.annotated(), &decision.ruling.annotations, cx);
             (doc_rows(doc, cards), false, Vec::new())
         }
         None => (doc_rows(doc, []), false, Vec::new()),
@@ -96,7 +108,7 @@ pub fn markdown_doc(
         .test_support()
         .size_full()
         .overflow_y_scroll()
-        .track_scroll(&shown.scroll)
+        .track_scroll(shown.scroll())
         .flex()
         .flex_col()
         .p_6()
@@ -107,7 +119,7 @@ pub fn markdown_doc(
                     (true, false) => BlockState::Commentable,
                     (true, true) => BlockState::Commenting,
                 };
-                markdown_block(doc, index, state, cx)
+                markdown_block(shown, index, state, cx)
             }
             DocRow::Card(card) => comment_beneath_block(card, cx),
         }))
@@ -167,12 +179,13 @@ fn recorded_cards(
 }
 
 fn markdown_block(
-    doc: &MarkdownDoc,
+    shown: &ShownDoc,
     index: usize,
     state: BlockState,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let doc = &shown.annotated().doc;
     let block = &doc.blocks()[index];
     let previous = index
         .checked_sub(1)
@@ -206,10 +219,11 @@ fn markdown_block(
                 },
             ))
         })
-        .child(TextView::markdown(
-            ("block-text", index),
-            SharedString::from(block.rendered.clone()),
-        ))
+        .children(shown.block_text(index).map(|text| {
+            let scroll = shown.scroll().clone();
+            TextView::new(text)
+                .on_reveal(move |line, window, _| scroll_line_into_view(&scroll, line, window))
+        }))
         .children(match state {
             BlockState::ReadOnly => None,
             BlockState::Commentable => Some(
