@@ -16,6 +16,7 @@ use crate::ui::decision_draft::{DecisionDraft, Submission};
 use crate::ui::diff;
 use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
 use crate::ui::session_labels::kind_label;
+use crate::ui::title_bar::{CONTENT_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::{
     solid_verdict_button_divider, verdict_action, verdict_button_is_filled, verdict_button_variant,
 };
@@ -26,6 +27,7 @@ pub(crate) const DECIDE_ID: &str = "decide";
 pub fn session_header(
     session: &SessionSummary,
     sidebar_toggle: Button,
+    traffic_lights: TrafficLights,
     diff_mode: Option<DiffMode>,
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
@@ -50,13 +52,9 @@ pub fn session_header(
         .border_color(theme.border)
         .bg(theme.background)
         .child(
-            div()
-                .flex()
-                .items_center()
+            title_bar_row(CONTENT_TITLE_BAR_ID, traffic_lights, cx)
                 .justify_between()
                 .gap_3()
-                .px_3()
-                .py_2()
                 .child(sidebar_toggle)
                 .child(identity(session, cx))
                 .child(
@@ -73,12 +71,12 @@ pub fn session_header(
         .into_any_element()
 }
 
-pub fn header_without_summary(sidebar_toggle: Button, cx: &Context<QueueWindow>) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .px_3()
-        .py_2()
+pub fn header_without_summary(
+    sidebar_toggle: Button,
+    traffic_lights: TrafficLights,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    title_bar_row(CONTENT_TITLE_BAR_ID, traffic_lights, cx)
         .border_b_1()
         .border_color(cx.theme().border)
         .child(sidebar_toggle)

@@ -27,7 +27,7 @@ direnv exec . cargo run -q -p obelus-app --example ui-scenarios -- queue-across-
 - `--appearance dark` renders the app as it looks with the system in dark mode; the default is `light`. The file names do not change, so render each appearance into its own `--out` directory (e.g. `.../after` and `.../after-dark`).
 - An unknown name fails the run before anything renders and lists the valid names.
 - A scenario that fails — returns an error, panics (e.g. `click` on an id that is missing or unmarked), or has a `wait_until` miss its 10s deadline — leaves no PNG, removing any from an earlier run. The rest still run, and the process exits non-zero listing each failure with its reason.
-- Only gpui content is rendered: there is no title bar or traffic lights. Text uses system fonts, so renders differ across macOS versions.
+- Only gpui content is rendered: there is no native window chrome, so the traffic lights are missing from the empty space the sidebar's title bar row (or, with the sidebar hidden, the header's) leaves for them. Text uses system fonts, so renders differ across macOS versions.
 - Put output under `target/` (gitignored). Never commit PNGs.
 
 ## Writing a scenario

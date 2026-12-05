@@ -26,8 +26,10 @@ mod sidebar;
 mod status;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
+mod title_bar;
 mod verdict;
 mod window;
 
 pub use find_bar::bind_keys;
+pub use title_bar::unified_title_bar;
 pub use window::QueueWindow;
