@@ -18,6 +18,7 @@ objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 obelus-client.workspace = true
 obelus-protocol.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
@@ -27,5 +28,4 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 gpui-platform = { workspace = true, features = ["test-support"] }
 obelus-protocol = { workspace = true, features = ["test-support"] }
 obelusd = { workspace = true, features = ["test-support"] }
-serde_json.workspace = true
 tempfile.workspace = true

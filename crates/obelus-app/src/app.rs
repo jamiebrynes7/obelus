@@ -28,7 +28,7 @@ impl Global for ObelusApp {}
 pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
     ui::bind_keys(cx);
-    theme::install_dark_palette(cx);
+    theme::install_themes(cx);
     let appearance = AppearanceSource::for_config(config.appearance)?;
     let queue = cx.new(|_| SessionQueue::default());
     let link = Link::follow(

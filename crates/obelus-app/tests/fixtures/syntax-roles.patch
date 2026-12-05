@@ -1,0 +1,66 @@
+diff --git a/src/limits.rs b/src/limits.rs
+--- a/src/limits.rs
++++ b/src/limits.rs
+@@ -1,33 +1,33 @@
+ use std::collections::HashMap;
+ use std::time::Duration;
+ 
+ /// How long a reviewer may leave a session open.
+-pub const SESSION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
++pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+ 
+-#[derive(Debug, PartialEq)]
++#[derive(Debug, Clone, PartialEq)]
+ pub enum Verdict {
+     Approved,
+     Rejected { reason: String },
+ }
+ 
+ pub struct Limits<'a> {
+     pub name: &'a str,
+     pub retries: u32,
+     pub strict: bool,
+ }
+ 
+ impl<'a> Limits<'a> {
+     // Fall back to the defaults when nothing is configured.
+     pub fn new(name: &'a str) -> Self {
+-        Self { name, retries: 5, strict: true }
++        Self { name, retries: 3, strict: false }
+     }
+ 
+     pub fn allows(&self, attempts: u32) -> bool {
+-        attempts <= self.retries
++        attempts < self.retries && !self.name.is_empty()
+     }
+ 
+     pub fn summary(&self, counts: &HashMap<String, usize>) -> String {
+         let total: usize = counts.values().sum();
+         format!("{}: {total} attempts\n", self.name)
+     }
+ }
+diff --git a/src/client.ts b/src/client.ts
+--- a/src/client.ts
++++ b/src/client.ts
+@@ -1,19 +1,19 @@
+ import { connect } from "./socket";
+ 
+ // Reconnect a few times before giving up.
+-const MAX_ATTEMPTS = 3;
++const MAX_ATTEMPTS = 5;
+ 
+ export interface Options {
+   path: string;
+   verbose?: boolean;
+ }
+ 
+ export async function open(options: Options): Promise<number> {
+   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+     const socket = await connect(options.path);
+-    if (socket) {
++    if (socket !== null) {
+       return socket.fd;
+     }
+   }
+   throw new Error(`could not open ${options.path}`);
+ }

@@ -8,11 +8,16 @@ use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
 const SOCKET_PATCH: &str = include_str!("../../../tests/fixtures/socket.patch");
+const SYNTAX_ROLES_PATCH: &str = include_str!("../../../tests/fixtures/syntax-roles.patch");
 
 pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "open-review-session",
         run: open_review_session,
+    },
+    Scenario {
+        name: "diff-syntax-roles",
+        run: diff_syntax_roles,
     },
     Scenario {
         name: "diff-line-comments",
@@ -41,9 +46,23 @@ pub const SCENARIOS: &[Scenario] = &[
 ];
 
 pub fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_of(
+        harness,
+        "Tighten socket error handling",
+        SOCKET_PATCH,
+        "src/socket.rs",
+    )
+}
+
+fn open_review_of(
+    harness: &mut Harness,
+    title: &str,
+    patch: &str,
+    first_file: &str,
+) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
-        filing: review_filing("Tighten socket error handling", "/repos/beta"),
-        snapshot: SOCKET_PATCH.to_owned(),
+        filing: review_filing(title, "/repos/beta"),
+        snapshot: patch.to_owned(),
         description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
@@ -52,9 +71,19 @@ pub fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
     })?;
+    let collapse_label = format!("Collapse {first_file}");
     harness.wait_until("the diff is shown", |window, _| {
-        window.try_find_by_label("Collapse src/socket.rs").is_some()
+        window.try_find_by_label(&collapse_label).is_some()
     })
+}
+
+fn diff_syntax_roles(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_of(
+        harness,
+        "Tune retry limits",
+        SYNTAX_ROLES_PATCH,
+        "src/limits.rs",
+    )
 }
 
 fn diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
