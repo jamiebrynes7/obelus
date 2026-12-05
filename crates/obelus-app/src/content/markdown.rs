@@ -1,8 +1,9 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use markdown::mdast::Node;
+use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,13 +90,102 @@ fn collect_references<'a>(node: &'a Node, into: &mut Vec<&'a str>) {
 }
 
 fn verbatim<'a>(node: &Node, source: &'a str) -> &'a str {
-    let position = node
-        .position()
-        .expect("markdown parsed from source positions every node");
+    let position = position_of(node);
     source[position.start.offset..position.end.offset].trim_end()
 }
 
-fn rendered_with_its_definitions(node: &Node, verbatim: &str, definitions: &Definitions) -> String {
+const FOOTNOTE_CONTINUATION_INDENT: usize = 4;
+const TAB_STOP: usize = 4;
+
+fn rendered_body<'a>(node: &Node, verbatim: &'a str, source: &'a str) -> Cow<'a, str> {
+    match node {
+        Node::FootnoteDefinition(footnote) => {
+            Cow::Owned(footnote_body_behind_marker(footnote, source))
+        }
+        _ => Cow::Borrowed(verbatim),
+    }
+}
+
+fn written_label<'a>(label: Option<&'a str>, identifier: &'a str) -> &'a str {
+    label.unwrap_or(identifier)
+}
+
+fn footnote_body_behind_marker(footnote: &FootnoteDefinition, source: &str) -> String {
+    let marker = format!(
+        "*\\[\\^{}\\]:*",
+        escaped(written_label(
+            footnote.label.as_deref(),
+            &footnote.identifier
+        ))
+    );
+    let (Some(first), Some(last)) = (footnote.children.first(), footnote.children.last()) else {
+        return marker;
+    };
+    let body = source[position_of(first).start.offset..position_of(last).end.offset]
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .enumerate()
+        .map(|(index, line)| match index {
+            0 => Cow::Borrowed(line),
+            _ => as_written_outside_the_footnote(line),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    match first {
+        Node::Paragraph(_) => format!("{marker} {body}"),
+        _ => format!("{marker}\n\n{body}"),
+    }
+}
+
+fn as_written_outside_the_footnote(line: &str) -> Cow<'_, str> {
+    let mut column = 0;
+    let mut consumed = 0;
+    for character in line.chars() {
+        if column >= FOOTNOTE_CONTINUATION_INDENT {
+            break;
+        }
+        column = match character {
+            ' ' => column + 1,
+            '\t' => (column / TAB_STOP + 1) * TAB_STOP,
+            _ => break,
+        };
+        consumed += character.len_utf8();
+    }
+    let rest = &line[consumed..];
+    if column < FOOTNOTE_CONTINUATION_INDENT && !rest.trim().is_empty() {
+        return lazy_continuation(rest);
+    }
+    match column.saturating_sub(FOOTNOTE_CONTINUATION_INDENT) {
+        0 => Cow::Borrowed(rest),
+        overshoot => Cow::Owned(format!("{}{rest}", " ".repeat(overshoot))),
+    }
+}
+
+fn lazy_continuation(line: &str) -> Cow<'_, str> {
+    match line.chars().next() {
+        Some(first) if first.is_ascii_punctuation() && first != '\\' => {
+            Cow::Owned(format!("\\{line}"))
+        }
+        _ => Cow::Borrowed(line),
+    }
+}
+
+fn position_of(node: &Node) -> &markdown::unist::Position {
+    node.position()
+        .expect("markdown parsed from source positions every node")
+}
+
+fn escaped(text: &str) -> String {
+    text.chars()
+        .flat_map(|character| {
+            let escape = character.is_ascii_punctuation().then_some('\\');
+            escape.into_iter().chain(std::iter::once(character))
+        })
+        .collect()
+}
+
+fn rendered_with_its_definitions(node: &Node, body: &str, definitions: &Definitions) -> String {
     let mut references = Vec::new();
     collect_references(node, &mut references);
     let in_scope: Vec<&str> = references
@@ -103,16 +193,16 @@ fn rendered_with_its_definitions(node: &Node, verbatim: &str, definitions: &Defi
         .filter_map(|identifier| definitions.get(identifier).copied())
         .collect();
     if in_scope.is_empty() {
-        return verbatim.to_owned();
+        return body.to_owned();
     }
-    format!("{verbatim}\n\n{}", in_scope.join("\n"))
+    format!("{body}\n\n{}", in_scope.join("\n"))
 }
 
 fn plain_text(node: &Node) -> String {
     if let Node::FootnoteReference(reference) = node {
         return format!(
             "[^{}]",
-            reference.label.as_deref().unwrap_or(&reference.identifier)
+            written_label(reference.label.as_deref(), &reference.identifier)
         );
     }
     let Some(children) = node.children() else {
@@ -137,17 +227,17 @@ fn plain_text(node: &Node) -> String {
 impl Block {
     fn of(node: &Node, source: &str, definitions: &Definitions) -> Self {
         let verbatim = verbatim(node, source);
-        let first_line = node
-            .position()
-            .expect("markdown parsed from source positions every node")
-            .start
-            .line;
+        let first_line = position_of(node).start.line;
         Self {
             kind: BlockKind::of(node),
             lines: first_line..=first_line + verbatim.matches('\n').count(),
             source: Arc::from(verbatim),
             text: Arc::from(plain_text(node)),
-            rendered: Arc::from(rendered_with_its_definitions(node, verbatim, definitions)),
+            rendered: Arc::from(rendered_with_its_definitions(
+                node,
+                &rendered_body(node, verbatim, source),
+                definitions,
+            )),
         }
     }
 }
@@ -292,10 +382,101 @@ mod tests {
                 (
                     BlockKind::Footnote,
                     3..=4,
-                    "[^q]: See [the spec][s].\n    Twice over.\n\n[s]: https://example.com/spec"
+                    "*\\[\\^q\\]:* See [the spec][s].\nTwice over.\n\n[s]: https://example.com/spec"
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_footnote_renders_its_paragraphs_lists_and_code_behind_its_marker() {
+        let doc = MarkdownDoc::parse(
+            "Ship it.[^why]\n\n[^why]: First.\n\n    Second:\n\n    - one\n    - two\n\n    ```rust\n      fn main() {}\n    ```\n",
+        );
+
+        assert_eq!(
+            &*doc.blocks()[1].rendered,
+            "*\\[\\^why\\]:* First.\n\nSecond:\n\n- one\n- two\n\n```rust\n  fn main() {}\n```"
+        );
+    }
+
+    fn outline_of_nodes(nodes: &[Node]) -> Vec<(std::mem::Discriminant<Node>, String)> {
+        nodes
+            .iter()
+            .map(|node| (std::mem::discriminant(node), node.to_string()))
+            .collect()
+    }
+
+    fn reparsed_without_marker(rendered: &str, marker: &str) -> Vec<Node> {
+        let mut children = to_mdast(rendered, &ParseOptions::gfm())
+            .expect("markdown parses without error unless MDX is enabled")
+            .children()
+            .cloned()
+            .unwrap_or_default();
+        if children
+            .first()
+            .is_some_and(|first| first.to_string() == marker)
+        {
+            children.remove(0);
+            return children;
+        }
+        if let Some(Node::Paragraph(paragraph)) = children.first_mut()
+            && let Some(Node::Emphasis(_)) = paragraph.children.first()
+        {
+            paragraph.children.remove(0);
+            if let Some(Node::Text(text)) = paragraph.children.first_mut() {
+                text.value = text.value.trim_start().to_owned();
+            }
+        }
+        children
+    }
+
+    #[test]
+    fn a_footnote_body_reparses_outside_the_footnote_into_the_same_blocks() {
+        let cases = [
+            "[^a]: para\n===\n",
+            "[^a]: para\n| a | b |\n| - | - |\n",
+            "[^a]: para\n\\*lazy\n",
+            "[^a]: first\n\n  \tsecond\n",
+            "[^a]: first\n\n\t  second\n",
+            "[^a]: first\n\n\t\tcode\n",
+            "[^a]: first\r\n\r\n    second\r\n",
+            "[^a]: first\r\r    second\r\r        code\r",
+            "[^a]: first\n\n    ```\n      indented\n    ```\n",
+            "[^a]: first\n\n    - one\n\n      more\n",
+            "[^a]: first\n    ===\n",
+        ];
+
+        for case in cases {
+            let root = to_mdast(case, &ParseOptions::gfm())
+                .expect("markdown parses without error unless MDX is enabled");
+            let Some(Node::FootnoteDefinition(footnote)) = root.children().and_then(|c| c.first())
+            else {
+                panic!("{case:?} parses as a footnote definition");
+            };
+            let doc = MarkdownDoc::parse(case);
+
+            assert_eq!(
+                outline_of_nodes(&reparsed_without_marker(&doc.blocks()[0].rendered, "[^a]:")),
+                outline_of_nodes(&footnote.children),
+                "{case:?} rendered as {:?}",
+                doc.blocks()[0].rendered
+            );
+        }
+    }
+
+    #[test]
+    fn a_footnote_opening_with_a_non_paragraph_puts_its_marker_on_its_own_line() {
+        let doc = MarkdownDoc::parse("[^a_b]: - item\n");
+
+        assert_eq!(&*doc.blocks()[0].rendered, "*\\[\\^a\\_b\\]:*\n\n- item");
+    }
+
+    #[test]
+    fn an_empty_footnote_renders_its_marker_alone() {
+        let doc = MarkdownDoc::parse("[^q]:\n");
+
+        assert_eq!(&*doc.blocks()[0].rendered, "*\\[\\^q\\]:*");
     }
 
     #[test]
