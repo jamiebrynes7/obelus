@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use obelus_protocol::{
-    Decision, DiffStat, NewSession, Ruling, Session, SessionId, SessionMetadata, SessionSummary,
-    Subject,
+    Decision, DiffStat, MisfittingAnchor, NewSession, Ruling, Session, SessionId, SessionMetadata,
+    SessionSummary, Subject,
 };
 
 mod decision_record;
@@ -77,6 +77,8 @@ pub enum StoreError {
     UnknownSession(SessionId),
     #[error("session {0} is already decided")]
     AlreadyDecided(SessionId),
+    #[error("session {0} cannot take this decision: {1}")]
+    MisfittingAnchor(SessionId, MisfittingAnchor),
     #[error(transparent)]
     Storage(#[from] io::Error),
 }
@@ -197,6 +199,12 @@ impl Store {
         if indexed.decision.is_some() {
             return Err(StoreError::AlreadyDecided(id.clone()));
         }
+        let subject = &indexed.metadata.filing.subject;
+        ruling
+            .annotations
+            .iter()
+            .try_for_each(|annotation| annotation.anchor.fit(subject))
+            .map_err(|misfit| StoreError::MisfittingAnchor(id.clone(), misfit))?;
         let decision = Decision { ruling, decided_at };
         let record_json = DecisionRecord::from(&decision)
             .to_json()
@@ -327,7 +335,7 @@ mod tests {
     };
 
     use jiff::SignedDuration;
-    use obelus_protocol::Home;
+    use obelus_protocol::{Home, Verdict};
 
     use super::*;
     use crate::instance::ClaimError;
@@ -527,7 +535,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let id = filed(&mut store);
-        let expected = review_decision("2026-11-29T12:00:00Z");
+        let expected = annotate_decision("2026-11-29T12:00:00Z");
 
         let (decision, _) = store
             .decide(&id, expected.ruling.clone(), expected.decided_at)
@@ -543,7 +551,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let id = filed(&mut store);
-        let decision = review_decision("2026-11-29T12:00:00Z");
+        let decision = annotate_decision("2026-11-29T12:00:00Z");
         assert_eq!(store.get(&id).unwrap().summary.decision, None);
 
         let (_, summary) = store
@@ -561,13 +569,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let id = filed(&mut store);
-        let first = review_decision("2026-11-29T12:00:00Z");
+        let first = annotate_decision("2026-11-29T12:00:00Z");
         store
             .decide(&id, first.ruling.clone(), first.decided_at)
             .unwrap();
-        let second = annotate_decision("2026-11-29T13:00:00Z");
+        let second = Ruling {
+            verdict: Verdict::Dismissed,
+            comment: None,
+            annotations: Vec::new(),
+        };
 
-        let refused = store.decide(&id, second.ruling, second.decided_at);
+        let refused = store.decide(&id, second, at("2026-11-29T13:00:00Z"));
 
         assert!(
             matches!(&refused, Err(StoreError::AlreadyDecided(refused_id)) if *refused_id == id),
@@ -578,11 +590,56 @@ mod tests {
     }
 
     #[test]
+    fn a_ruling_anchored_for_the_other_kind_of_session_is_refused_and_nothing_is_stored() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let annotate = filed(&mut store);
+        let review = store
+            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .unwrap()
+            .metadata
+            .id;
+        let mut partly_misfitting = annotate_decision("2026-11-29T12:00:00Z").ruling;
+        partly_misfitting
+            .annotations
+            .extend(review_decision("2026-11-29T12:00:00Z").ruling.annotations);
+        let decided_at = at("2026-11-29T12:00:00Z");
+
+        let refusals = [
+            (&review, annotate_decision("2026-11-29T12:00:00Z").ruling),
+            (&annotate, review_decision("2026-11-29T12:00:00Z").ruling),
+            (&annotate, partly_misfitting),
+        ]
+        .map(|(id, ruling)| store.decide(id, ruling, decided_at));
+
+        let misfits = refusals.map(|refused| match refused {
+            Err(StoreError::MisfittingAnchor(id, misfit)) => (id, misfit),
+            other => panic!("expected a misfitting anchor, got {other:?}"),
+        });
+        assert_eq!(
+            misfits,
+            [
+                (review.clone(), MisfittingAnchor::ReviewNeedsDiffLines),
+                (annotate.clone(), MisfittingAnchor::AnnotateNeedsFileLines),
+                (annotate.clone(), MisfittingAnchor::AnnotateNeedsFileLines),
+            ]
+        );
+        for id in [&annotate, &review] {
+            assert_eq!(store.decision(id).unwrap(), None);
+            assert!(
+                !session_dir(root.path(), id)
+                    .join(DECISION_FILE_NAME)
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
     fn deciding_or_asking_after_an_unknown_session_is_refused() {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let unknown = session_id("ob-zzzzzz");
-        let decision = review_decision("2026-11-29T12:00:00Z");
+        let decision = annotate_decision("2026-11-29T12:00:00Z");
 
         let decided = store.decide(&unknown, decision.ruling, decision.decided_at);
 
@@ -628,7 +685,7 @@ mod tests {
         let mut store = open_store(root.path());
         let pending = filed(&mut store);
         let decided = filed(&mut store);
-        let decision = review_decision("2026-11-29T12:00:00Z");
+        let decision = annotate_decision("2026-11-29T12:00:00Z");
         store
             .decide(&decided, decision.ruling.clone(), decision.decided_at)
             .unwrap();
@@ -823,7 +880,7 @@ mod tests {
         let expired = filed(&mut store);
         let at_cutoff = filed(&mut store);
         let cutoff = at("2026-12-01T00:00:00Z");
-        let ruling = review_decision("2026-11-29T12:00:00Z").ruling;
+        let ruling = annotate_decision("2026-11-29T12:00:00Z").ruling;
         store
             .decide(
                 &expired,
@@ -867,7 +924,7 @@ mod tests {
 
     fn decided_session(store: &mut Store) -> SessionId {
         let id = filed(store);
-        let decision = review_decision("2026-11-29T12:00:00Z");
+        let decision = annotate_decision("2026-11-29T12:00:00Z");
         store
             .decide(&id, decision.ruling, decision.decided_at)
             .unwrap();

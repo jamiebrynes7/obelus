@@ -7,7 +7,7 @@ use obelus_protocol::test_support::{
 };
 use obelus_protocol::{
     DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
-    Response, SessionId, VersionMismatch,
+    Response, Ruling, SessionId, Verdict, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
@@ -359,7 +359,7 @@ fn a_decision_streams_to_subscribers_and_marks_the_session_decided_in_later_snap
     };
     assert!(sessions.iter().all(|session| session.is_pending()));
     daemon.clock().set("2027-03-04T05:06:07Z".parse().unwrap());
-    let decision = review_decision("2027-03-04T05:06:07Z");
+    let decision = annotate_decision("2027-03-04T05:06:07Z");
 
     filer.request(&Request::Decide {
         id: id.clone(),
@@ -449,7 +449,7 @@ fn a_decision_is_stamped_stored_and_answered_to_every_later_ask() {
     let id = filer.file("Spec");
     let decided_at: jiff::Timestamp = "2027-03-04T05:06:07Z".parse().unwrap();
     daemon.clock().set(decided_at);
-    let expected = review_decision("2027-03-04T05:06:07Z");
+    let expected = annotate_decision("2027-03-04T05:06:07Z");
     let mut decider = connect(&daemon);
     decider.handshake();
 
@@ -478,18 +478,45 @@ fn a_second_decide_is_rejected_and_the_first_decision_stands() {
     let id = connection.file("Spec");
     let first = connection.request(&Request::Decide {
         id: id.clone(),
-        ruling: review_decision("2026-11-29T12:00:00Z").ruling,
+        ruling: annotate_decision("2026-11-29T12:00:00Z").ruling,
     });
 
     let (code, message) = expect_error(connection.request(&Request::Decide {
         id: id.clone(),
-        ruling: annotate_decision("2026-11-29T12:00:00Z").ruling,
+        ruling: Ruling {
+            verdict: Verdict::Dismissed,
+            comment: None,
+            annotations: Vec::new(),
+        },
     }));
     let standing = connection.request(&Request::Decision { id: id.clone() });
 
     assert_eq!(code, ErrorCode::AlreadyDecided);
     assert_eq!(message, format!("session {id} is already decided"));
     assert_eq!(standing, first);
+}
+
+#[test]
+fn a_ruling_anchored_for_another_kind_of_session_is_a_malformed_request() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let id = connection.file("Spec");
+
+    let (code, message) = expect_error(connection.request(&Request::Decide {
+        id: id.clone(),
+        ruling: review_decision("2026-11-29T12:00:00Z").ruling,
+    }));
+    let standing = connection.request(&Request::Decision { id: id.clone() });
+
+    assert_eq!(code, ErrorCode::MalformedRequest);
+    assert_eq!(
+        message,
+        format!(
+            "malformed request: session {id} cannot take this decision: an annotation on an annotate session must anchor `file` and `lines`"
+        )
+    );
+    assert_eq!(standing, Response::Pending);
 }
 
 #[test]
@@ -501,7 +528,7 @@ fn deciding_or_asking_after_an_unknown_session_is_an_error() {
 
     let decided = expect_error(connection.request(&Request::Decide {
         id: unknown.clone(),
-        ruling: review_decision("2026-11-29T12:00:00Z").ruling,
+        ruling: annotate_decision("2026-11-29T12:00:00Z").ruling,
     }));
     let asked = expect_error(connection.request(&Request::Decision { id: unknown }));
 
@@ -583,7 +610,7 @@ fn file_pending_and_decided(daemon: &TestDaemon) -> (SessionId, SessionId) {
     daemon.clock().set(DECIDED_AT.parse().unwrap());
     filer.request(&Request::Decide {
         id: decided.clone(),
-        ruling: review_decision(DECIDED_AT).ruling,
+        ruling: annotate_decision(DECIDED_AT).ruling,
     });
     (pending, decided)
 }
