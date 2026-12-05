@@ -1,9 +1,11 @@
 mod annotation;
 mod annotation_card;
 mod change_colors;
+mod comment_margin;
 mod content;
 mod decision_draft;
 mod diff;
+mod doc_rows;
 mod file_change;
 mod file_filter;
 mod file_header;
@@ -15,6 +17,7 @@ mod line_number_selection;
 mod markdown;
 mod marker_selection;
 mod matches;
+mod navigator;
 mod notice;
 mod recorded_decision;
 mod review_description;
@@ -25,6 +28,7 @@ mod shown_content;
 mod shown_doc;
 mod sidebar;
 mod status;
+mod table_of_contents;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
 mod title_bar;

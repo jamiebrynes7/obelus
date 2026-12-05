@@ -185,8 +185,8 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
         assert!(!shown(window, "decision-actions"));
         let note = window.find_by_label("Why first?").bounds();
         let annotated = window.find(("block", 1usize)).bounds();
-        let following = window.find(("block", 2usize)).bounds();
-        assert!(annotated.bottom() <= note.top() && note.bottom() <= following.top());
+        assert!(annotated.right() < note.left());
+        assert!(annotated.top() <= note.top() && note.top() < annotated.bottom());
     });
 }
 

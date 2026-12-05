@@ -12,7 +12,8 @@ icon_assets!(
         MessageSquare,
         MessageSquareText,
         PanelLeftClose,
-        PanelLeftOpen
+        PanelLeftOpen,
+        TableOfContents
     ]
 );
 
@@ -56,6 +57,7 @@ mod tests {
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
             IconName::Plus,
+            IconName::TableOfContents,
         ] {
             let path = icon.path();
             assert!(

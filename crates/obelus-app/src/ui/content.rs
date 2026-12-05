@@ -10,7 +10,8 @@ use crate::daemon::Connection;
 use crate::ui::QueueWindow;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::diff::ReviewDiff;
-use crate::ui::file_tree::{FileTreeColumn, file_tree};
+use crate::ui::file_tree::file_tree;
+use crate::ui::navigator::NavigatorColumn;
 use crate::ui::review_description::review_description;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_content::{ShownContent, ShownPatch};
@@ -25,7 +26,7 @@ pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
     connection: &Connection,
     decision: Option<&OpenDecision>,
-    file_tree_column: FileTreeColumn,
+    navigator_column: NavigatorColumn,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let pane = div()
@@ -64,7 +65,7 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Annotate(doc),
             ..
-        } => pane.child(markdown::markdown_doc(doc, decision, cx)),
+        } => pane.child(markdown::annotate_view(doc, decision, navigator_column, cx)),
         OpenSession::Showing {
             content: ShownContent::Review { description, patch },
             ..
@@ -81,7 +82,7 @@ pub fn content_pane(
                 .child(div().flex_1().min_h_0().w_full().child(shown_patch(
                     patch,
                     decision,
-                    file_tree_column,
+                    navigator_column,
                     cx,
                 ))),
         ),
@@ -91,7 +92,7 @@ pub fn content_pane(
 fn shown_patch(
     patch: &ShownPatch<ReviewDiff>,
     decision: Option<&OpenDecision>,
-    file_tree_column: FileTreeColumn,
+    navigator_column: NavigatorColumn,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     match patch {
@@ -101,7 +102,7 @@ fn shown_patch(
             .child(file_tree(
                 review,
                 reviewed_files_of(decision),
-                file_tree_column,
+                navigator_column,
                 cx,
             ))
             .child(

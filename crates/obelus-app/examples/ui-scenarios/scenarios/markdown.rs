@@ -1,5 +1,5 @@
 use gpui_kit::ElementId;
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use obelus_app::test_support::listed_titles;
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::annotate_filing;
@@ -9,7 +9,11 @@ use crate::scenarios::Scenario;
 
 const EVERY_BLOCK: &str = include_str!("../../../tests/fixtures/every-block.md");
 const PARAGRAPH: usize = 1;
+const FIRST_LIST_ITEM: usize = 2;
 const CODE: usize = 4;
+const SECTIONED_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff view, so agents can file work from day one.\n\n## Scope\n\nThe first release covers filing and deciding sessions.\n\n- File sessions\n- Decide them\n\n### Out of scope\n\nNotifications wait for the second release.\n\n## Rollout\n\nCut the release on a Tuesday.\n\n```rust\nfn main() {}\n```\n\n## Risks\n\n> Nothing ships on a Friday.\n";
+const SCOPE_PARAGRAPH: usize = 3;
+const ROLLOUT_PARAGRAPH: usize = 9;
 
 pub const SCENARIOS: &[Scenario] = &[
     Scenario {
@@ -20,12 +24,32 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "doc-block-comments",
         run: doc_block_comments,
     },
+    Scenario {
+        name: "doc-sections-commented-with-the-sidebar-hidden",
+        run: doc_sections_commented_with_the_sidebar_hidden,
+    },
+    Scenario {
+        name: "doc-comments-on-adjacent-blocks-stacked",
+        run: doc_comments_on_adjacent_blocks_stacked,
+    },
+    Scenario {
+        name: "doc-comments-located-from-their-block",
+        run: doc_comments_located_from_their_block,
+    },
+    Scenario {
+        name: "doc-contents-hidden",
+        run: doc_contents_hidden,
+    },
 ];
 
 fn open_doc(harness: &mut Harness) -> anyhow::Result<()> {
+    open(harness, EVERY_BLOCK)
+}
+
+fn open(harness: &mut Harness, doc: &str) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
-        snapshot: EVERY_BLOCK.to_owned(),
+        snapshot: doc.to_owned(),
         description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
@@ -48,7 +72,61 @@ fn doc_block_hovered(harness: &mut Harness) -> anyhow::Result<()> {
 fn doc_block_comments(harness: &mut Harness) -> anyhow::Result<()> {
     open_doc(harness)?;
     comment_on(harness, PARAGRAPH, 0, "Say why the queue comes first.")?;
-    let saved = ElementId::from(("annotation", 0usize));
+    save(harness, 0)?;
+    comment_on(harness, CODE, 1, "Pin the edition.")
+}
+
+fn doc_sections_commented_with_the_sidebar_hidden(harness: &mut Harness) -> anyhow::Result<()> {
+    open(harness, SECTIONED_PLAN)?;
+    harness.update_window(|window, cx| window.click("sidebar-toggle", cx))?;
+    comment_on(harness, SCOPE_PARAGRAPH, 0, "Say which agents file first.")?;
+    save(harness, 0)?;
+    comment_on(harness, ROLLOUT_PARAGRAPH, 1, "Which Tuesday?")
+}
+
+fn doc_comments_on_adjacent_blocks_stacked(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(
+        harness,
+        FIRST_LIST_ITEM,
+        0,
+        "Filing needs the socket protocol settled first, so call that out as a dependency.",
+    )?;
+    save(harness, 0)?;
+    comment_on(harness, FIRST_LIST_ITEM + 1, 1, "And who decides?")
+}
+
+fn doc_comments_located_from_their_block(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(
+        harness,
+        FIRST_LIST_ITEM,
+        0,
+        "Filing needs the socket protocol settled first, so call that out as a dependency.",
+    )?;
+    save(harness, 0)?;
+    comment_on(harness, FIRST_LIST_ITEM + 1, 1, "And who decides?")?;
+    save(harness, 1)?;
+    harness.update_window(|window, cx| {
+        window
+            .within(("block", FIRST_LIST_ITEM + 1))
+            .click("locate-comments", cx);
+    })?;
+    harness.wait_until("the second item's comments are located", |window, _| {
+        window.try_find_by_label("Located").is_some()
+    })
+}
+
+fn doc_contents_hidden(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    harness.update_window(|window, cx| window.click("hide-table-of-contents", cx))?;
+    harness.wait_until("the contents are hidden", |window, _| {
+        window.try_find("show-table-of-contents").is_some()
+    })
+}
+
+fn save(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {
+    let saved = ElementId::from(("annotation", annotation));
     harness.update_window(|window, cx| {
         window.within(saved.clone()).click("save-annotation", cx);
     })?;
@@ -57,8 +135,7 @@ fn doc_block_comments(harness: &mut Harness) -> anyhow::Result<()> {
             .find_all("saved-comment")
             .iter()
             .any(|comment| comment.path().contains(&saved))
-    })?;
-    comment_on(harness, CODE, 1, "Pin the edition.")
+    })
 }
 
 fn comment_on(
