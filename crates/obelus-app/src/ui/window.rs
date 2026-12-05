@@ -739,13 +739,14 @@ impl Render for QueueWindow {
                 let count = self
                     .shown_findable()
                     .and_then(|findable| findable.match_count());
-                find_bar(bar, count, cx)
+                find_bar(bar, count, cx).into_any_element()
             });
         let content = content::content_pane(
             &self.open_session,
             self.link.read(cx).connection(),
             open_decision.as_ref(),
             self.navigator_column,
+            shown_find_bar,
             cx,
         );
         let theme = cx.theme();
@@ -772,7 +773,6 @@ impl Render for QueueWindow {
                     .flex()
                     .flex_col()
                     .children(header)
-                    .children(shown_find_bar)
                     .child(content),
             )
     }
@@ -789,7 +789,7 @@ mod tests {
     use obelus_protocol::test_support::{
         PATCH_SNAPSHOT, annotate_filing, annotate_session, review_session, session_id, summary,
     };
-    use obelus_protocol::{ErrorCode, Ruling, Verdict};
+    use obelus_protocol::{ErrorCode, NewSession, Ruling, Verdict};
     use obelusd::test_support::TestDaemon;
 
     use super::*;
@@ -1546,6 +1546,63 @@ mod tests {
                 assert_eq!(match_count_of_the_shown_content(queue_window), None);
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_find_bar_sits_between_a_review_description_and_its_diff(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap()
+                .create(NewSession {
+                    description: Some("Start with `queue.rs`.\n".to_owned()),
+                    ..review_session("Described", "/repo")
+                })
+                .unwrap();
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.open_find(window, cx)
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+
+        cx.update_window(window.into(), |_, window, _| {
+            let description = window.find("review-description").bounds();
+            let find_bar = window.find("find-bar").bounds();
+            let diff = window.find("diff-body").bounds();
+            assert!(find_bar.top() >= description.bottom());
+            assert!(diff.top() >= find_bar.bottom());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_find_bar_sits_between_the_header_and_a_doc(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Doc");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.open_find(window, cx)
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+
+        cx.update_window(window.into(), |_, window, _| {
+            let header = window.find(CONTENT_TITLE_BAR_ID).bounds();
+            let find_bar = window.find("find-bar").bounds();
+            let content = window.find("content").bounds();
+            assert!(find_bar.top() >= header.bottom());
+            assert!(content.top() >= find_bar.bottom());
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]
