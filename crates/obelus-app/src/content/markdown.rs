@@ -16,7 +16,7 @@ pub struct Block {
     pub kind: BlockKind,
     pub lines: RangeInclusive<usize>,
     pub source: Arc<str>,
-    pub text: Arc<str>,
+    pub accessible_name: Arc<str>,
     pub rendered: Arc<str>,
 }
 
@@ -246,7 +246,7 @@ impl Block {
             kind: BlockKind::of(node),
             lines: first_line..=first_line + verbatim.matches('\n').count(),
             source: Arc::from(verbatim),
-            text: Arc::from(plain_text(node)),
+            accessible_name: Arc::from(plain_text(node)),
             rendered: Arc::from(rendered_with_its_definitions(
                 node,
                 &rendered_body(node, verbatim, source),
@@ -310,12 +310,15 @@ mod tests {
     }
 
     #[test]
-    fn a_block_carries_its_verbatim_source_and_its_plain_text() {
+    fn a_block_carries_its_verbatim_source_and_its_accessible_name() {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let paragraph = &doc.blocks()[1];
 
         assert_eq!(&*paragraph.source, "Ship the queue *before* the diff view.");
-        assert_eq!(&*paragraph.text, "Ship the queue before the diff view.");
+        assert_eq!(
+            &*paragraph.accessible_name,
+            "Ship the queue before the diff view."
+        );
     }
 
     #[test]
@@ -392,7 +395,7 @@ mod tests {
             .iter()
             .map(|block| (block.kind, block.lines.clone(), &*block.rendered))
             .collect();
-        assert_eq!(&*doc.blocks()[0].text, "Queues need care.[^q]");
+        assert_eq!(&*doc.blocks()[0].accessible_name, "Queues need care.[^q]");
         assert_eq!(
             blocks,
             [
@@ -491,14 +494,18 @@ mod tests {
     }
 
     #[test]
-    fn a_footnote_plain_text_opens_with_the_marker_it_draws() {
+    fn a_footnote_accessible_name_opens_with_the_marker_it_draws() {
         let doc = MarkdownDoc::parse(
             "[^Q]: See [the spec](https://example.com).\n\n    Twice over.\n\n[^l]: - one\n    - two\n\n[^e]:\n",
         );
 
-        let texts: Vec<_> = doc.blocks().iter().map(|block| &*block.text).collect();
+        let names: Vec<_> = doc
+            .blocks()
+            .iter()
+            .map(|block| &*block.accessible_name)
+            .collect();
         assert_eq!(
-            texts,
+            names,
             ["[^Q]: See the spec. Twice over.", "[^l]: one two", "[^e]:"]
         );
     }
@@ -518,11 +525,15 @@ mod tests {
     }
 
     #[test]
-    fn plain_text_separates_list_items_and_table_cells() {
+    fn an_accessible_name_separates_list_items_and_table_cells() {
         let doc = MarkdownDoc::parse("- one\n  - nested\n\n| A | B |\n| - | - |\n| 1 | 2 |\n");
 
-        let texts: Vec<_> = doc.blocks().iter().map(|block| &*block.text).collect();
-        assert_eq!(texts, ["one nested", "A B 1 2"]);
+        let names: Vec<_> = doc
+            .blocks()
+            .iter()
+            .map(|block| &*block.accessible_name)
+            .collect();
+        assert_eq!(names, ["one nested", "A B 1 2"]);
     }
 
     #[test]

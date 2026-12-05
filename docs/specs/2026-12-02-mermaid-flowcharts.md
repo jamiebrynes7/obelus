@@ -91,7 +91,7 @@ drawn fence that its display can't draw falls back to a code block of its source
 
 The markdown parser makes an `obelus:mermaid` fence that `obelus-diagram` can draw a drawn
 fence block. It stays one block for annotation purposes: a reviewer annotates the whole diagram, exactly
-as they annotate a code block today. The block's source and plain text are still the fence
+as they annotate a code block today. The block's source and accessible name are still the fence
 source, so annotations and accessibility labels are unchanged.
 
 The diagram is drawn at its natural size and scaled down to fit the content pane's width

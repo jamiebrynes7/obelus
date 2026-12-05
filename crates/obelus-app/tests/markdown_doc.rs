@@ -204,3 +204,37 @@ fn nothing_is_shown_until_a_session_is_opened(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn each_block_is_labelled_with_its_accessible_name(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_doc(
+        &daemon,
+        "Footnoted",
+        "Queues need *care*.[^q]\n\n- one\n  - nested\n\n[^q]: Twice.\n",
+    );
+    let window = start_app(&daemon, cx);
+    wait_until(cx, window, "the session is listed", |window, _| {
+        listed_titles(window) == ["Footnoted"]
+    });
+
+    click(cx, window, &id);
+
+    wait_until(cx, window, "the doc is rendered", |window, _| {
+        rendered_blocks(window).len() == 3
+    });
+    cx.update_window(window, |_, window, _| {
+        let labels: Vec<_> = (0..3_usize)
+            .map(|index| window.find(("block", index)).label().map(str::to_owned))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                Some("Queues need care.[^q]".to_owned()),
+                Some("one nested".to_owned()),
+                Some("[^q]: Twice.".to_owned()),
+            ]
+        );
+    })
+    .unwrap();
+}
