@@ -1,6 +1,9 @@
 use gpui_kit::ElementId;
 use gpui_kit::test::TestWindowExt;
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{
+    is_verdict_menu_open, is_verdict_staged, listed_titles, open_verdict_menu, pick_offered_verdict,
+};
+use obelus_protocol::Verdict;
 use obelus_protocol::test_support::{annotate_session, review_session};
 
 use crate::harness::Harness;
@@ -44,33 +47,29 @@ fn decision_with_hidden_comment(harness: &mut Harness) -> anyhow::Result<()> {
 
 fn other_verdicts(harness: &mut Harness) -> anyhow::Result<()> {
     write_comment(harness)?;
-    harness.update_window(|window, cx| window.within("verdicts").click("popup", cx))?;
+    harness.update_window(open_verdict_menu)?;
     harness.wait_until("the verdicts are offered", |window, _| {
-        window.try_find("popup-menu").is_some()
+        is_verdict_menu_open(window)
     })
 }
 
 fn request_changes_staged(harness: &mut Harness) -> anyhow::Result<()> {
-    stage(harness, "Request changes")
+    stage(harness, Verdict::ChangesRequested)
 }
 
 fn dismiss_staged(harness: &mut Harness) -> anyhow::Result<()> {
-    stage(harness, "Dismiss")
+    stage(harness, Verdict::Dismissed)
 }
 
-fn stage(harness: &mut Harness, verdict: &'static str) -> anyhow::Result<()> {
+fn stage(harness: &mut Harness, verdict: Verdict) -> anyhow::Result<()> {
     write_comment(harness)?;
-    harness.update_window(|window, cx| window.within("verdicts").click("popup", cx))?;
+    harness.update_window(open_verdict_menu)?;
     harness.wait_until("the verdicts are offered", |window, _| {
-        window.try_find("popup-menu").is_some()
+        is_verdict_menu_open(window)
     })?;
-    harness.update_window(|window, cx| {
-        let mut menu = window.within("popup-menu");
-        let item = menu.find_by_label(verdict).path().last().cloned().unwrap();
-        menu.click(item, cx);
-    })?;
+    harness.update_window(|window, cx| pick_offered_verdict(window, cx, verdict))?;
     harness.wait_until("the verdict is staged on the button", |window, _| {
-        window.try_find("popup-menu").is_none() && window.find("decide").label() == Some(verdict)
+        !is_verdict_menu_open(window) && is_verdict_staged(window, verdict)
     })
 }
 
