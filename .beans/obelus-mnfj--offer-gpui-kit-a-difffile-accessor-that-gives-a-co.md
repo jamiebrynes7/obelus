@@ -3,8 +3,11 @@
 title: Offer gpui-kit a DiffFile accessor that gives a context row both positions
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-04T21:49:45Z
-updated_at: 2026-12-04T21:49:45Z
+updated_at: 2026-12-05T15:49:28Z
+blocked_by:
+    - obelus-n4nb
 ---
 
 Spawned by obelus-ph8c.
@@ -15,5 +18,4 @@ Spawned by obelus-ph8c.
 
 Offer longbridge/gpui-kit a small `DiffFile` accessor that gives each patch row both positions (same shape as #4139). Once it's released, use it in `LineAnchor::of` (crates/obelus-app/src/ui/annotation.rs) so both cases work, and decide whether `old` should then include context lines.
 
-- [ ] Upstream accessor proposed
 - [ ] obelus uses it once released

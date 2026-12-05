@@ -3,9 +3,85 @@
 title: Keep the pinned file header steady while scrolling a diff horizontally
 status: todo
 type: bug
+priority: normal
 created_at: 2026-12-05T15:24:22Z
-updated_at: 2026-12-05T15:24:22Z
+updated_at: 2026-12-05T15:49:37Z
 parent: obelus-255b
+blocked_by:
+    - obelus-x9va
 ---
 
 From the e2e pass. In diff mode, scrolling horizontally quickly makes the top (pinned) file header move around erratically. It only happens when the vertical scroll is not at the very top.
+
+## Cause (investigated 2026-12-05)
+
+The bug is in gpui-kit, not obelus; the upstream fix is tracked by obelus-x9va. The pinned header cancels the horizontal scroll with the raw scroll offset, which `ScrollableMask` leaves unclamped until the strip's prepaint. A fast sideways swipe past either edge therefore paints the pinned bar shifted by the overshoot. obelus cannot work around it cleanly: the diff's horizontal scroll handle is `pub(crate)`.
+
+## Reproduction
+
+This test in crates/obelus-app/tests/review_diff.rs fails on gpui-kit 0.12.0 (after a 2000px swipe the pinned header painted at -1475.5px instead of 524.5px). It needs `ScrollDelta`, `Pixels`, `point` and `px` from `gpui_kit`. Assert on the frame painted by the scroll itself: one more `render_frame` re-renders from the clamped offset and hides the bug.
+
+```rust
+fn long_file() -> String {
+    let added_lines: String = (1..=80)
+        .map(|line| format!("+line {line} {}\n", "wide ".repeat(40)))
+        .collect();
+    format!(
+        "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}"
+    )
+}
+
+fn pinned_header_left(window: &Window) -> Option<Pixels> {
+    let headers = window.find_all_by_label("Collapse src/long.rs");
+    let [header] = headers.as_slice() else {
+        return None;
+    };
+    let pinned = !header
+        .path()
+        .contains(&ElementId::from(("diff-file", 0usize)));
+    pinned.then(|| header.bounds().left())
+}
+
+fn swipe(cx: &mut TestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
+    cx.update_window(window, |_, window, cx| {
+        window.scroll("diff-body", ScrollDelta::Pixels(point(px(x), px(y))), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_pinned_file_header_holds_still_through_a_sideways_swipe_past_either_edge(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = open(cx, &daemon, "Long", &long_file());
+    wait_until(cx, window, "the long file is rendered", |window, _| {
+        window.try_find_by_label("Collapse src/long.rs").is_some()
+    });
+
+    swipe(cx, window, 0., -400.);
+    let mut resting = None;
+    wait_until(cx, window, "the long file's header is pinned", |window, _| {
+        resting = pinned_header_left(window);
+        resting.is_some()
+    });
+
+    for sideways in [2000., -20000., 20000.] {
+        swipe(cx, window, sideways, 0.);
+        cx.update_window(window, |_, window, _| {
+            assert_eq!(
+                pinned_header_left(window),
+                resting,
+                "the pinned header moved after a {sideways}px sideways swipe"
+            );
+        })
+        .unwrap();
+    }
+}
+```
+
+## Todo
+
+- [ ] Bump gpui-kit to the release carrying obelus-x9va
+- [ ] Land the reproduction test above, passing
