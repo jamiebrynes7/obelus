@@ -2,6 +2,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{App, Window};
 use obelus_protocol::Verdict;
 
+pub use crate::ui::listed_sessions::{listed_pending_groups, listed_row, listed_titles};
 use crate::ui::verdict_action;
 
 pub fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {

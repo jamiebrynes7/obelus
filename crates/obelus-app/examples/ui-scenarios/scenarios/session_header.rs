@@ -1,5 +1,6 @@
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Role};
+use gpui_kit::ElementId;
+use gpui_kit::test::TestWindowExt;
+use obelus_app::test_support::listed_titles;
 use obelus_protocol::test_support::{annotate_session, review_session};
 
 use crate::harness::Harness;
@@ -80,7 +81,7 @@ fn write_comment(harness: &mut Harness) -> anyhow::Result<()> {
         "/repos/beta",
     ))?;
     harness.wait_until("the filed sessions are listed", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 2
+        listed_titles(window).len() == 2
     })?;
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);

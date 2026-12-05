@@ -1,5 +1,3 @@
-mod listed_sessions;
-
 use std::cell::Cell;
 use std::rc::Rc;
 use std::thread;
@@ -7,10 +5,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Pixels, Role, TestAppContext, Window, point, px, size,
-};
-use listed_sessions::listed_titles;
+use gpui_kit::{AnyWindowHandle, App, AppContext, Pixels, TestAppContext, Window, point, px, size};
+use obelus_app::test_support::{listed_pending_groups, listed_row, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::Home;
@@ -68,22 +64,6 @@ fn shown(window: &Window, id: &'static str) -> bool {
     window.try_find(id).is_some_and(|element| element.visible())
 }
 
-fn sidebar(window: &Window) -> Vec<(String, Vec<String>)> {
-    let rows = window.find_all_by_role(Role::ListItem);
-    window
-        .find_all_by_role(Role::List)
-        .into_iter()
-        .map(|group| {
-            let titles = rows
-                .iter()
-                .filter(|row| row.path().starts_with(group.path()))
-                .map(|row| row.label().unwrap().to_owned())
-                .collect();
-            (group.label().unwrap().to_owned(), titles)
-        })
-        .collect()
-}
-
 fn group(path: &str, titles: &[&str]) -> (String, Vec<String>) {
     (
         path.to_owned(),
@@ -101,7 +81,7 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
     let window = start_app(daemon.home(), cx);
 
     wait_until(cx, window, "the filed sessions are listed", |window, _| {
-        sidebar(window)
+        listed_pending_groups(window)
             == [
                 group("/repos/alpha", &["Alpha second", "Alpha first"]),
                 group("/repos/beta", &["Beta first"]),
@@ -111,7 +91,7 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
     file(&daemon, "/repos/beta", "Beta second");
 
     wait_until(cx, window, "the new session is listed", |window, _| {
-        sidebar(window)
+        listed_pending_groups(window)
             == [
                 group("/repos/beta", &["Beta second", "Beta first"]),
                 group("/repos/alpha", &["Alpha second", "Alpha first"]),
@@ -124,13 +104,7 @@ fn open_session(cx: &mut TestAppContext, window: AnyWindowHandle, title: &str) {
         listed_titles(window).iter().any(|listed| listed == title)
     });
     cx.update_window(window, |_, window, cx| {
-        let row = window
-            .within("sidebar")
-            .find_by_label(title)
-            .path()
-            .last()
-            .cloned()
-            .unwrap();
+        let row = listed_row(window, title);
         window.click(row, cx);
     })
     .unwrap();
@@ -153,7 +127,7 @@ fn the_sidebar_toggle_hides_the_sidebar_and_brings_it_back(cx: &mut TestAppConte
         window,
         "the open session takes the full width",
         |window, _| {
-            sidebar(window).is_empty()
+            listed_pending_groups(window).is_empty()
                 && content_left(window) == px(0.)
                 && shown(window, "session-title")
                 && window.try_find_by_label("Show sidebar").is_some()
@@ -163,7 +137,7 @@ fn the_sidebar_toggle_hides_the_sidebar_and_brings_it_back(cx: &mut TestAppConte
     cx.update_window(window, |_, window, cx| window.click("sidebar-toggle", cx))
         .unwrap();
     wait_until(cx, window, "the sidebar is back", |window, _| {
-        sidebar(window) == vec![group("/repos/alpha", &["Plan"])]
+        listed_pending_groups(window) == vec![group("/repos/alpha", &["Plan"])]
             && content_left(window) > px(0.)
             && window.try_find_by_label("Hide sidebar").is_some()
     });
@@ -256,7 +230,7 @@ fn the_sidebar_cannot_be_hidden_while_no_session_is_open(cx: &mut TestAppContext
         window,
         "the queue is listed without a sidebar toggle",
         |window, _| {
-            sidebar(window) == vec![group("/repos/alpha", &["Plan"])]
+            listed_pending_groups(window) == vec![group("/repos/alpha", &["Plan"])]
                 && window.try_find("sidebar-toggle").is_none()
         },
     );
@@ -295,7 +269,7 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
 
     wait_until(cx, window, "the app reconnects", |window, _| {
         !shown(window, "disconnected")
-            && sidebar(window) == [group("/repos/alpha", &["After restart"])]
+            && listed_pending_groups(window) == [group("/repos/alpha", &["After restart"])]
     });
 }
 
@@ -351,7 +325,9 @@ fn closing_the_window_keeps_the_app_and_its_queue_running(cx: &mut TestAppContex
         cx,
         reopened,
         "the reopened window lists the session",
-        |window, _| sidebar(window) == [group("/repos/alpha", &["Filed while closed"])],
+        |window, _| {
+            listed_pending_groups(window) == [group("/repos/alpha", &["Filed while closed"])]
+        },
     );
 }
 

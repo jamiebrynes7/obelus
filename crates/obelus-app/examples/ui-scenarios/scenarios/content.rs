@@ -1,5 +1,6 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role, point, px};
+use obelus_app::test_support::listed_titles;
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::{annotate_filing, review_session};
 
@@ -44,7 +45,7 @@ fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
         description: None,
     })?;
     harness.wait_until("the filed sessions are listed", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 2
+        listed_titles(window).len() == 2
     })?;
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
@@ -61,7 +62,7 @@ fn open_footnoted_session(harness: &mut Harness) -> anyhow::Result<()> {
         description: None,
     })?;
     harness.wait_until("the filed session is listed", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 1
+        listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
@@ -78,15 +79,14 @@ fn session_opened_as_obelusd_stops(harness: &mut Harness) -> anyhow::Result<()> 
         description: None,
     })?;
     harness.wait_until("the filed session is listed", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 1
+        listed_titles(window).len() == 1
     })?;
     harness.stop_daemon();
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
     })?;
     harness.wait_until("the open session waits for obelusd", |window, _| {
-        window.try_find("session-waiting-for-obelusd").is_some()
-            && window.find_all_by_role(Role::ListItem).is_empty()
+        window.try_find("session-waiting-for-obelusd").is_some() && listed_titles(window).is_empty()
     })
 }
 

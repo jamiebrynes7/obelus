@@ -1,5 +1,6 @@
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Role};
+use gpui_kit::ElementId;
+use gpui_kit::test::TestWindowExt;
+use obelus_app::test_support::listed_titles;
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::annotate_filing;
 
@@ -28,7 +29,7 @@ fn open_doc(harness: &mut Harness) -> anyhow::Result<()> {
         description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 1
+        listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
