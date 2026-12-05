@@ -17,16 +17,16 @@ use crate::ui::annotation::{AnnotationDraft, BlockAnchor, Cancelled, DraftAnchor
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
-use crate::ui::file_tree::{FileTreeColumn, FileTreeWidth};
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
 use crate::ui::matches::{FindDirection, Findable};
+use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
 use crate::ui::sidebar::{SidebarView, SidebarWidth};
 use crate::ui::title_bar::{TitleBarPress, TitleBarRows};
-use crate::ui::{content, markdown, sidebar};
+use crate::ui::{content, sidebar};
 
 pub const QUEUE_WINDOW_CONTEXT: &str = "QueueWindow";
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
@@ -45,7 +45,7 @@ pub struct QueueWindow {
     sidebar_hidden: bool,
     sidebar_width: SidebarWidth,
     title_bar_press: TitleBarPress,
-    file_tree_column: FileTreeColumn,
+    navigator_column: NavigatorColumn,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     find_bar: Option<FindBar>,
     _rerender_on_link_change: Subscription,
@@ -102,7 +102,7 @@ impl QueueWindow {
             sidebar_hidden: false,
             sidebar_width: SidebarWidth::default(),
             title_bar_press: TitleBarPress::default(),
-            file_tree_column: FileTreeColumn::default(),
+            navigator_column: NavigatorColumn::default(),
             annotating_selections_of: None,
             find_bar: None,
             _rerender_on_link_change: rerender_on_link_change,
@@ -238,8 +238,19 @@ impl QueueWindow {
         let anchor = self.shown_doc().and_then(|shown| {
             BlockAnchor::of(block, &shown.annotated().doc, &shown.annotated().path)
         });
-        if let Some(anchor) = anchor {
-            self.annotate(DraftAnchor::Block(anchor), window, cx);
+        let Some(anchor) = anchor else {
+            return;
+        };
+        self.annotate(DraftAnchor::Block(anchor), window, cx);
+        if let Some(shown) = self.shown_doc() {
+            shown.comment_margin().reveal(block);
+        }
+    }
+
+    pub fn toggle_located_comments(&mut self, block: usize, cx: &mut Context<Self>) {
+        if let Some(shown) = self.shown_doc() {
+            shown.comment_margin().toggle_located(block);
+            cx.notify();
         }
     }
 
@@ -395,14 +406,14 @@ impl QueueWindow {
         }
     }
 
-    pub fn toggle_file_tree(&mut self, cx: &mut Context<Self>) {
-        self.file_tree_column.hidden = !self.file_tree_column.hidden;
+    pub fn toggle_navigator(&mut self, cx: &mut Context<Self>) {
+        self.navigator_column.hidden = !self.navigator_column.hidden;
         cx.notify();
     }
 
-    pub fn resize_file_tree(&mut self, width: FileTreeWidth, cx: &mut Context<Self>) {
-        if self.file_tree_column.width != width {
-            self.file_tree_column.width = width;
+    pub fn resize_navigator(&mut self, width: NavigatorWidth, cx: &mut Context<Self>) {
+        if self.navigator_column.width != width {
+            self.navigator_column.width = width;
             cx.notify();
         }
     }
@@ -503,12 +514,9 @@ impl QueueWindow {
                         .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
                 }
             }
-            DraftAnchor::Block(_) => {
-                if let Some(shown) = self.shown_doc()
-                    && let Some(row) =
-                        markdown::row_of_annotation(&shown.annotated().doc, draft, annotation)
-                {
-                    shown.scroll().scroll_to_item(row);
+            DraftAnchor::Block(anchor) => {
+                if let Some(shown) = self.shown_doc() {
+                    shown.comment_margin().reveal(anchor.block());
                 }
             }
         }
@@ -737,7 +745,7 @@ impl Render for QueueWindow {
             &self.open_session,
             self.link.read(cx).connection(),
             open_decision.as_ref(),
-            self.file_tree_column,
+            self.navigator_column,
             cx,
         );
         let theme = cx.theme();

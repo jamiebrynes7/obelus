@@ -1,9 +1,10 @@
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement,
-    Pixels, Role, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div, prelude::*, px,
-    transparent_black,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role,
+    SharedString, Styled, TestSupportExt, div, prelude::*, px, relative, transparent_black,
 };
 use obelus_protocol::Annotation;
 
@@ -13,50 +14,49 @@ use crate::ui::annotation::{AnnotationDraft, BlockAnchor, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
+use crate::ui::doc_rows::DocRows;
+use crate::ui::navigator::NavigatorColumn;
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::shown_doc::ShownDoc;
+use crate::ui::table_of_contents::table_of_contents;
 
 pub const READING_WIDTH: Pixels = px(720.);
+const MARGIN_GAP: Pixels = px(48.);
+const MARGIN_SHARE: f32 = 0.35;
+const NARROWEST_MARGIN: Pixels = px(200.);
+const WIDEST_MARGIN: Pixels = px(300.);
 const OUTLINE_OUTSET: Pixels = px(4.);
+const COMMENTED_MARK_INSET: Pixels = px(8.);
+const LOCATED_FRAME_INSET: Pixels = px(5.);
 const BLOCK_GROUP: &str = "doc-block";
 
-fn scroll_line_into_view(scroll: &ScrollHandle, line: Bounds<Pixels>, window: &mut Window) {
-    let viewport = scroll.bounds();
-    if line.top() >= viewport.top() && line.bottom() <= viewport.bottom() {
-        return;
-    }
-    let mut offset = scroll.offset();
-    offset.y += viewport.center().y - line.center().y;
-    scroll.set_offset(offset);
-    window.refresh();
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum DocRow<Card> {
-    Block(usize),
-    Card(Card),
+struct CommentsByBlock<Card> {
+    on_block: Vec<Vec<Card>>,
+    unplaced: Vec<Card>,
 }
 
-fn doc_rows<Card>(
-    doc: &MarkdownDoc,
-    cards: impl IntoIterator<Item = (Option<usize>, Card)>,
-) -> Vec<DocRow<Card>> {
-    let mut beneath: Vec<Vec<Card>> = doc.blocks().iter().map(|_| Vec::new()).collect();
-    let mut unplaced = Vec::new();
-    for (block, card) in cards {
-        match block.and_then(|block| beneath.get_mut(block)) {
-            Some(placed) => placed.push(card),
-            None => unplaced.push(card),
+impl<Card> CommentsByBlock<Card> {
+    fn of(doc: &MarkdownDoc, cards: impl IntoIterator<Item = (Option<usize>, Card)>) -> Self {
+        let mut on_block: Vec<Vec<Card>> = doc.blocks().iter().map(|_| Vec::new()).collect();
+        let mut unplaced = Vec::new();
+        for (block, card) in cards {
+            match block.and_then(|block| on_block.get_mut(block)) {
+                Some(placed) => placed.push(card),
+                None => unplaced.push(card),
+            }
         }
+        Self { on_block, unplaced }
     }
-    beneath
-        .into_iter()
-        .enumerate()
-        .flat_map(|(block, cards)| {
-            std::iter::once(DocRow::Block(block)).chain(cards.into_iter().map(DocRow::Card))
-        })
-        .chain(unplaced.into_iter().map(DocRow::Card))
-        .collect()
+
+    fn commented_blocks(&self) -> Vec<usize> {
+        self.on_block
+            .iter()
+            .enumerate()
+            .filter(|(_, cards)| !cards.is_empty())
+            .map(|(block, _)| block)
+            .collect()
+    }
 }
 
 fn drafted_cards(draft: &DecisionDraft) -> impl Iterator<Item = (Option<usize>, &AnnotationDraft)> {
@@ -66,23 +66,14 @@ fn drafted_cards(draft: &DecisionDraft) -> impl Iterator<Item = (Option<usize>, 
     })
 }
 
-pub fn row_of_annotation(
-    doc: &MarkdownDoc,
-    draft: &DecisionDraft,
-    annotation: &ElementId,
-) -> Option<usize> {
-    doc_rows(doc, drafted_cards(draft))
-        .iter()
-        .position(|row| matches!(row, DocRow::Card(card) if card.id == *annotation))
-}
-
-pub fn markdown_doc(
+pub fn annotate_view(
     shown: &ShownDoc,
     decision: Option<&OpenDecision>,
+    navigator_column: NavigatorColumn,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let doc = &shown.annotated().doc;
-    let (rows, commentable, commenting) = match decision {
+    let (comments, commentable, commenting) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
             let commenting = blocks_with_unsaved_comments(draft);
@@ -94,44 +85,158 @@ pub fn markdown_doc(
                     .into_any_element();
                 (block, card)
             });
-            (doc_rows(doc, cards), editable, commenting)
+            (CommentsByBlock::of(doc, cards), editable, commenting)
         }
         Some(OpenDecision::Decided(decision)) => {
             let cards = recorded_cards(shown.annotated(), &decision.ruling.annotations, cx);
-            (doc_rows(doc, cards), false, Vec::new())
+            (CommentsByBlock::of(doc, cards), false, Vec::new())
         }
-        None => (doc_rows(doc, []), false, Vec::new()),
+        None => (CommentsByBlock::of(doc, []), false, Vec::new()),
     };
+    let commented = comments.commented_blocks();
+    let contents = table_of_contents(
+        shown,
+        navigator_column,
+        |block| commented.contains(&block),
+        cx,
+    );
+    let block_count = doc.blocks().len();
+    shown.comment_margin().forget_all_but(&commented);
+    let placements = shown
+        .comment_margin()
+        .placements(&shown.rows(), block_count, &commented);
+    let blocks = comments
+        .on_block
+        .into_iter()
+        .enumerate()
+        .map(|(index, cards)| {
+            let state = match (commentable, commenting.contains(&index)) {
+                (false, _) => BlockState::ReadOnly,
+                (true, false) => BlockState::Commentable,
+                (true, true) => BlockState::Commenting,
+            };
+            let commented = !cards.is_empty();
+            let group = commented.then(|| {
+                let nudge = placements.nudges.get(&index).copied().unwrap_or_default();
+                margin_group(index, cards, nudge, block_count, shown, cx)
+            });
+            let previous = index
+                .checked_sub(1)
+                .map(|previous| doc.blocks()[previous].kind);
+            doc_row(markdown_block(shown, index, state, commented, cx), group).map(|row| {
+                match space_before(previous, doc.blocks()[index].kind) {
+                    Spacing::None => row,
+                    Spacing::WithinList => row.mt_1(),
+                    Spacing::BetweenBlocks => row.mt_3(),
+                }
+            })
+        });
+    let unplaced = (!comments.unplaced.is_empty()).then(|| {
+        doc_row(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(
+                    comments
+                        .unplaced
+                        .into_iter()
+                        .map(|card| comment_card(card, cx)),
+                )
+                .into_any_element(),
+            None,
+        )
+        .mt_6()
+    });
+    let overhang = (placements.overhang > px(0.)).then(|| div().flex_none().h(placements.overhang));
+    let document = DocRows::fill(
+        div()
+            .id("markdown-doc")
+            .role(Role::Document)
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(shown.scroll())
+            .flex()
+            .flex_col()
+            .p_6(),
+        blocks,
+        overhang
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .chain(unplaced.map(IntoElement::into_any_element)),
+    );
     div()
-        .id("markdown-doc")
-        .role(Role::Document)
-        .test_support()
         .size_full()
-        .overflow_y_scroll()
-        .track_scroll(shown.scroll())
         .flex()
-        .flex_col()
-        .p_6()
-        .children(rows.into_iter().map(|row| match row {
-            DocRow::Block(index) => {
-                let state = match (commentable, commenting.contains(&index)) {
-                    (false, _) => BlockState::ReadOnly,
-                    (true, false) => BlockState::Commentable,
-                    (true, true) => BlockState::Commenting,
-                };
-                markdown_block(shown, index, state, cx)
-            }
-            DocRow::Card(card) => comment_beneath_block(card, cx),
-        }))
+        .child(contents)
+        .child(div().flex_1().min_w_0().h_full().child(document))
         .into_any_element()
 }
 
-fn comment_beneath_block(card: AnyElement, cx: &App) -> AnyElement {
+fn doc_row(text: AnyElement, margin_group: Option<AnyElement>) -> Div {
     div()
         .flex_none()
-        .max_w(READING_WIDTH)
-        .mt_2()
-        .ml_4()
+        .w_full()
+        .flex()
+        .justify_center()
+        .gap(MARGIN_GAP)
+        .child(div().flex_1().min_w_0().max_w(READING_WIDTH).child(text))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .w(relative(MARGIN_SHARE))
+                .min_w(NARROWEST_MARGIN)
+                .max_w(WIDEST_MARGIN)
+                .children(margin_group),
+        )
+}
+
+fn margin_group(
+    block: usize,
+    cards: Vec<AnyElement>,
+    nudge: Pixels,
+    block_count: usize,
+    shown: &ShownDoc,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let comment_margin = shown.comment_margin().clone();
+    let located = comment_margin.is_located(block);
+    let rows = shown.rows();
+    div()
+        .absolute()
+        .top(nudge - LOCATED_FRAME_INSET)
+        .left(-LOCATED_FRAME_INSET)
+        .right(-LOCATED_FRAME_INSET)
+        .on_children_prepainted(move |bounds, window, _| {
+            if let Some(group) = bounds.first() {
+                comment_margin.measured(block, *group, &rows, block_count, window);
+            }
+        })
+        .child(
+            div()
+                .id(("comments-on-block", block))
+                .test_support()
+                .when(located, |group| group.aria_label("Located"))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p(LOCATED_FRAME_INSET - px(1.))
+                .rounded_md()
+                .border_1()
+                .border_color(transparent_black())
+                .when(located, |group| {
+                    group.border_color(theme.info).bg(theme.info.opacity(0.08))
+                })
+                .children(cards.into_iter().map(|card| comment_card(card, cx))),
+        )
+        .into_any_element()
+}
+
+fn comment_card(card: AnyElement, cx: &App) -> AnyElement {
+    div()
         .pl_3()
         .border_l_2()
         .border_color(cx.theme().info)
@@ -182,14 +287,11 @@ fn markdown_block(
     shown: &ShownDoc,
     index: usize,
     state: BlockState,
+    commented: bool,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let doc = &shown.annotated().doc;
-    let block = &doc.blocks()[index];
-    let previous = index
-        .checked_sub(1)
-        .map(|previous| doc.blocks()[previous].kind);
+    let block = &shown.annotated().doc.blocks()[index];
     let state = if block.kind.takes_comments() {
         state
     } else {
@@ -202,14 +304,8 @@ fn markdown_block(
         .aria_label(SharedString::from(block.accessible_name.clone()))
         .group(BLOCK_GROUP)
         .relative()
-        .flex_none()
-        .max_w(READING_WIDTH)
-        .map(|block_div| match space_before(previous, block.kind) {
-            Spacing::None => block_div,
-            Spacing::WithinList => block_div.mt_1(),
-            Spacing::BetweenBlocks => block_div.mt_3(),
-        })
-        .when(is_section_heading(block.kind), |heading| {
+        .w_full()
+        .when(is_ruled_heading(block.kind), |heading| {
             heading.pb_1().border_b_1().border_color(theme.border)
         })
         .when(state != BlockState::ReadOnly, |block_div| {
@@ -220,10 +316,12 @@ fn markdown_block(
             ))
         })
         .children(shown.block_text(index).map(|text| {
-            let scroll = shown.scroll().clone();
-            TextView::new(text)
-                .on_reveal(move |line, window, _| scroll_line_into_view(&scroll, line, window))
+            let rows = shown.rows();
+            TextView::new(text).on_reveal(move |line, window, _| rows.bring_into_view(line, window))
         }))
+        .when(commented, |block_div| {
+            block_div.child(commented_mark(index, cx))
+        })
         .children(match state {
             BlockState::ReadOnly => None,
             BlockState::Commentable => Some(
@@ -246,6 +344,29 @@ fn markdown_block(
                     .into_any_element(),
             ),
         })
+        .into_any_element()
+}
+
+fn commented_mark(block: usize, cx: &Context<QueueWindow>) -> AnyElement {
+    div()
+        .id("commented-block")
+        .test_support()
+        .absolute()
+        .top_0()
+        .left_full()
+        .ml(COMMENTED_MARK_INSET)
+        .child(
+            Button::new("locate-comments")
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(IconName::MessageSquareText).text_color(cx.theme().info))
+                .tooltip("Locate comments")
+                .accessibility_label("Locate comments")
+                .on_click(cx.listener(move |queue_window, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    queue_window.toggle_located_comments(block, cx)
+                })),
+        )
         .into_any_element()
 }
 
@@ -274,7 +395,7 @@ fn space_before(previous: Option<BlockKind>, kind: BlockKind) -> Spacing {
     }
 }
 
-fn is_section_heading(kind: BlockKind) -> bool {
+fn is_ruled_heading(kind: BlockKind) -> bool {
     matches!(kind, BlockKind::Heading { depth: 1 | 2 })
 }
 
@@ -297,10 +418,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_card_follows_its_block_in_order_and_unplaced_ones_come_last() {
+    fn each_card_sits_beside_its_block_in_order_and_unplaced_ones_are_kept_apart() {
         let doc = MarkdownDoc::parse("# A\n\nB\n\nC\n");
 
-        let rows = doc_rows(
+        let comments = CommentsByBlock::of(
             &doc,
             [
                 (Some(1), "b1"),
@@ -311,17 +432,13 @@ mod tests {
         );
 
         assert_eq!(
-            rows,
-            [
-                DocRow::Block(0),
-                DocRow::Card("a"),
-                DocRow::Block(1),
-                DocRow::Card("b1"),
-                DocRow::Card("b2"),
-                DocRow::Block(2),
-                DocRow::Card("lost"),
-            ]
+            comments,
+            CommentsByBlock {
+                on_block: vec![vec!["a"], vec!["b1", "b2"], vec![]],
+                unplaced: vec!["lost"],
+            }
         );
+        assert_eq!(comments.commented_blocks(), [0, 1]);
     }
 
     #[test]
@@ -329,8 +446,11 @@ mod tests {
         let doc = MarkdownDoc::parse("A\n");
 
         assert_eq!(
-            doc_rows(&doc, [(Some(5), "far")]),
-            [DocRow::Block(0), DocRow::Card("far")]
+            CommentsByBlock::of(&doc, [(Some(5), "far")]),
+            CommentsByBlock {
+                on_block: vec![vec![]],
+                unplaced: vec!["far"],
+            }
         );
     }
 }

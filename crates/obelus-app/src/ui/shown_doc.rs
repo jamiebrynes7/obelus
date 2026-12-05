@@ -5,12 +5,15 @@ use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::{App, AppContext, Entity, ScrollHandle};
 
 use crate::content::AnnotatedDoc;
+use crate::ui::comment_margin::CommentMargin;
+use crate::ui::doc_rows::DocRows;
 use crate::ui::find_query::FindQuery;
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
 
 pub struct ShownDoc {
     annotated: AnnotatedDoc,
     scroll: ScrollHandle,
+    comment_margin: CommentMargin,
     block_texts: Vec<Entity<TextViewState>>,
     matches: Matches<DocMatch>,
 }
@@ -26,6 +29,7 @@ impl ShownDoc {
         Self {
             annotated,
             scroll: ScrollHandle::new(),
+            comment_margin: CommentMargin::default(),
             block_texts,
             matches: Matches::default(),
         }
@@ -37,6 +41,14 @@ impl ShownDoc {
 
     pub fn scroll(&self) -> &ScrollHandle {
         &self.scroll
+    }
+
+    pub fn rows(&self) -> DocRows {
+        DocRows::leading_blocks_of(&self.scroll)
+    }
+
+    pub fn comment_margin(&self) -> &CommentMargin {
+        &self.comment_margin
     }
 
     pub fn block_text(&self, block: usize) -> Option<&Entity<TextViewState>> {

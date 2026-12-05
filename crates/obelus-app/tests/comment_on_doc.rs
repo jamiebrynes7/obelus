@@ -2,7 +2,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, ScrollDelta, TestAppContext, Window, point, px,
 };
@@ -220,7 +220,7 @@ fn comments_added_edited_and_removed_on_blocks_reach_the_decision_as_last_left(
 }
 
 #[gpui_kit::test]
-fn a_comment_opens_beneath_the_block_clicked(cx: &mut TestAppContext) {
+fn a_comment_opens_in_the_margin_beside_the_block_clicked(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
 
@@ -229,9 +229,125 @@ fn a_comment_opens_beneath_the_block_clicked(cx: &mut TestAppContext) {
     act(cx, window, |window, _| {
         let item = window.find(("block", SECOND_LIST_ITEM)).bounds();
         let comment = window.find(("annotation", 0usize)).bounds();
-        let next = window.find(("block", CODE)).bounds();
-        assert!(item.bottom() <= comment.top() && comment.bottom() <= next.top());
+        assert!(item.right() < comment.left());
+        assert_eq!(item.top(), comment.top());
     });
+}
+
+#[gpui_kit::test]
+fn comments_on_adjacent_blocks_stack_in_the_margin_without_moving_the_doc(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    let block_tops = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            (0..7usize)
+                .map(|block| window.find(("block", block)).bounds().top())
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let uncommented = block_tops(cx);
+
+    comment_on(
+        cx,
+        window,
+        SECOND_LIST_ITEM - 1,
+        0,
+        "a comment long enough to wrap onto several lines of the margin",
+    );
+    open_comment_on(cx, window, SECOND_LIST_ITEM, 1);
+
+    wait_until(
+        cx,
+        window,
+        "the second comment sits below the first",
+        |window, _| {
+            let first = window.find(("annotation", 0usize)).bounds();
+            let second = window.find(("annotation", 1usize)).bounds();
+            first.bottom() <= second.top()
+        },
+    );
+    assert_eq!(block_tops(cx), uncommented);
+}
+
+fn located_comment_groups(window: &Window) -> Vec<String> {
+    window
+        .find_all_by_label("Located")
+        .iter()
+        .filter_map(|group| match group.path().last() {
+            Some(ElementId::NamedInteger(name, block)) => Some(format!("{name} {block}")),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_comment_icon_beside_a_block_locates_its_comments_until_clicked_again(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    comment_on(cx, window, PARAGRAPH, 0, "say why");
+    comment_on(cx, window, CODE, 1, "pin it");
+    let click_icon_of = |cx: &mut TestAppContext, block: usize| {
+        act(cx, window, |window, cx| {
+            window.within(("block", block)).click("locate-comments", cx)
+        });
+    };
+
+    click_icon_of(cx, CODE);
+    wait_until(
+        cx,
+        window,
+        "the code block's comments are located",
+        |window, _| located_comment_groups(window) == ["comments-on-block 4"],
+    );
+    click_icon_of(cx, PARAGRAPH);
+    wait_until(
+        cx,
+        window,
+        "the paragraph's comments are located instead",
+        |window, _| located_comment_groups(window) == ["comments-on-block 1"],
+    );
+    click_icon_of(cx, PARAGRAPH);
+    wait_until(cx, window, "no comments are located", |window, _| {
+        located_comment_groups(window).is_empty()
+    });
+    act(cx, window, |window, _| {
+        assert_eq!(comment_box_count(window), 0)
+    });
+}
+
+fn commented_blocks(window: &Window) -> Vec<usize> {
+    (0..7)
+        .filter(|block| {
+            window.find_all("commented-block").iter().any(|commented| {
+                commented
+                    .path()
+                    .contains(&ElementId::from(("block", *block)))
+            })
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_block_is_marked_as_commented_while_it_carries_a_comment(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+
+    comment_on(cx, window, PARAGRAPH, 0, "say why");
+    open_comment_on(cx, window, CODE, 1);
+    act(cx, window, |window, _| {
+        assert_eq!(commented_blocks(window), [PARAGRAPH, CODE])
+    });
+
+    click_in_comment(cx, window, 0, "remove-annotation");
+    wait_until(
+        cx,
+        window,
+        "only the block with a comment is marked",
+        |window, _| commented_blocks(window) == [CODE],
+    );
 }
 
 fn commenting_blocks(window: &Window) -> Vec<usize> {

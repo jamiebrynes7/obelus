@@ -83,34 +83,24 @@ pub fn finished_annotation(
         .border_1()
         .border_color(theme.border)
         .bg(theme.muted)
-        .map(|card| match location {
-            Some(location) => card
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_x_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child(location),
-                        )
-                        .children(actions),
-                )
-                .child(div().text_sm().child(comment)),
-            None => card.child(
+        .when(location.is_some() || actions.is_some(), |card| {
+            card.child(
                 div()
                     .flex()
-                    .items_start()
+                    .flex_wrap()
+                    .items_center()
                     .justify_between()
                     .gap_x_2()
-                    .child(div().min_w_0().text_sm().child(comment))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .children(location),
+                    )
                     .children(actions),
-            ),
+            )
         })
+        .child(div().text_sm().child(comment))
         .into_any_element()
 }
