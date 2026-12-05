@@ -72,9 +72,15 @@ pub fn review_description(
                         .flex_col()
                         .child(
                             div()
+                                .id("review-description-header")
+                                .test_support()
                                 .h_6()
                                 .flex()
                                 .items_center()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.toggle_review_description(cx);
+                                }))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.muted_foreground)

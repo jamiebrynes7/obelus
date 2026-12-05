@@ -184,3 +184,51 @@ fn a_decided_review_still_shows_its_description(cx: &mut TestAppContext) {
         shown_description(window).as_deref() == Some(DESCRIPTION)
     });
 }
+
+#[gpui_kit::test]
+fn clicking_the_description_header_collapses_and_expands_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon, "Described", Some(DESCRIPTION));
+    let window = start_app(&daemon, cx);
+    open(cx, window, "Described", &id);
+    wait_until(cx, window, "the description is shown", |window, _| {
+        shown_description(window).as_deref() == Some(DESCRIPTION)
+    });
+
+    act(cx, window, |window, cx| {
+        window.click("review-description-header", cx);
+    });
+    wait_until(cx, window, "the description is collapsed", |window, _| {
+        shown_description(window).is_none()
+            && window.try_find_by_label("Show description").is_some()
+    });
+
+    act(cx, window, |window, cx| {
+        window.click("review-description-header", cx);
+    });
+    wait_until(cx, window, "the description is shown again", |window, _| {
+        shown_description(window).as_deref() == Some(DESCRIPTION)
+            && window.try_find_by_label("Hide description").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_the_description_text_leaves_it_shown(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file(&daemon, "Described", Some(DESCRIPTION));
+    let window = start_app(&daemon, cx);
+    open(cx, window, "Described", &id);
+    wait_until(cx, window, "the description is shown", |window, _| {
+        shown_description(window).as_deref() == Some(DESCRIPTION)
+    });
+
+    act(cx, window, |window, cx| {
+        window.click("review-description-text", cx);
+    });
+    cx.run_until_parked();
+
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shown_description(window).as_deref(), Some(DESCRIPTION));
+    });
+}
