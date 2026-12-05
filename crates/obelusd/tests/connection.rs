@@ -305,11 +305,11 @@ fn subscribe_answers_with_the_current_sessions_then_streams_new_ones() {
     let mut subscriber = connect(&daemon);
     subscriber.handshake();
 
-    let snapshot = subscribed_sessions(subscriber.request(&Request::Subscribe));
+    let current = subscribed_sessions(subscriber.request(&Request::Subscribe));
     let filed_later = filer.file("Later");
     let event: Event = subscriber.receive();
 
-    assert_eq!(snapshot, [existing]);
+    assert_eq!(current, [existing]);
     let Event::Created { session } = event else {
         panic!("expected created, got {event:?}");
     };
@@ -347,7 +347,7 @@ fn every_subscriber_receives_each_created_session() {
 }
 
 #[test]
-fn a_decision_streams_to_subscribers_and_marks_the_session_decided_in_later_snapshots() {
+fn a_decision_streams_to_subscribers_and_marks_the_session_decided_in_later_subscriptions() {
     let daemon = TestDaemon::start();
     let mut filer = connect(&daemon);
     filer.handshake();
