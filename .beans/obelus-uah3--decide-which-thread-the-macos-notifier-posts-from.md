@@ -5,7 +5,9 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-11-30T23:42:19Z
-updated_at: 2026-11-30T23:42:19Z
+updated_at: 2026-12-05T13:14:53Z
+blocked_by:
+    - obelus-0s34
 ---
 
 Follow-up from obelus-zzk8.
