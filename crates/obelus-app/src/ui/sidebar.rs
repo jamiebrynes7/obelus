@@ -18,6 +18,9 @@ use crate::ui::session_labels::{age, kind_and_size};
 use crate::ui::verdict::{verdict_color, verdict_label};
 use crate::ui::{QueueWindow, notice, status};
 
+pub(crate) const SIDEBAR_ID: &str = "sidebar";
+pub(crate) const GROUP_ID_PREFIX: &str = "group:";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SidebarWidth(Pixels);
 
@@ -66,7 +69,7 @@ pub fn sidebar(
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let frame = div()
-        .id("sidebar")
+        .id(SIDEBAR_ID)
         .relative()
         .w(width.pixels())
         .min_w(SidebarWidth::NARROWEST.pixels())
@@ -160,7 +163,7 @@ fn session_group(
 ) -> impl IntoElement + use<> {
     let path = SharedString::from(group.group.display().to_string());
     div()
-        .id(SharedString::from(format!("group:{path}")))
+        .id(SharedString::from(format!("{GROUP_ID_PREFIX}{path}")))
         .role(Role::List)
         .test_support()
         .aria_label(path.clone())

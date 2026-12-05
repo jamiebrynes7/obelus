@@ -1,5 +1,6 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, MouseButton, Role};
+use gpui_kit::{ElementId, MouseButton};
+use obelus_app::test_support::listed_titles;
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -46,7 +47,7 @@ fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
         description: None,
     })?;
     harness.wait_until("the session is listed", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 1
+        listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);

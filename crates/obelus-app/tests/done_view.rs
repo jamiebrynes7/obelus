@@ -1,13 +1,10 @@
-mod listed_sessions;
-
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use listed_sessions::listed_titles;
-use obelus_app::test_support::choose_verdict;
+use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};

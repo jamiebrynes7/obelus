@@ -9,6 +9,8 @@ mod file_filter;
 mod file_tree;
 mod file_tree_items;
 mod line_number_selection;
+#[cfg(feature = "test-support")]
+pub(crate) mod listed_sessions;
 mod markdown;
 mod marker_selection;
 mod notice;

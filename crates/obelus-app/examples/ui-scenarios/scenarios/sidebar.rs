@@ -1,5 +1,5 @@
-use gpui_kit::Role;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::TestWindowExt;
+use obelus_app::test_support::{listed_pending_groups, listed_titles};
 use obelus_protocol::test_support::{annotate_session, review_session};
 use obelus_protocol::{Ruling, Verdict};
 
@@ -30,17 +30,14 @@ fn queue_across_groups(harness: &mut Harness) -> anyhow::Result<()> {
     harness.file(review_session("Rename the queue module", "/repos/alpha"))?;
     harness.wait_until(
         "the filed sessions are listed in two groups",
-        |window, _| {
-            window.find_all_by_role(Role::List).len() == 2
-                && window.find_all_by_role(Role::ListItem).len() == 3
-        },
+        |window, _| listed_pending_groups(window).len() == 2 && listed_titles(window).len() == 3,
     )
 }
 
 fn done_offered(harness: &mut Harness) -> anyhow::Result<()> {
     file_decided_sessions(harness)?;
     harness.wait_until("Done is offered below the queue", |window, _| {
-        window.try_find("show-done").is_some() && window.find_all_by_role(Role::ListItem).len() == 1
+        window.try_find("show-done").is_some() && listed_titles(window).len() == 1
     })
 }
 
@@ -51,7 +48,7 @@ fn done_view(harness: &mut Harness) -> anyhow::Result<()> {
     })?;
     harness.update_window(|window, cx| window.click("show-done", cx))?;
     harness.wait_until("Done lists the decided sessions", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 3
+        listed_titles(window).len() == 3
     })
 }
 

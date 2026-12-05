@@ -1,5 +1,3 @@
-mod listed_sessions;
-
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -7,7 +5,7 @@ use gpui_kit::base::test_support;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use listed_sessions::listed_titles;
+use obelus_app::test_support::{listed_pending_groups, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
@@ -129,6 +127,34 @@ fn selecting_an_annotate_session_renders_each_block_of_its_doc(cx: &mut TestAppC
                 block(Role::Blockquote, "Nothing ships on a Friday."),
             ]
         );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_doc_s_list_items_are_not_listed_as_sessions(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
+    let window = start_app(&daemon, cx);
+    wait_until(cx, window, "the session is listed", |window, _| {
+        listed_titles(window) == ["Release plan"]
+    });
+
+    click(cx, window, &id);
+
+    wait_until(
+        cx,
+        window,
+        "the doc's list items are rendered",
+        |window, _| {
+            rendered_blocks(window)
+                .iter()
+                .any(|(role, _)| *role == Role::ListItem)
+        },
+    );
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(listed_titles(window), ["Release plan"]);
+        assert_eq!(listed_pending_groups(window).len(), 1);
     })
     .unwrap();
 }

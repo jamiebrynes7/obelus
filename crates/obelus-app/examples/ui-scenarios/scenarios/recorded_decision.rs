@@ -1,5 +1,6 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role};
+use obelus_app::test_support::listed_titles;
 use obelus_protocol::test_support::{annotate_filing, file_lines, review_filing};
 use obelus_protocol::{Anchor, Annotation, DiffLines, NewSession, Ruling, SessionId, Verdict};
 
@@ -151,7 +152,7 @@ fn open_from_done(harness: &mut Harness, id: &SessionId) -> anyhow::Result<()> {
     })?;
     harness.update_window(|window, cx| window.click("show-done", cx))?;
     harness.wait_until("Done lists the decided session", |window, _| {
-        window.find_all_by_role(Role::ListItem).len() == 1
+        listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);

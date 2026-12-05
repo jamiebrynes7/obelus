@@ -3,9 +3,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use obelus_app::test_support::choose_verdict;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{SessionId, Verdict};
@@ -79,7 +79,7 @@ impl Reviewer<'_> {
         let mut listed = 0;
         self.act(|window, cx| {
             window.render_frame(cx);
-            listed = window.find_all_by_role(Role::ListItem).len();
+            listed = listed_titles(window).len();
         });
         listed
     }
