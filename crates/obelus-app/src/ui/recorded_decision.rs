@@ -3,18 +3,16 @@ use gpui_kit::{
     AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
 };
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use obelus_protocol::Decision;
 
+use crate::ui::session_labels::relative_day;
 use crate::ui::verdict::{verdict_color, verdict_label};
 
 pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
     let verdict = decision.ruling.verdict;
-    let decided_at = decision
-        .decided_at
-        .to_zoned_datetime(TimeZone::system())
-        .strftime("%-d %b %Y, %H:%M")
-        .to_string();
+    let decided_at = relative_day(decision.decided_at, Timestamp::now(), &TimeZone::system());
     div()
         .id("recorded-decision")
         .role(Role::Status)
@@ -34,7 +32,7 @@ pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
             div()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!("Decided {decided_at}")),
+                .child(decided_at),
         )
         .into_any_element()
 }

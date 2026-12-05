@@ -30,7 +30,7 @@ use crate::ui::{content, markdown, sidebar};
 
 pub const QUEUE_WINDOW_CONTEXT: &str = "QueueWindow";
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
-const SIDEBAR_AGE_REFRESH: Duration = Duration::from_secs(60);
+const RELATIVE_LABEL_REFRESH: Duration = Duration::from_secs(60);
 
 pub struct QueueWindow {
     focus_handle: FocusHandle,
@@ -50,7 +50,7 @@ pub struct QueueWindow {
     find_bar: Option<FindBar>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
-    _rerender_as_sidebar_ages_pass: Task<()>,
+    _rerender_as_time_passes: Task<()>,
     _keeps_focus_within_the_window: Subscription,
 }
 
@@ -79,9 +79,9 @@ impl QueueWindow {
             this.close_open_session_once_pruned(cx);
             cx.notify();
         });
-        let rerender_as_sidebar_ages_pass = cx.spawn(async move |this, cx| {
+        let rerender_as_time_passes = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(SIDEBAR_AGE_REFRESH).await;
+                cx.background_executor().timer(RELATIVE_LABEL_REFRESH).await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
                     return;
                 }
@@ -107,7 +107,7 @@ impl QueueWindow {
             find_bar: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
-            _rerender_as_sidebar_ages_pass: rerender_as_sidebar_ages_pass,
+            _rerender_as_time_passes: rerender_as_time_passes,
             _keeps_focus_within_the_window: keeps_focus_within_the_window,
         }
     }
