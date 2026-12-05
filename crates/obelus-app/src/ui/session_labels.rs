@@ -4,6 +4,8 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use obelus_protocol::{DiffStat, SessionSummary, Subject};
 
+use crate::ui::line_counts::{CountedLabel, LineCounts};
+
 pub fn age(created_at: Timestamp, now: Timestamp) -> String {
     let elapsed = now.duration_since(created_at).max(SignedDuration::ZERO);
     let minutes = elapsed.as_mins();
@@ -31,13 +33,16 @@ pub fn relative_day(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
     }
 }
 
-pub fn kind_and_size(session: &SessionSummary) -> String {
+pub fn kind_and_size(session: &SessionSummary) -> CountedLabel {
     let kind = kind_label(&session.metadata.filing.subject);
     match &session.metadata.filing.subject {
-        Subject::Annotate { path } => format!("{kind} · {}", file_name(path)),
+        Subject::Annotate { path } => CountedLabel::plain(format!("{kind} · {}", file_name(path))),
         Subject::Review => match session.diff_stat {
-            Some(stat) => format!("{kind} · {}", diff_stat_label(stat)),
-            None => kind.to_owned(),
+            Some(stat) => CountedLabel::ending_in(
+                format!("{kind} · {} · ", file_count(stat)),
+                LineCounts::of_stat(stat),
+            ),
+            None => CountedLabel::plain(kind.to_owned()),
         },
     }
 }
@@ -70,12 +75,11 @@ fn file_name(path: &Path) -> String {
         .into_owned()
 }
 
-fn diff_stat_label(stat: DiffStat) -> String {
-    let files = match stat.files {
+fn file_count(stat: DiffStat) -> String {
+    match stat.files {
         1 => "1 file".to_owned(),
         files => format!("{files} files"),
-    };
-    format!("{files} · +{} −{}", stat.additions, stat.deletions)
+    }
 }
 
 #[cfg(test)]
@@ -201,7 +205,7 @@ mod tests {
             annotate_filing("Spec", "/repos/alpha"),
         );
 
-        assert_eq!(kind_and_size(&session), "Annotate · doc.md");
+        assert_eq!(kind_and_size(&session).text(), "Annotate · doc.md");
     }
 
     #[test]
@@ -217,7 +221,7 @@ mod tests {
             deletions: 4,
         });
 
-        assert_eq!(kind_and_size(&session), "Review · 3 files · +12 −4");
+        assert_eq!(kind_and_size(&session).text(), "Review · 3 files · +12 −4");
     }
 
     #[test]
@@ -228,7 +232,7 @@ mod tests {
             review_filing("Diff", "/repos/alpha"),
         );
 
-        assert_eq!(kind_and_size(&session), "Review · 1 file · +1 −1");
+        assert_eq!(kind_and_size(&session).text(), "Review · 1 file · +1 −1");
     }
 
     #[test]
@@ -240,6 +244,6 @@ mod tests {
         );
         session.diff_stat = None;
 
-        assert_eq!(kind_and_size(&session), "Review");
+        assert_eq!(kind_and_size(&session).text(), "Review");
     }
 }

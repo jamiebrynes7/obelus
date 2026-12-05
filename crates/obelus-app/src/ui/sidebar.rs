@@ -294,7 +294,7 @@ fn pending_row(
         .text_xs()
         .text_color(muted)
         .truncate()
-        .child(kind_and_size(session));
+        .child(kind_and_size(session).styled(cx.theme()));
     let age = div()
         .flex_none()
         .text_xs()

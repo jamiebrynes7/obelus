@@ -13,6 +13,7 @@ mod file_tree;
 mod file_tree_items;
 mod find_bar;
 mod find_query;
+mod line_counts;
 mod line_number_selection;
 mod markdown;
 mod marker_selection;
