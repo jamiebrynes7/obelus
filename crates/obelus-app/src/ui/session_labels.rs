@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use obelus_protocol::{DiffStat, SessionSummary, Subject};
 
@@ -11,6 +12,22 @@ pub fn age(created_at: Timestamp, now: Timestamp) -> String {
         1..60 => format!("{minutes}m"),
         60..1440 => format!("{}h", minutes / 60),
         _ => format!("{}d", minutes / 1440),
+    }
+}
+
+pub fn relative_day(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+    let zoned = at.to_zoned_datetime(zone.clone());
+    let today = now.to_zoned_datetime(zone.clone()).date();
+    let day = zoned.date();
+    let time = zoned.strftime("%H:%M");
+    if day == today {
+        format!("Today at {time}")
+    } else if today.yesterday().ok() == Some(day) {
+        format!("Yesterday at {time}")
+    } else if day.year() == today.year() {
+        format!("{} at {time}", zoned.strftime("%-d %b"))
+    } else {
+        zoned.strftime("%-d %b %Y").to_string()
     }
 }
 
@@ -78,6 +95,42 @@ mod tests {
         assert_eq!(
             age(at("2026-12-01T10:05:00Z"), at("2026-12-01T10:00:00Z")),
             "now"
+        );
+    }
+
+    fn relative_day_in(zone: &TimeZone, moment: &str, now: &str) -> String {
+        relative_day(at(moment), at(now), zone)
+    }
+
+    #[test]
+    fn a_moment_names_its_day_relative_to_now() {
+        let now = "2026-12-05T15:00:00Z";
+        for (moment, expected) in [
+            ("2026-12-05T00:00:00Z", "Today at 00:00"),
+            ("2026-12-05T14:32:00Z", "Today at 14:32"),
+            ("2026-12-04T23:59:00Z", "Yesterday at 23:59"),
+            ("2026-12-04T00:00:00Z", "Yesterday at 00:00"),
+            ("2026-12-03T09:05:00Z", "3 Dec at 09:05"),
+            ("2026-01-01T00:00:00Z", "1 Jan at 00:00"),
+            ("2025-12-31T23:59:00Z", "31 Dec 2025"),
+            ("2026-12-06T09:00:00Z", "6 Dec at 09:00"),
+            ("2027-01-01T00:00:00Z", "1 Jan 2027"),
+        ] {
+            assert_eq!(
+                relative_day_in(&TimeZone::UTC, moment, now),
+                expected,
+                "{moment}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_moment_reads_its_day_in_the_given_time_zone() {
+        let tokyo = TimeZone::fixed(jiff::tz::offset(9));
+
+        assert_eq!(
+            relative_day_in(&tokyo, "2026-12-04T16:00:00Z", "2026-12-05T03:00:00Z"),
+            "Today at 01:00"
         );
     }
 
