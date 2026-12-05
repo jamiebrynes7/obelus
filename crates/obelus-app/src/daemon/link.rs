@@ -303,7 +303,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_dock_badge_follows_the_pending_count_through_snapshots_and_created_sessions(
+    fn the_dock_badge_follows_the_pending_count_through_subscriptions_and_created_sessions(
         cx: &mut TestAppContext,
     ) {
         let queue = cx.new(|_| SessionQueue::default());
