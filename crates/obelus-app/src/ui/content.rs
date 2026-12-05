@@ -27,8 +27,10 @@ pub fn content_pane(
     connection: &Connection,
     decision: Option<&OpenDecision>,
     navigator_column: NavigatorColumn,
+    find_bar: Option<AnyElement>,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
+    let column = div().flex_1().min_h_0().w_full().flex().flex_col();
     let pane = div()
         .id("content")
         .test_support()
@@ -36,24 +38,35 @@ pub fn content_pane(
         .min_h_0()
         .w_full();
     match open_session {
-        OpenSession::Nothing => pane.child(notice::centred_notice(
-            "no-open-session",
-            "Select a session to read it",
-            cx,
-        )),
+        OpenSession::Nothing => {
+            column
+                .children(find_bar)
+                .child(pane.child(notice::centred_notice(
+                    "no-open-session",
+                    "Select a session to read it",
+                    cx,
+                )))
+        }
         OpenSession::Loading { .. } => {
-            pane.overflow_y_scroll()
-                .child(notice::notice("loading-session", "Loading…", cx))
+            column
+                .children(find_bar)
+                .child(pane.overflow_y_scroll().child(notice::notice(
+                    "loading-session",
+                    "Loading…",
+                    cx,
+                )))
         }
         OpenSession::Unavailable {
             failure: LoadFailure::DaemonGone { .. },
             ..
         } if *connection != Connection::Connected => {
-            pane.overflow_y_scroll().child(notice::notice(
-                "session-waiting-for-obelusd",
-                "This session loads once obelusd is back",
-                cx,
-            ))
+            column
+                .children(find_bar)
+                .child(pane.overflow_y_scroll().child(notice::notice(
+                    "session-waiting-for-obelusd",
+                    "This session loads once obelusd is back",
+                    cx,
+                )))
         }
         OpenSession::Unavailable {
             failure:
@@ -61,24 +74,27 @@ pub fn content_pane(
                 | LoadFailure::Rejected { reason, .. }
                 | LoadFailure::Failed { reason },
             ..
-        } => pane.overflow_y_scroll().child(unavailable(reason, cx)),
+        } => column
+            .children(find_bar)
+            .child(pane.overflow_y_scroll().child(unavailable(reason, cx))),
         OpenSession::Showing {
             content: ShownContent::Annotate(doc),
             ..
-        } => pane.child(markdown::annotate_view(doc, decision, navigator_column, cx)),
+        } => column
+            .children(find_bar)
+            .child(pane.child(markdown::annotate_view(doc, decision, navigator_column, cx))),
         OpenSession::Showing {
             content: ShownContent::Review { description, patch },
             ..
-        } => pane.child(
-            div()
-                .size_full()
-                .flex()
+        } => column.child(
+            pane.flex()
                 .flex_col()
                 .children(
                     description
                         .as_ref()
                         .map(|description| review_description(description, cx)),
                 )
+                .children(find_bar)
                 .child(div().flex_1().min_h_0().w_full().child(shown_patch(
                     patch,
                     decision,

@@ -27,6 +27,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "decided-review-session-with-description",
         run: decided_review_session_with_description,
     },
+    Scenario {
+        name: "review-description-find",
+        run: review_description_find,
+    },
 ];
 
 fn described_review(harness: &Harness) -> anyhow::Result<SessionId> {
@@ -72,6 +76,19 @@ fn review_long_description(harness: &mut Harness) -> anyhow::Result<()> {
                 && window.try_find_by_label("Collapse src/socket.rs").is_some()
         },
     )
+}
+
+fn review_description_find(harness: &mut Harness) -> anyhow::Result<()> {
+    review_description(harness)?;
+    harness.update_window(|window, cx| {
+        window.press("cmd-f", cx);
+        window.input("bind", cx);
+    })?;
+    harness.wait_until("a bind in the diff is the current match", |window, _| {
+        window
+            .try_find("find-count")
+            .is_some_and(|count| count.label().is_some_and(|label| label.starts_with("1 of")))
+    })
 }
 
 fn review_description_collapsed(harness: &mut Harness) -> anyhow::Result<()> {
