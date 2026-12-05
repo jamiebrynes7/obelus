@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use obelus_client::ClientError;
 use obelus_protocol::{ErrorCode, Session, SessionId, Subject};
 
@@ -5,11 +7,17 @@ use crate::content::MarkdownDoc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionContent {
-    Annotate(MarkdownDoc),
+    Annotate(AnnotatedDoc),
     Review {
         patch: String,
         description: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnnotatedDoc {
+    pub path: PathBuf,
+    pub doc: MarkdownDoc,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -55,8 +63,11 @@ impl LoadFailure {
 
 impl SessionContent {
     pub fn of(session: &Session) -> Self {
-        match session.summary.metadata.filing.subject {
-            Subject::Annotate { .. } => Self::Annotate(MarkdownDoc::parse(&session.snapshot)),
+        match &session.summary.metadata.filing.subject {
+            Subject::Annotate { path } => Self::Annotate(AnnotatedDoc {
+                path: path.clone(),
+                doc: MarkdownDoc::parse(&session.snapshot),
+            }),
             Subject::Review => Self::Review {
                 patch: session.snapshot.clone(),
                 description: session.description.clone(),
@@ -138,7 +149,10 @@ mod tests {
     use super::*;
 
     fn doc(source: &str) -> SessionContent {
-        SessionContent::Annotate(MarkdownDoc::parse(source))
+        SessionContent::Annotate(AnnotatedDoc {
+            path: PathBuf::from("/repo/doc.md"),
+            doc: MarkdownDoc::parse(source),
+        })
     }
 
     fn showing(id: &str, source: &str) -> OpenSession<SessionContent> {

@@ -54,7 +54,7 @@ pub fn recorded_comment(decision: &Decision) -> Option<AnyElement> {
 
 pub fn recorded_annotation(
     id: impl Into<ElementId>,
-    location: SharedString,
+    location: Option<SharedString>,
     comment: &str,
     cx: &App,
 ) -> AnyElement {
@@ -63,7 +63,7 @@ pub fn recorded_annotation(
 
 pub fn finished_annotation(
     id: impl Into<ElementId>,
-    location: SharedString,
+    location: Option<SharedString>,
     comment: &str,
     actions: Option<AnyElement>,
     cx: &App,
@@ -83,22 +83,34 @@ pub fn finished_annotation(
         .border_1()
         .border_color(theme.border)
         .bg(theme.muted)
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_x_2()
+        .map(|card| match location {
+            Some(location) => card
                 .child(
                     div()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(location),
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_x_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(location),
+                        )
+                        .children(actions),
                 )
-                .children(actions),
-        )
-        .child(div().text_sm().child(comment))
+                .child(div().text_sm().child(comment)),
+            None => card.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap_x_2()
+                    .child(div().min_w_0().text_sm().child(comment))
+                    .children(actions),
+            ),
+        })
         .into_any_element()
 }

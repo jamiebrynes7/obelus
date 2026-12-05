@@ -12,15 +12,15 @@ use obelus_protocol::{SessionId, Verdict};
 use crate::content::{LoadFailure, OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::annotation::{AnnotationDraft, Cancelled, LineAnchor};
+use crate::ui::annotation::{AnnotationDraft, BlockAnchor, Cancelled, DraftAnchor};
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::{FileTreeColumn, FileTreeWidth};
 use crate::ui::session_header::{header_without_summary, session_header};
-use crate::ui::shown_content::{ParsedContent, ShownContent};
+use crate::ui::shown_content::{ParsedContent, ShownContent, ShownDoc};
 use crate::ui::sidebar::{SidebarView, SidebarWidth};
-use crate::ui::{content, sidebar};
+use crate::ui::{content, markdown, sidebar};
 
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
 const SIDEBAR_AGE_REFRESH: Duration = Duration::from_secs(60);
@@ -192,13 +192,22 @@ impl QueueWindow {
                 .filter(|review| review.state() == state)
                 .and_then(|review| review.follow_line_number_selection(event, cx));
             if let Some(anchor) = finished {
-                this.annotate(anchor, window, cx);
+                this.annotate(DraftAnchor::Diff(anchor), window, cx);
             }
         });
         self.annotating_selections_of = Some((state.entity_id(), subscription));
     }
 
-    fn annotate(&mut self, anchor: LineAnchor, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn annotate_block(&mut self, block: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let anchor = self
+            .shown_doc()
+            .and_then(|shown| BlockAnchor::of(block, &shown.annotated.doc, &shown.annotated.path));
+        if let Some(anchor) = anchor {
+            self.annotate(DraftAnchor::Block(anchor), window, cx);
+        }
+    }
+
+    fn annotate(&mut self, anchor: DraftAnchor, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
@@ -242,7 +251,14 @@ impl QueueWindow {
             .shown_diff_mut()
             .and_then(|review| review.finish_marker_selection(cx));
         if let Some(anchor) = finished {
-            self.annotate(anchor, window, cx);
+            self.annotate(DraftAnchor::Diff(anchor), window, cx);
+        }
+    }
+
+    fn shown_doc(&self) -> Option<&ShownDoc> {
+        match &self.open_session {
+            OpenSession::Showing { content, .. } => content.shown_doc(),
+            _ => None,
         }
     }
 
@@ -339,21 +355,35 @@ impl QueueWindow {
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
-        let Some(unsaved) = self.decision_drafts.get(&id).and_then(|decision| {
-            decision
-                .annotations()
-                .iter()
-                .find(|annotation_draft| annotation_draft.id == *annotation)
-        }) else {
+        let Some(draft) = self.decision_drafts.get(&id) else {
             return;
         };
-        let last_line = unsaved.anchor.last_line().clone();
+        let Some(unsaved) = draft
+            .annotations()
+            .iter()
+            .find(|annotation_draft| annotation_draft.id == *annotation)
+        else {
+            return;
+        };
         let comment = unsaved.comment.focus_handle(cx);
-        if let Some(review) = self.shown_diff_mut() {
-            review
-                .state()
-                .clone()
-                .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
+        match &unsaved.anchor {
+            DraftAnchor::Diff(lines) => {
+                let last_line = lines.last_line().clone();
+                if let Some(review) = self.shown_diff() {
+                    review
+                        .state()
+                        .clone()
+                        .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
+                }
+            }
+            DraftAnchor::Block(_) => {
+                if let Some(shown) = self.shown_doc()
+                    && let Some(row) =
+                        markdown::row_of_annotation(&shown.annotated.doc, draft, annotation)
+                {
+                    shown.scroll.scroll_to_item(row);
+                }
+            }
         }
         window.focus(&comment, cx);
         cx.notify();

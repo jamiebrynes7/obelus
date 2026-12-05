@@ -3,7 +3,7 @@ use gpui_kit::{App, AppContext, Context, ElementId, Entity, Window};
 use obelus_protocol::{Ruling, Verdict};
 
 use crate::ui::QueueWindow;
-use crate::ui::annotation::{AnnotationDraft, LineAnchor};
+use crate::ui::annotation::{AnnotationDraft, DraftAnchor};
 
 const COMMENT_ROWS: usize = 3;
 const ANNOTATION_ROWS: usize = 3;
@@ -94,7 +94,7 @@ impl DecisionDraft {
 
     pub fn annotate(
         &mut self,
-        anchor: LineAnchor,
+        anchor: DraftAnchor,
         window: &mut Window,
         cx: &mut Context<QueueWindow>,
     ) -> Option<&AnnotationDraft> {

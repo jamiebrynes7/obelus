@@ -133,7 +133,7 @@ fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
             verdict: Verdict::Approved,
             comment: None,
             annotations: vec![annotation(
-                Anchor::File(file_lines("/repos/alpha/release-plan.md", 3, 3)),
+                Anchor::File(file_lines("/repos/alpha/doc.md", 3, 3)),
                 "Say why the queue comes first.",
             )],
         },

@@ -1,6 +1,7 @@
 mod content;
 mod diff;
 mod file_tree;
+mod markdown;
 mod recorded_decision;
 mod review_description;
 mod session_header;
@@ -16,6 +17,7 @@ pub struct Scenario {
 const GROUPS: &[&[Scenario]] = &[
     sidebar::SCENARIOS,
     content::SCENARIOS,
+    markdown::SCENARIOS,
     session_header::SCENARIOS,
     recorded_decision::SCENARIOS,
     diff::SCENARIOS,

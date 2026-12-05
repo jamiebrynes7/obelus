@@ -1,0 +1,167 @@
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, ParentElement,
+    SharedString, Styled, TestSupportExt, Window, div, prelude::*,
+};
+
+use crate::ui::QueueWindow;
+use crate::ui::annotation::AnnotationDraft;
+use crate::ui::recorded_decision::finished_annotation;
+
+const COMMENT_LABEL: &str = "Comment";
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub struct AnnotationCard {
+    location: Option<SharedString>,
+    comment: Entity<TextareaState>,
+    is_saved: bool,
+    can_save: bool,
+    save: ClickHandler,
+    edit: ClickHandler,
+    cancel: ClickHandler,
+    remove: ClickHandler,
+}
+
+impl AnnotationCard {
+    pub fn of(
+        annotation: &AnnotationDraft,
+        location: Option<SharedString>,
+        cx: &Context<QueueWindow>,
+    ) -> Self {
+        Self {
+            location,
+            comment: annotation.comment.clone(),
+            is_saved: annotation.is_saved(),
+            can_save: annotation.can_save(cx),
+            save: annotation_listener(
+                annotation.id.clone(),
+                |queue_window, id, _, cx| queue_window.save_annotation(id, cx),
+                cx,
+            ),
+            edit: annotation_listener(annotation.id.clone(), QueueWindow::edit_annotation, cx),
+            cancel: annotation_listener(annotation.id.clone(), QueueWindow::cancel_annotation, cx),
+            remove: annotation_listener(
+                annotation.id.clone(),
+                |queue_window, id, _, cx| queue_window.remove_annotation(id, cx),
+                cx,
+            ),
+        }
+    }
+
+    pub fn render(&self, editable: bool, cx: &App) -> AnyElement {
+        if self.is_saved {
+            self.saved(editable, cx)
+        } else {
+            self.unsaved(editable, cx)
+        }
+    }
+
+    fn unsaved(&self, editable: bool, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let (save, cancel) = (self.save.clone(), self.cancel.clone());
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .children(
+                        self.location.clone().map(|location| {
+                            div().text_color(theme.muted_foreground).child(location)
+                        }),
+                    )
+                    .child(
+                        div()
+                            .id("unsaved-comment")
+                            .test_support()
+                            .aria_label("Unsaved")
+                            .px_1()
+                            .rounded_sm()
+                            .bg(theme.warning.opacity(0.25))
+                            .text_color(theme.foreground)
+                            .child("Unsaved"),
+                    ),
+            )
+            .child(
+                div().id("annotation-comment").test_support().child(
+                    Textarea::new(&self.comment)
+                        .aria_label(self.location.clone().unwrap_or(COMMENT_LABEL.into()))
+                        .disabled(!editable),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("cancel-annotation")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .disabled(!editable)
+                            .on_click(move |event, window, cx| cancel(event, window, cx)),
+                    )
+                    .child(
+                        Button::new("save-annotation")
+                            .label("Save")
+                            .primary()
+                            .small()
+                            .disabled(!editable || !self.can_save)
+                            .on_click(move |event, window, cx| save(event, window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn saved(&self, editable: bool, cx: &App) -> AnyElement {
+        let (edit, remove) = (self.edit.clone(), self.remove.clone());
+        let actions = div()
+            .flex()
+            .gap_1()
+            .child(
+                Button::new("edit-annotation")
+                    .label("Edit")
+                    .ghost()
+                    .xsmall()
+                    .disabled(!editable)
+                    .on_click(move |event, window, cx| edit(event, window, cx)),
+            )
+            .child(
+                Button::new("remove-annotation")
+                    .label("Remove")
+                    .ghost()
+                    .xsmall()
+                    .disabled(!editable)
+                    .on_click(move |event, window, cx| remove(event, window, cx)),
+            );
+        finished_annotation(
+            "saved-comment",
+            self.location.clone(),
+            self.comment.read(cx).value().as_ref(),
+            Some(actions.into_any_element()),
+            cx,
+        )
+    }
+}
+
+fn annotation_listener(
+    id: ElementId,
+    act: fn(&mut QueueWindow, &ElementId, &mut Window, &mut Context<QueueWindow>),
+    cx: &Context<QueueWindow>,
+) -> ClickHandler {
+    Rc::new(
+        cx.listener(move |queue_window, _: &ClickEvent, window, cx| {
+            act(queue_window, &id, window, cx)
+        }),
+    )
+}
