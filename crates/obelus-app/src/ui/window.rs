@@ -9,7 +9,7 @@ use gpui_kit::{
     InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled,
     Subscription, Task, Window, div, px,
 };
-use obelus_protocol::{SessionId, Verdict};
+use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
 use crate::content::{DocImage, LoadFailure, OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
@@ -20,7 +20,7 @@ use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
-use crate::ui::lightbox::{CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press};
+use crate::ui::lightbox::{CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press, Release};
 use crate::ui::matches::{FindDirection, Findable};
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
@@ -206,7 +206,7 @@ impl QueueWindow {
 
     pub fn open_lightbox(
         &mut self,
-        spot: DocSpot,
+        block: usize,
         image: DocImage,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -219,7 +219,7 @@ impl QueueWindow {
         let focused = window.focused(cx);
         let Some(lightbox) = self
             .shown_doc_mut()
-            .and_then(|doc| doc.open_lightbox(spot, image, mode))
+            .and_then(|doc| doc.open_lightbox(block, image, mode))
         else {
             return;
         };
@@ -281,10 +281,78 @@ impl QueueWindow {
         }
     }
 
-    pub fn release_in_lightbox(&mut self, cx: &mut Context<Self>) {
-        if let Some(lightbox) = self.shown_lightbox_mut() {
-            lightbox.release();
-            cx.notify();
+    pub fn release_in_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lightbox) = self.shown_lightbox_mut() else {
+            return;
+        };
+        let released = lightbox.release();
+        cx.notify();
+        match released {
+            Release::Nothing => {}
+            Release::Drew(region) => self.annotate_lightboxed_region(region, window, cx),
+            Release::Clicked(at) => self.reopen_lightboxed_region_at(at, window, cx),
+        }
+    }
+
+    fn annotate_lightboxed_region(
+        &mut self,
+        region: PixelRegion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let anchor = self.shown_doc().and_then(|shown| {
+            let lightbox = shown.lightboxed()?;
+            DocAnchor::on_image_region(
+                lightbox.block(),
+                lightbox.image(),
+                region,
+                &shown.annotated().doc,
+                &shown.annotated().path,
+            )
+        });
+        if let Some(anchor) = anchor {
+            self.annotate(DraftAnchor::Doc(anchor), window, cx);
+        }
+    }
+
+    fn reopen_lightboxed_region_at(
+        &mut self,
+        at: Point<f32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.decidable_session(cx) else {
+            return;
+        };
+        let (Some(lightbox), Some(draft)) = (
+            self.shown_doc().and_then(ShownDoc::lightboxed),
+            self.decision_drafts.get(&id),
+        ) else {
+            return;
+        };
+        let Some(clicked) = draft
+            .annotations()
+            .iter()
+            .rev()
+            .find(|annotation| {
+                annotation
+                    .anchor
+                    .on_doc()
+                    .and_then(|anchor| lightbox.region_of(anchor))
+                    .is_some_and(|region| lightbox.fractions_of(region).contains(&at))
+            })
+            .map(|annotation| (annotation.id.clone(), annotation.is_saved()))
+        else {
+            return;
+        };
+        match clicked {
+            (id, true) => self.edit_annotation(&id, window, cx),
+            (id, false) => {
+                if let Some(unsaved) = self.editable_annotation(&id, cx) {
+                    let comment = unsaved.comment.focus_handle(cx);
+                    window.focus(&comment, cx);
+                }
+            }
         }
     }
 

@@ -2,8 +2,12 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use obelus_protocol::SessionId;
-use obelus_protocol::test_support::{review_decision, review_session};
+use obelus_protocol::test_support::{
+    annotate_session, png_header, review_decision, review_session,
+};
+use obelus_protocol::{
+    AttachmentData, AttachmentDeclaration, AttachmentKind, NewSession, Ruling, SessionId,
+};
 use serde_json::{Value, json};
 
 use crate::support::{
@@ -339,4 +343,55 @@ fn a_zero_timeout_against_a_daemon_that_never_answers_the_handshake_exits_two_wi
 #[test]
 fn a_zero_timeout_against_a_daemon_that_never_answers_the_decision_exits_two_within_the_floor() {
     assert_exits_two_within_the_poll_floor(daemon_silent_after_the_handshake());
+}
+
+#[test]
+fn a_decision_on_a_region_of_an_image_prints_the_image_and_its_pixel_region() {
+    let daemon = TestDaemon::start();
+    let mut client = daemon.client();
+    let id = client
+        .create(NewSession {
+            attachments: vec![AttachmentDeclaration {
+                name: "shots/queue.png".to_owned(),
+                kind: AttachmentKind::Image,
+            }],
+            ..annotate_session("Doc", "/repo")
+        })
+        .unwrap();
+    client
+        .attach(
+            id.clone(),
+            "shots/queue.png".to_owned(),
+            AttachmentData::new(png_header(640, 480)),
+        )
+        .unwrap();
+    client.commit(id.clone()).unwrap();
+    let annotation = json!({
+        "file": "/repo/doc.md",
+        "lines": [12, 12],
+        "image": "shots/queue.png",
+        "region": [40, 120, 300, 80],
+        "quote": "![queue](shots/queue.png)",
+        "comment": "this row's spacing is off",
+    });
+    let ruling: Ruling = serde_json::from_value(json!({
+        "decision": "changes_requested",
+        "annotations": [annotation.clone()],
+    }))
+    .unwrap();
+    daemon.clock().set(DECIDED_AT.parse().unwrap());
+    client.decide(id.clone(), ruling).unwrap();
+
+    let (output, _) = timed_wait(&daemon, &[id.as_str()]);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout_json(&output),
+        json!({
+            "id": id.as_str(),
+            "decision": "changes_requested",
+            "decided_at": DECIDED_AT,
+            "annotations": [annotation],
+        })
+    );
 }

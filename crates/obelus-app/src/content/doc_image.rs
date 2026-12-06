@@ -10,10 +10,12 @@ use crate::content::markdown::{escaped, position_of};
 pub struct DocImage {
     pub name: Arc<str>,
     pub alt: Arc<str>,
+    pub source: Arc<str>,
 }
 
 pub(super) fn standalone_images<'a>(
     container: &'a Node,
+    source: &str,
     definitions: &ImageDefinitions<'a>,
 ) -> Vec<DocImage> {
     let mut images = Vec::new();
@@ -28,12 +30,18 @@ pub(super) fn standalone_images<'a>(
                 images.push(DocImage {
                     name: Arc::from(name),
                     alt: Arc::from(alt_of(child)),
+                    source: Arc::from(written(child, source)),
                 });
             }
             _ => return Vec::new(),
         }
     }
     images
+}
+
+fn written<'s>(image: &Node, source: &'s str) -> &'s str {
+    let position = position_of(image);
+    &source[position.start.offset..position.end.offset]
 }
 
 fn alt_of(image: &Node) -> &str {
@@ -74,24 +82,33 @@ fn collect_images<'a>(node: &'a Node, into: &mut Vec<&'a Node>) {
 mod tests {
     use super::*;
 
-    fn standalone_in(markdown: &str) -> Vec<(String, String)> {
+    fn standalone_in(markdown: &str) -> Vec<(String, String, String)> {
         let root = to_mdast(markdown, &ParseOptions::gfm()).unwrap();
         let definitions = ImageDefinitions::of(&root);
         let paragraph = &root.children().unwrap()[0];
-        standalone_images(paragraph, &definitions)
+        standalone_images(paragraph, markdown, &definitions)
             .into_iter()
-            .map(|image| (image.name.to_string(), image.alt.to_string()))
+            .map(|image| {
+                (
+                    image.name.to_string(),
+                    image.alt.to_string(),
+                    image.source.to_string(),
+                )
+            })
             .collect()
     }
 
     #[test]
-    fn a_paragraph_of_only_local_images_is_standalone() {
+    fn a_paragraph_of_only_local_images_is_standalone_each_written_as_in_the_doc() {
+        let owned = |name: &str, alt: &str, written: &str| {
+            (name.to_owned(), alt.to_owned(), written.to_owned())
+        };
         assert_eq!(
             standalone_in("![one](a.png) ![two][b]\n![three](c%20d.png)\n\n[b]: shots/b.png\n"),
             [
-                ("a.png".to_owned(), "one".to_owned()),
-                ("shots/b.png".to_owned(), "two".to_owned()),
-                ("c%20d.png".to_owned(), "three".to_owned()),
+                owned("a.png", "one", "![one](a.png)"),
+                owned("shots/b.png", "two", "![two][b]"),
+                owned("c%20d.png", "three", "![three](c%20d.png)"),
             ]
         );
     }

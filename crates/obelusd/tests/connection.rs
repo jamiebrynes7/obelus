@@ -1051,3 +1051,108 @@ fn a_session_whose_attachments_are_unreadable_or_missing_is_skipped_at_startup()
     assert!(daemon.session_dir(&bad_manifest).exists());
     assert!(daemon.session_dir(&missing_file).exists());
 }
+
+fn ruling_on_image_region(image: &str, region: [u32; 4]) -> Ruling {
+    serde_json::from_value(serde_json::json!({
+        "decision": "changes_requested",
+        "annotations": [{
+            "file": "/repo/doc.md",
+            "lines": [3, 3],
+            "image": image,
+            "region": region,
+            "quote": "![queue](shots/queue.png)",
+            "comment": "this row's spacing is off",
+        }],
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_ruling_on_an_image_region_is_kept_when_it_fits_an_attached_image() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let id = connection.file_with_images(&[("shots/queue.png", png_header(640, 480))]);
+    let ruling = ruling_on_image_region("shots/queue.png", [600, 400, 40, 80]);
+
+    let decided = connection.request(&Request::Decide {
+        id: id.clone(),
+        ruling: ruling.clone(),
+    });
+
+    let Response::Decided { decision } = decided else {
+        panic!("expected the decision, got {decided:?}");
+    };
+    assert_eq!(decision.ruling, ruling);
+    assert_eq!(
+        connection.request(&Request::Decision { id }),
+        Response::Decided { decision }
+    );
+}
+
+#[test]
+fn a_ruling_on_an_image_region_that_does_not_fit_is_a_malformed_request() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let id = connection.file_with_images(&[("shots/queue.png", png_header(640, 480))]);
+
+    for (ruling, mentioning) in [
+        (
+            ruling_on_image_region("shots/other.png", [0, 0, 1, 1]),
+            "is not one of the session's attachments",
+        ),
+        (
+            ruling_on_image_region("shots/queue.png", [600, 400, 41, 80]),
+            "extends past its image",
+        ),
+    ] {
+        expect_malformed(
+            connection.request(&Request::Decide {
+                id: id.clone(),
+                ruling,
+            }),
+            mentioning,
+        );
+    }
+    assert_eq!(
+        connection.request(&Request::Decision { id }),
+        Response::Pending
+    );
+}
+
+#[test]
+fn a_region_without_area_or_on_a_review_is_a_malformed_request() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let annotate = connection.file_with_images(&[("shots/queue.png", png_header(640, 480))]);
+    let review = match connection.request(&Request::Create(review_session("Diff", "/repo"))) {
+        Response::Created { id } => id,
+        other => panic!("expected created, got {other:?}"),
+    };
+
+    let mut without_area = serde_json::to_value(Request::Decide {
+        id: annotate.clone(),
+        ruling: ruling_on_image_region("shots/queue.png", [0, 0, 1, 1]),
+    })
+    .unwrap();
+    without_area["annotations"][0]["region"] = serde_json::json!([0, 0, 0, 1]);
+    expect_malformed(
+        connection.exchange(&without_area.to_string()),
+        "width and height are at least 1",
+    );
+    expect_malformed(
+        connection.request(&Request::Decide {
+            id: review.clone(),
+            ruling: ruling_on_image_region("shots/queue.png", [0, 0, 1, 1]),
+        }),
+        "cannot take this decision",
+    );
+    for id in [annotate, review] {
+        assert_eq!(
+            connection.request(&Request::Decision { id }),
+            Response::Pending
+        );
+    }
+}

@@ -4,14 +4,16 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, Modifiers, Pixels, TestAppContext, Window,
-    point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, Modifiers, Pixels, Point, TestAppContext,
+    Window, point, px, size,
 };
 use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
-use obelus_protocol::{AttachmentData, AttachmentDeclaration, AttachmentKind, NewSession, Verdict};
+use obelus_protocol::{
+    AttachmentData, AttachmentDeclaration, AttachmentKind, NewSession, Ruling, SessionId, Verdict,
+};
 use obelusd::test_support::TestDaemon;
 
 const QUEUE_MOCK: &[u8] = include_bytes!("fixtures/queue-mock.png");
@@ -59,6 +61,13 @@ fn act<T>(
 }
 
 fn show_doc_with_an_image(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
+    file_and_show_doc_with_an_image(daemon, cx).0
+}
+
+fn file_and_show_doc_with_an_image(
+    daemon: &TestDaemon,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, SessionId) {
     let mut client =
         Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
             .unwrap();
@@ -100,16 +109,20 @@ fn show_doc_with_an_image(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWi
             && window.find_all("image-decoding").is_empty()
             && !window.find_all("image-shown").is_empty()
     });
-    window
+    (window, id)
 }
 
 fn open_lightbox(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
     let window = show_doc_with_an_image(daemon, cx);
+    open_lightbox_in(cx, window);
+    window
+}
+
+fn open_lightbox_in(cx: &mut TestAppContext, window: AnyWindowHandle) {
     act(cx, window, |window, cx| {
         window.click(("drawn-image", 0usize), cx)
     });
     wait_until(cx, window, "the lightbox is open", is_open);
-    window
 }
 
 fn is_open(window: &mut Window, _: &mut App) -> bool {
@@ -250,4 +263,170 @@ fn deciding_with_an_unsaved_comment_closes_the_lightbox_to_reveal_it(cx: &mut Te
         "the lightbox is closed and the unsaved comment shown",
         |window, cx| !is_open(window, cx) && !window.find_all("annotation-comment").is_empty(),
     );
+}
+
+fn share_of(bounds: Bounds<Pixels>, x: f32, y: f32) -> Point<Pixels> {
+    point(
+        bounds.origin.x + bounds.size.width * x,
+        bounds.origin.y + bounds.size.height * y,
+    )
+}
+
+fn draw_region(cx: &mut TestAppContext, window: AnyWindowHandle, from: (f32, f32), to: (f32, f32)) {
+    let image = bounds_of(cx, window, "lightbox-zoomed");
+    act(cx, window, |window, cx| {
+        window.drag(
+            share_of(image, from.0, from.1),
+            share_of(image, to.0, to.1),
+            cx,
+        )
+    });
+}
+
+fn lightbox_has(window: &mut Window, id: impl Into<ElementId>) -> bool {
+    window.within("lightbox").try_find(id).is_some()
+}
+
+fn comment_in_lightbox(cx: &mut TestAppContext, window: AnyWindowHandle, comment: &str) {
+    wait_until(
+        cx,
+        window,
+        "the region's comment box is in the lightbox",
+        |window, _| lightbox_has(window, "annotation-comment"),
+    );
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("annotation-comment", cx);
+        window.input(comment, cx);
+    });
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("save-annotation", cx)
+    });
+}
+
+fn decision_json(daemon: &TestDaemon, id: &SessionId) -> serde_json::Value {
+    let ruling: Ruling =
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .decision(id.clone())
+            .unwrap()
+            .expect("the session is decided")
+            .ruling;
+    serde_json::to_value(ruling).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_region_drawn_in_the_lightbox_reaches_the_decision_in_the_images_own_pixels(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = file_and_show_doc_with_an_image(&daemon, cx);
+    open_lightbox_in(cx, window);
+    act(cx, window, |window, cx| {
+        window.click("lightbox-zoom", cx);
+        window.click("lightbox-stage", cx);
+        window.click("lightbox-region", cx);
+    });
+
+    draw_region(cx, window, (0.3, 0.3), (0.7, 0.7));
+    comment_in_lightbox(cx, window, "crop the sidebar");
+
+    wait_until(
+        cx,
+        window,
+        "the saved region is outlined in the lightbox",
+        |window, _| {
+            lightbox_has(window, ("image-region", 0usize))
+                && !lightbox_has(window, "annotation-comment")
+        },
+    );
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(
+        cx,
+        window,
+        "the region is outlined on the inline image",
+        |window, cx| {
+            !is_open(window, cx)
+                && window
+                    .within(("block", 1usize))
+                    .try_find(("image-region", 0usize))
+                    .is_some()
+                && window.try_find(("annotation", 0usize)).is_some()
+        },
+    );
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
+    wait_until(cx, window, "the session is decided", |window, _| {
+        window.try_find("empty-queue").is_some()
+    });
+
+    let decided = decision_json(&daemon, &id);
+    let annotation = &decided["annotations"][0];
+    assert_eq!(annotation["file"], "/repos/alpha/doc.md");
+    assert_eq!(annotation["lines"], serde_json::json!([3, 3]));
+    assert_eq!(annotation["image"], "queue.png");
+    assert_eq!(annotation["quote"], "![the queue](queue.png)");
+    assert_eq!(annotation["comment"], "crop the sidebar");
+    let region: [i64; 4] = serde_json::from_value(annotation["region"].clone()).unwrap();
+    let expected = [360, 216, 480, 288];
+    assert!(
+        region
+            .iter()
+            .zip(expected)
+            .all(|(drawn, expected)| (drawn - expected).abs() <= 4),
+        "{region:?} is not the middle of the zoomed-in 1200×720 image, {expected:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_a_region_edits_its_comment_and_removing_it_in_the_margin_clears_its_outline(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = open_lightbox(&daemon, cx);
+    draw_region(cx, window, (0.25, 0.25), (0.5, 0.5));
+    comment_in_lightbox(cx, window, "crop the sidebar");
+    wait_until(cx, window, "the comment is saved", |window, _| {
+        !lightbox_has(window, "annotation-comment")
+    });
+
+    let image = bounds_of(cx, window, "lightbox-zoomed");
+    act(cx, window, |window, cx| {
+        let at = share_of(image, 0.375, 0.375);
+        window.drag(at, at, cx)
+    });
+    wait_until(
+        cx,
+        window,
+        "the region's comment is open to edit",
+        |window, _| lightbox_has(window, "annotation-comment"),
+    );
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("cancel-annotation", cx)
+    });
+    wait_until(cx, window, "the edit is cancelled", |window, _| {
+        !lightbox_has(window, "annotation-comment")
+            && lightbox_has(window, ("image-region", 0usize))
+    });
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("remove-annotation", cx)
+    });
+    open_lightbox_in(cx, window);
+    act(cx, window, |window, _| {
+        assert!(!lightbox_has(window, ("image-region", 0usize)));
+        assert!(window.find_all(("image-region", 0usize)).is_empty());
+    });
 }

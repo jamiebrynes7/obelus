@@ -350,7 +350,7 @@ impl Block {
             nesting,
             table: Table::of(node, source, definitions),
             images: match node {
-                Node::Paragraph(_) => standalone_images(node, &definitions.images),
+                Node::Paragraph(_) => standalone_images(node, source, &definitions.images),
                 _ => Vec::new(),
             },
         }

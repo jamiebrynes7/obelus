@@ -9,19 +9,26 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, FocusHandle, Image, ImageSource,
     InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Role, SharedString, Styled, TestSupportExt,
-    actions, canvas, div, img, point, prelude::*, size,
+    actions, canvas, div, img, point, prelude::*, px, size,
 };
-use obelus_protocol::AttachmentDetails;
+use obelus_protocol::{AttachmentDetails, PixelRegion};
 
 use crate::content::DocImage;
 use crate::ui::QueueWindow;
-use crate::ui::annotation::DocSpot;
+use crate::ui::annotation::{AnnotationDraft, DocAnchor};
+use crate::ui::annotation_card::AnnotationCard;
+use crate::ui::content::OpenDecision;
+use crate::ui::image_regions::{fractions_of, pixel_region_of, region_on, region_outline};
 use crate::ui::image_zoom::ZoomedView;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
 actions!(lightbox, [CloseLightbox]);
 
 const ZOOM_STEP: f32 = 2.;
+const CLICK_SLOP: Pixels = px(4.);
+const REGION_CARD_WIDTH: Pixels = px(280.);
+const REGION_CARD_GAP: Pixels = px(12.);
+const REGION_CARD_ROOM: Pixels = px(160.);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(
@@ -66,26 +73,36 @@ pub enum Press {
     OutsideImage,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Release {
+    Nothing,
+    Drew(PixelRegion),
+    Clicked(Point<f32>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RegionDrag {
+    from: Point<f32>,
+    to: Point<f32>,
+}
+
 pub struct Lightbox {
-    #[expect(
-        dead_code,
-        reason = "obelus-akd7 anchors a region comment to the block or cell the image sits in"
-    )]
-    spot: DocSpot,
+    block: usize,
     image: DocImage,
     drawn: Arc<Image>,
     mode: LightboxMode,
-    aspect_ratio: f32,
+    details: AttachmentDetails,
     returns_focus_to: Option<FocusHandle>,
     tool: LightboxTool,
     view: ZoomedView,
     stage: Rc<Cell<Option<Bounds<Pixels>>>>,
     panning_from: Option<Point<Pixels>>,
+    drawing: Option<RegionDrag>,
 }
 
 impl Lightbox {
     pub fn of(
-        spot: DocSpot,
+        block: usize,
         image: DocImage,
         drawn: Arc<Image>,
         details: AttachmentDetails,
@@ -96,17 +113,40 @@ impl Lightbox {
             return None;
         }
         Some(Self {
-            spot,
+            block,
             image,
             drawn,
             mode,
-            aspect_ratio: width as f32 / height as f32,
+            details,
             returns_focus_to: None,
             tool: mode.first_tool(),
             view: ZoomedView::default(),
             stage: Rc::default(),
             panning_from: None,
+            drawing: None,
         })
+    }
+
+    pub fn block(&self) -> usize {
+        self.block
+    }
+
+    pub fn image(&self) -> &DocImage {
+        &self.image
+    }
+
+    pub fn region_of(&self, anchor: &DocAnchor) -> Option<PixelRegion> {
+        region_on(
+            anchor.block(),
+            anchor.image_region()?,
+            self.block,
+            &self.image.name,
+        )
+    }
+
+    fn aspect_ratio(&self) -> f32 {
+        let AttachmentDetails::Image { width, height } = self.details;
+        width as f32 / height as f32
     }
 
     pub fn return_focus_to(&mut self, focused: Option<FocusHandle>) {
@@ -123,6 +163,7 @@ impl Lightbox {
         }
         self.tool = tool;
         self.panning_from = None;
+        self.drawing = None;
     }
 
     pub fn press(&mut self, position: Point<Pixels>, zooming_out: bool) -> Press {
@@ -132,7 +173,7 @@ impl Lightbox {
         if !self.image_bounds(stage).contains(&position) {
             return Press::OutsideImage;
         }
-        let fitted = contained(stage, self.aspect_ratio);
+        let fitted = contained(stage, self.aspect_ratio());
         match self.tool {
             LightboxTool::Zoom => {
                 let factor = if zooming_out {
@@ -143,16 +184,27 @@ impl Lightbox {
                 self.view.zoom_at(fraction_of(fitted, position), factor);
             }
             LightboxTool::Pan => self.panning_from = Some(position),
-            LightboxTool::Region => {}
+            LightboxTool::Region => {
+                let at = image_fraction_at(self.image_bounds(stage), position);
+                self.drawing = Some(RegionDrag { from: at, to: at });
+            }
         }
         Press::OnImage
     }
 
     pub fn drag_to(&mut self, position: Point<Pixels>) -> bool {
-        let (Some(from), Some(stage)) = (self.panning_from, self.stage.get()) else {
+        let Some(stage) = self.stage.get() else {
             return false;
         };
-        let fitted = contained(stage, self.aspect_ratio);
+        let at = image_fraction_at(self.image_bounds(stage), position);
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.to = at;
+            return true;
+        }
+        let Some(from) = self.panning_from else {
+            return false;
+        };
+        let fitted = contained(stage, self.aspect_ratio());
         self.view.pan_by(point(
             (position.x - from.x) / fitted.size.width,
             (position.y - from.y) / fitted.size.height,
@@ -161,12 +213,37 @@ impl Lightbox {
         true
     }
 
-    pub fn release(&mut self) {
+    pub fn release(&mut self) -> Release {
         self.panning_from = None;
+        let (Some(drawing), Some(stage)) = (self.drawing.take(), self.stage.get()) else {
+            return Release::Nothing;
+        };
+        let shown = self.image_bounds(stage).size;
+        let dragged = size(
+            shown.width * (drawing.to.x - drawing.from.x).abs(),
+            shown.height * (drawing.to.y - drawing.from.y).abs(),
+        );
+        if dragged.width < CLICK_SLOP && dragged.height < CLICK_SLOP {
+            return Release::Clicked(drawing.from);
+        }
+        pixel_region_of(drawing.from, drawing.to, self.details)
+            .map_or(Release::Nothing, Release::Drew)
+    }
+
+    fn drawing_fractions(&self) -> Option<Bounds<f32>> {
+        let RegionDrag { from, to } = self.drawing?;
+        Some(Bounds::from_corners(
+            point(from.x.min(to.x), from.y.min(to.y)),
+            point(from.x.max(to.x), from.y.max(to.y)),
+        ))
+    }
+
+    pub fn fractions_of(&self, region: PixelRegion) -> Bounds<f32> {
+        fractions_of(region, self.details)
     }
 
     fn image_bounds(&self, stage: Bounds<Pixels>) -> Bounds<Pixels> {
-        let fitted = contained(stage, self.aspect_ratio);
+        let fitted = contained(stage, self.aspect_ratio());
         Bounds::new(
             point(
                 fitted.origin.x + fitted.size.width * self.view.offset().x,
@@ -202,10 +279,60 @@ fn fraction_of(within: Bounds<Pixels>, position: Point<Pixels>) -> Point<f32> {
     )
 }
 
-pub fn lightbox(lightbox: &Lightbox, cx: &Context<QueueWindow>) -> AnyElement {
+fn image_fraction_at(image: Bounds<Pixels>, position: Point<Pixels>) -> Point<f32> {
+    let at = fraction_of(image, position);
+    point(at.x.clamp(0., 1.), at.y.clamp(0., 1.))
+}
+
+struct DraftedRegion<'a> {
+    annotation: &'a AnnotationDraft,
+    region: PixelRegion,
+}
+
+fn drafted_regions<'a>(
+    lightbox: &Lightbox,
+    decision: Option<&OpenDecision<'a>>,
+) -> Vec<DraftedRegion<'a>> {
+    let Some(OpenDecision::Drafting(draft)) = decision else {
+        return Vec::new();
+    };
+    draft
+        .annotations()
+        .iter()
+        .filter_map(|annotation| {
+            let region = lightbox.region_of(annotation.anchor.on_doc()?)?;
+            Some(DraftedRegion { annotation, region })
+        })
+        .collect()
+}
+
+pub fn lightbox(
+    lightbox: &Lightbox,
+    decision: Option<&OpenDecision>,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
     let theme = cx.theme();
     let alt = SharedString::from(lightbox.image.alt.clone());
     let stage_bounds = Rc::clone(&lightbox.stage);
+    let regions = drafted_regions(lightbox, decision);
+    let editable = matches!(decision, Some(OpenDecision::Drafting(draft)) if draft.is_editable());
+    let outlines = regions
+        .iter()
+        .enumerate()
+        .map(|(index, drafted)| {
+            region_outline(lightbox.fractions_of(drafted.region), cx)
+                .id(("image-region", index))
+                .test_support()
+                .into_any_element()
+        })
+        .chain(lightbox.drawing_fractions().map(|drawing| {
+            region_outline(drawing, cx)
+                .id("region-being-drawn")
+                .test_support()
+                .border_dashed()
+                .into_any_element()
+        }))
+        .collect::<Vec<_>>();
     let drawn = lightbox.stage.get().map(|stage| {
         let image_bounds = lightbox.image_bounds(stage);
         div()
@@ -217,6 +344,33 @@ pub fn lightbox(lightbox: &Lightbox, cx: &Context<QueueWindow>) -> AnyElement {
             .w(image_bounds.size.width)
             .h(image_bounds.size.height)
             .child(img(ImageSource::Image(Arc::clone(&lightbox.drawn))).size_full())
+            .children(outlines)
+    });
+    let cards = lightbox.stage.get().map(|stage| {
+        let image_bounds = lightbox.image_bounds(stage);
+        regions
+            .iter()
+            .map(|drafted| {
+                let region = within(image_bounds, lightbox.fractions_of(drafted.region));
+                let at = card_origin(region, stage);
+                div()
+                    .id(drafted.annotation.id.clone())
+                    .test_support()
+                    .absolute()
+                    .left(at.x - stage.origin.x)
+                    .top(at.y - stage.origin.y)
+                    .w(REGION_CARD_WIDTH)
+                    .rounded_md()
+                    .bg(theme.background)
+                    .shadow_md()
+                    .when(!drafted.annotation.is_saved(), |unsaved| {
+                        unsaved.p_3().border_1().border_color(theme.info)
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(AnnotationCard::of(drafted.annotation, None, cx).render(editable, cx))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>()
     });
     let stage = div()
         .id("lightbox-stage")
@@ -227,6 +381,7 @@ pub fn lightbox(lightbox: &Lightbox, cx: &Context<QueueWindow>) -> AnyElement {
         .size_full()
         .cursor(cursor_for(lightbox))
         .children(drawn)
+        .children(cards.into_iter().flatten())
         .child(
             canvas(
                 move |bounds, window, _| {
@@ -261,14 +416,14 @@ pub fn lightbox(lightbox: &Lightbox, cx: &Context<QueueWindow>) -> AnyElement {
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|queue_window, _: &MouseUpEvent, _, cx| {
-                queue_window.release_in_lightbox(cx)
+            cx.listener(|queue_window, _: &MouseUpEvent, window, cx| {
+                queue_window.release_in_lightbox(window, cx)
             }),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|queue_window, _: &MouseUpEvent, _, cx| {
-                queue_window.release_in_lightbox(cx)
+            cx.listener(|queue_window, _: &MouseUpEvent, window, cx| {
+                queue_window.release_in_lightbox(window, cx)
             }),
         )
         .child(stage);
@@ -286,6 +441,36 @@ pub fn lightbox(lightbox: &Lightbox, cx: &Context<QueueWindow>) -> AnyElement {
         .child(top_bar(lightbox, alt, cx))
         .child(viewport)
         .into_any_element()
+}
+
+fn within(image: Bounds<Pixels>, fractions: Bounds<f32>) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            image.origin.x + image.size.width * fractions.origin.x,
+            image.origin.y + image.size.height * fractions.origin.y,
+        ),
+        size(
+            image.size.width * fractions.size.width,
+            image.size.height * fractions.size.height,
+        ),
+    )
+}
+
+fn card_origin(region: Bounds<Pixels>, stage: Bounds<Pixels>) -> Point<Pixels> {
+    let after = region.right() + REGION_CARD_GAP;
+    let x = if after + REGION_CARD_WIDTH <= stage.right() {
+        after
+    } else {
+        region.left() - REGION_CARD_GAP - REGION_CARD_WIDTH
+    };
+    let furthest = point(
+        stage.right() - REGION_CARD_WIDTH,
+        stage.bottom() - REGION_CARD_ROOM,
+    );
+    point(
+        x.min(furthest.x).max(stage.left()),
+        region.top().min(furthest.y).max(stage.top()),
+    )
 }
 
 fn cursor_for(lightbox: &Lightbox) -> CursorStyle {
@@ -370,10 +555,11 @@ mod tests {
 
     fn opened(width: u32, height: u32, mode: LightboxMode) -> Option<Lightbox> {
         Lightbox::of(
-            DocSpot::block(1),
+            1,
             DocImage {
                 name: "queue.png".into(),
                 alt: "the queue".into(),
+                source: "![the queue](queue.png)".into(),
             },
             Arc::new(Image::from_bytes(
                 gpui_kit::ImageFormat::Png,
@@ -520,7 +706,98 @@ mod tests {
             lightbox.press(point(px(300.), px(150.)), false),
             Press::OnImage
         );
-        assert!(!lightbox.drag_to(point(px(350.), px(150.))));
+        assert!(lightbox.drag_to(point(px(350.), px(150.))));
+        lightbox.release();
         assert_eq!(lightbox.view, before);
+    }
+
+    fn region(region: [u32; 4]) -> Release {
+        Release::Drew(PixelRegion::try_from(region).unwrap())
+    }
+
+    fn drag(lightbox: &mut Lightbox, from: (f32, f32), to: (f32, f32)) -> Release {
+        lightbox.press(point(px(from.0), px(from.1)), false);
+        lightbox.drag_to(point(px(to.0), px(to.1)));
+        lightbox.release()
+    }
+
+    #[test]
+    fn dragging_with_the_region_tool_draws_a_region_in_the_images_own_pixels() {
+        let mut lightbox = filling_the_stage();
+
+        assert_eq!(
+            drag(&mut lightbox, (200., 100.), (300., 150.)),
+            region([300, 150, 300, 150])
+        );
+        assert_eq!(
+            drag(&mut lightbox, (300., 150.), (200., 100.)),
+            region([300, 150, 300, 150])
+        );
+    }
+
+    #[test]
+    fn a_region_drawn_on_a_zoomed_image_is_in_the_same_pixels_as_on_a_fitted_one() {
+        let mut lightbox = filling_the_stage();
+        lightbox.view.zoom_at(point(0.5, 0.5), 2.);
+
+        assert_eq!(
+            drag(&mut lightbox, (300., 150.), (500., 250.)),
+            region([600, 300, 300, 150])
+        );
+    }
+
+    #[test]
+    fn a_region_dragged_past_the_image_stops_at_its_edges() {
+        let mut lightbox = filling_the_stage();
+
+        assert_eq!(
+            drag(&mut lightbox, (450., 200.), (900., 900.)),
+            region([1050, 450, 150, 150])
+        );
+        assert_eq!(
+            drag(&mut lightbox, (200., 100.), (0., 0.)),
+            region([0, 0, 300, 150])
+        );
+    }
+
+    #[test]
+    fn a_region_drag_shorter_than_the_slop_is_a_click_at_that_share_of_the_image() {
+        let mut lightbox = filling_the_stage();
+
+        assert_eq!(
+            drag(&mut lightbox, (200., 100.), (203., 102.)),
+            Release::Clicked(point(0.25, 0.25))
+        );
+        assert_eq!(lightbox.release(), Release::Nothing);
+    }
+
+    #[test]
+    fn a_region_being_drawn_is_shown_as_a_share_of_the_image_and_choosing_a_tool_drops_it() {
+        let mut lightbox = filling_the_stage();
+        lightbox.press(point(px(300.), px(150.)), false);
+        lightbox.drag_to(point(px(200.), px(100.)));
+
+        assert_eq!(
+            lightbox.drawing_fractions(),
+            Some(Bounds::new(point(0.25, 0.25), size(0.25, 0.25)))
+        );
+        lightbox.choose(LightboxTool::Zoom);
+        assert_eq!(lightbox.drawing_fractions(), None);
+        assert_eq!(lightbox.release(), Release::Nothing);
+    }
+
+    #[test]
+    fn a_comment_card_sits_beside_its_region_and_inside_the_stage() {
+        let stage = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(600.)));
+        let at = |x: f32, y: f32, width: f32| {
+            card_origin(
+                Bounds::new(point(px(x), px(y)), size(px(width), px(50.))),
+                stage,
+            )
+        };
+
+        assert_eq!(at(100., 100., 200.), point(px(312.), px(100.)));
+        assert_eq!(at(700., 100., 200.), point(px(408.), px(100.)));
+        assert_eq!(at(50., 580., 900.), point(px(0.), px(440.)));
     }
 }

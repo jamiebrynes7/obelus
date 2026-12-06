@@ -97,7 +97,7 @@ impl Cell {
                 &as_inline_text(written),
                 definitions,
             )),
-            images: standalone_images(cell, &definitions.images),
+            images: standalone_images(cell, source, &definitions.images),
         }
     }
 }

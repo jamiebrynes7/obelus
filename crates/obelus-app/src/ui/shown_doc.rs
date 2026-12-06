@@ -94,7 +94,7 @@ impl ShownDoc {
 
     pub fn open_lightbox(
         &mut self,
-        spot: DocSpot,
+        block: usize,
         image: DocImage,
         mode: LightboxMode,
     ) -> Option<&mut Lightbox> {
@@ -103,7 +103,7 @@ impl ShownDoc {
         };
         let drawn = Arc::clone(drawn);
         let details = *self.annotated.attachments.get(&*image.name)?;
-        self.lightbox = Some(Lightbox::of(spot, image, drawn, details, mode)?);
+        self.lightbox = Some(Lightbox::of(block, image, drawn, details, mode)?);
         self.lightbox.as_mut()
     }
 
