@@ -178,7 +178,7 @@ pub enum AttachmentError {
     AlreadyAttached(String),
     #[error("attachment {0:?} is being attached")]
     BeingAttached(String),
-    #[error("attachment {name:?} is not a usable {kind:?}: {source}")]
+    #[error("attachment {name:?} is not a usable {kind}: {source}")]
     Unusable {
         name: String,
         kind: AttachmentKind,

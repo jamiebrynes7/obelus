@@ -16,7 +16,7 @@ impl From<ClientError> for Failure {
         match error {
             ClientError::RequestTooLarge { .. }
             | ClientError::RequestRejected {
-                code: ErrorCode::RequestTooLarge,
+                code: ErrorCode::RequestTooLarge | ErrorCode::UnusableContent,
                 ..
             }
             | ClientError::NoHome(_) => Self::Usage(error.to_string()),
@@ -79,6 +79,26 @@ mod tests {
 
         assert_eq!(failure.exit_code(), Exit::Usage);
         assert_eq!(failure.to_string(), "obelusd: request exceeds the limit");
+    }
+
+    #[test]
+    fn content_the_daemon_finds_unusable_is_a_usage_failure() {
+        let failure = Failure::from(ClientError::RequestRejected {
+            code: ErrorCode::UnusableContent,
+            message: "attachment \"a.png\" is not a usable image: unsupported format".to_owned(),
+        });
+
+        assert_eq!(failure.exit_code(), Exit::Usage);
+    }
+
+    #[test]
+    fn a_malformed_request_is_a_daemon_failure() {
+        let failure = Failure::from(ClientError::RequestRejected {
+            code: ErrorCode::MalformedRequest,
+            message: "attachment \"a.png\" is already attached".to_owned(),
+        });
+
+        assert_eq!(failure.exit_code(), Exit::Daemon);
     }
 
     #[test]

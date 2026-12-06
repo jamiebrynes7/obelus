@@ -75,8 +75,10 @@ of attached content can be added later.
   reply, and subscribers get a `created` event. A staged session is in none of them.
 - A staged session belongs to the connection that created it. `attach` and `commit` from any
   other connection, or for an unknown or already committed id, are `unknown_session`. Attaching
-  an undeclared name, a name twice, or bytes that do not match the declared kind is
-  `malformed_request`.
+  an undeclared name or a name twice is `malformed_request`. Attaching bytes that are not a
+  usable instance of the declared kind is `unusable_content`, a code added in protocol version 5
+  so that the CLI can tell the user's unusable content (exit `1`) from its own bad request
+  (exit `2`).
 - **A staged session dies with its connection.** When the connection closes before `commit`,
   obelusd discards it. There is no resume: the agent files again.
 - In the store, a staged session is a staging entry in `sessions/` that `store/staging.rs`
@@ -207,7 +209,7 @@ obelus wait / decision               → annotations, image ones included, uncha
 | Local reference missing / unreadable / not a supported format / too large | CLI exits `1` listing every bad reference; nothing is filed. |
 | CLI dies or connection drops before `commit`        | Staged session discarded; nothing is visible.                   |
 | obelusd dies with a staged session                  | Startup sweep discards the staging entry.                       |
-| `attach` bytes do not match the declared kind       | `malformed_request`; the CLI reports it and exits `1`.          |
+| `attach` bytes are not a usable instance of the declared kind | `unusable_content`; the CLI reports it and exits `1`. |
 | `commit` with attachments missing                   | `malformed_request`.                                            |
 | Stored manifest unreadable or file missing at startup | Session logged and skipped, never deleted.                    |
 | `attachment` fetch fails or the image does not decode in the app | Placeholder with alt text and error; rest of doc usable. |
