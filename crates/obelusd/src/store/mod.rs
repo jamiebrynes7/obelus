@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use obelus_protocol::{
-    Decision, DiffStat, MisfittingAnchor, NewSession, Ruling, Session, SessionId, SessionMetadata,
-    SessionSummary, Subject,
+    Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind, Decision,
+    DiffStat, MisfittingAnchor, NewSession, Ruling, Session, SessionId, SessionMetadata,
+    SessionSummary, Subject, UnusableAttachment,
 };
 
+mod attachment_manifest;
 mod decision_record;
 mod loading;
 mod records;
@@ -18,20 +20,25 @@ mod staging;
 
 use crate::instance::Instance;
 use crate::owner_only_dir::create_owner_only_dir;
+use attachment_manifest::{
+    ATTACHMENTS_DIR_NAME, AttachmentManifest, StoredAttachment, attachment_file,
+};
 use decision_record::DecisionRecord;
 use loading::{
-    CorruptSession, ensure_snapshot_present, read_decision, read_diff_stat, read_session_metadata,
+    CorruptSession, ensure_snapshot_present, read_attachments, read_decision, read_diff_stat,
+    read_session_metadata,
 };
 use records::SessionRecord;
 use staging::{
-    StagedFile, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
-    write_directory_atomically, write_new_file_atomically,
+    StagedDirectory, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
+    write_new_file_atomically,
 };
 
 const SESSIONS_DIR_NAME: &str = "sessions";
 const RECORD_FILE_NAME: &str = "session.json";
 const DECISION_FILE_NAME: &str = "decision.json";
 const DESCRIPTION_FILE_NAME: &str = "description.md";
+const ATTACHMENT_MANIFEST_FILE_NAME: &str = "attachments.json";
 
 fn snapshot_file_name(subject: &Subject) -> &'static str {
     match subject {
@@ -63,12 +70,65 @@ pub fn read_stored_decision(root: &Path, id: &SessionId) -> io::Result<Decision>
 pub struct Store {
     instance: Arc<Instance>,
     index: BTreeMap<SessionId, IndexedSession>,
+    staged: BTreeMap<SessionId, StagedSession>,
 }
 
 struct IndexedSession {
     metadata: SessionMetadata,
     diff_stat: Option<DiffStat>,
     decision: Option<Decision>,
+    attachments: BTreeMap<String, StoredAttachment>,
+}
+
+struct StagedSession {
+    directory: StagedDirectory,
+    metadata: SessionMetadata,
+    diff_stat: Option<DiffStat>,
+    declared: BTreeMap<String, DeclaredAttachment>,
+    attached: BTreeMap<String, StoredAttachment>,
+}
+
+struct DeclaredAttachment {
+    kind: AttachmentKind,
+    file: usize,
+}
+
+fn declarations_by_name(
+    declarations: Vec<AttachmentDeclaration>,
+) -> Result<BTreeMap<String, DeclaredAttachment>, StoreError> {
+    let mut declared = BTreeMap::new();
+    for (file, declaration) in declarations.into_iter().enumerate() {
+        if declared.contains_key(&declaration.name) {
+            return Err(StoreError::DeclaredTwice(declaration.name));
+        }
+        let kind = declaration.kind;
+        declared.insert(declaration.name, DeclaredAttachment { kind, file });
+    }
+    Ok(declared)
+}
+
+pub enum Created {
+    Published(SessionSummary),
+    Staged(SessionId),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AttachmentError {
+    #[error("attachment {0:?} was not declared when the session was created")]
+    Undeclared(String),
+    #[error("attachment {0:?} is already attached")]
+    AlreadyAttached(String),
+    #[error("attachment {name:?} is not a usable {kind:?}: {source}")]
+    Unusable {
+        name: String,
+        kind: AttachmentKind,
+        #[source]
+        source: UnusableAttachment,
+    },
+    #[error("declared attachments are not attached yet: {}", .0.join(", "))]
+    NotAllAttached(Vec<String>),
+    #[error("no attachment named {0:?}")]
+    Unknown(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +139,10 @@ pub enum StoreError {
     AlreadyDecided(SessionId),
     #[error("session {0} cannot take this decision: {1}")]
     MisfittingAnchor(SessionId, MisfittingAnchor),
+    #[error("session {0}: {1}")]
+    Attachment(SessionId, AttachmentError),
+    #[error("attachment {0:?} is declared twice")]
+    DeclaredTwice(String),
     #[error(transparent)]
     Storage(#[from] io::Error),
 }
@@ -126,52 +190,199 @@ impl Store {
                 ),
             }
         }
-        Ok(Self { instance, index })
+        Ok(Self {
+            instance,
+            index,
+            staged: BTreeMap::new(),
+        })
     }
 
     pub fn create(
         &mut self,
         new_session: NewSession,
         created_at: Timestamp,
-    ) -> io::Result<SessionSummary> {
+    ) -> Result<Created, StoreError> {
+        let NewSession {
+            filing,
+            snapshot,
+            description,
+            attachments,
+        } = new_session;
+        let declared = declarations_by_name(attachments)?;
         let metadata = SessionMetadata {
             id: self.unused_id()?,
             created_at,
-            filing: new_session.filing,
+            filing,
         };
-        let record_json = SessionRecord::from(&metadata)
+        let directory = self.begin_session_directory(
+            &metadata,
+            &snapshot,
+            description.as_deref(),
+            !declared.is_empty(),
+        )?;
+        let diff_stat = DiffStat::of_snapshot(&metadata.filing.subject, &snapshot);
+        let id = metadata.id.clone();
+        if declared.is_empty() {
+            directory.commit()?;
+            let indexed = IndexedSession {
+                metadata,
+                diff_stat,
+                decision: None,
+                attachments: BTreeMap::new(),
+            };
+            let summary = indexed.summary();
+            self.index.insert(id, indexed);
+            return Ok(Created::Published(summary));
+        }
+        self.staged.insert(
+            id.clone(),
+            StagedSession {
+                directory,
+                metadata,
+                diff_stat,
+                declared,
+                attached: BTreeMap::new(),
+            },
+        );
+        Ok(Created::Staged(id))
+    }
+
+    fn begin_session_directory(
+        &self,
+        metadata: &SessionMetadata,
+        snapshot: &str,
+        description: Option<&str>,
+        holds_attachments: bool,
+    ) -> io::Result<StagedDirectory> {
+        let record_json = SessionRecord::from(metadata)
             .to_json()
             .map_err(io::Error::other)?;
-        let files: Vec<StagedFile> = [
-            StagedFile {
-                name: snapshot_file_name(&metadata.filing.subject),
-                contents: new_session.snapshot.as_bytes(),
-            },
-            StagedFile {
-                name: RECORD_FILE_NAME,
-                contents: &record_json,
-            },
+        let mut directory = StagedDirectory::begin(&self.session_dir(&metadata.id))?;
+        let written = [
+            (
+                snapshot_file_name(&metadata.filing.subject),
+                snapshot.as_bytes(),
+            ),
+            (RECORD_FILE_NAME, record_json.as_slice()),
         ]
         .into_iter()
-        .chain(
-            new_session
-                .description
-                .as_ref()
-                .map(|description| StagedFile {
-                    name: DESCRIPTION_FILE_NAME,
-                    contents: description.as_bytes(),
-                }),
-        )
-        .collect();
-        write_directory_atomically(&self.session_dir(&metadata.id), &files)?;
+        .chain(description.map(|description| (DESCRIPTION_FILE_NAME, description.as_bytes())))
+        .try_for_each(|(name, contents)| directory.write_file(Path::new(name), contents))
+        .and_then(|()| {
+            if holds_attachments {
+                directory.create_subdirectory(Path::new(ATTACHMENTS_DIR_NAME))
+            } else {
+                Ok(())
+            }
+        });
+        match written {
+            Ok(()) => Ok(directory),
+            Err(error) => {
+                directory.discard();
+                Err(error)
+            }
+        }
+    }
+
+    pub fn attach(
+        &mut self,
+        id: &SessionId,
+        name: String,
+        data: &AttachmentData,
+    ) -> Result<(), StoreError> {
+        let staged = self
+            .staged
+            .get_mut(id)
+            .ok_or_else(|| StoreError::UnknownSession(id.clone()))?;
+        let refuse = |error| StoreError::Attachment(id.clone(), error);
+        let Some(&DeclaredAttachment { kind, file }) = staged.declared.get(&name) else {
+            return Err(refuse(AttachmentError::Undeclared(name)));
+        };
+        if staged.attached.contains_key(&name) {
+            return Err(refuse(AttachmentError::AlreadyAttached(name)));
+        }
+        let details = match AttachmentDetails::inspect(kind, data.as_bytes()) {
+            Ok(details) => details,
+            Err(source) => {
+                return Err(refuse(AttachmentError::Unusable { kind, name, source }));
+            }
+        };
+        staged
+            .directory
+            .write_file(&attachment_file(file), data.as_bytes())?;
+        staged
+            .attached
+            .insert(name, StoredAttachment { details, file });
+        Ok(())
+    }
+
+    pub fn commit(&mut self, id: &SessionId) -> Result<SessionSummary, StoreError> {
+        let staged = self
+            .staged
+            .get(id)
+            .ok_or_else(|| StoreError::UnknownSession(id.clone()))?;
+        let not_attached: Vec<String> = staged
+            .declared
+            .keys()
+            .filter(|name| !staged.attached.contains_key(*name))
+            .cloned()
+            .collect();
+        if !not_attached.is_empty() {
+            return Err(StoreError::Attachment(
+                id.clone(),
+                AttachmentError::NotAllAttached(not_attached),
+            ));
+        }
+        let staged = self
+            .staged
+            .remove(id)
+            .expect("a staged session found a moment ago is still staged");
+        let manifest_json = match AttachmentManifest::from_iter(&staged.attached).to_json() {
+            Ok(json) => json,
+            Err(error) => {
+                staged.directory.discard();
+                return Err(io::Error::other(error).into());
+            }
+        };
+        if let Err(error) = staged
+            .directory
+            .write_file(Path::new(ATTACHMENT_MANIFEST_FILE_NAME), &manifest_json)
+        {
+            staged.directory.discard();
+            return Err(error.into());
+        }
+        staged.directory.commit()?;
         let indexed = IndexedSession {
-            diff_stat: DiffStat::of_snapshot(&metadata.filing.subject, &new_session.snapshot),
-            metadata,
+            metadata: staged.metadata,
+            diff_stat: staged.diff_stat,
             decision: None,
+            attachments: staged.attached,
         };
         let summary = indexed.summary();
-        self.index.insert(summary.metadata.id.clone(), indexed);
+        self.index.insert(id.clone(), indexed);
         Ok(summary)
+    }
+
+    pub fn discard_staged(&mut self, id: &SessionId) {
+        if let Some(staged) = self.staged.remove(id) {
+            staged.directory.discard();
+        }
+    }
+
+    pub fn attachment(
+        &self,
+        id: &SessionId,
+        name: &str,
+    ) -> Result<(AttachmentKind, AttachmentData), StoreError> {
+        let indexed = self.indexed(id)?;
+        let Some(stored) = indexed.attachments.get(name) else {
+            return Err(StoreError::Attachment(
+                id.clone(),
+                AttachmentError::Unknown(name.to_owned()),
+            ));
+        };
+        let bytes = fs::read(self.session_dir(id).join(stored.relative_path()))?;
+        Ok((stored.details.kind(), AttachmentData::new(bytes)))
     }
 
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
@@ -185,6 +396,14 @@ impl Store {
             summary: indexed.summary(),
             snapshot,
             description,
+            attachments: indexed
+                .attachments
+                .iter()
+                .map(|(name, stored)| Attachment {
+                    name: name.clone(),
+                    details: stored.details,
+                })
+                .collect(),
         })
     }
 
@@ -275,7 +494,8 @@ impl Store {
             let mut bytes = [0; SessionId::RANDOM_BYTES];
             getrandom::fill(&mut bytes).map_err(io::Error::other)?;
             let id = SessionId::from_random_bytes(bytes);
-            if !self.index.contains_key(&id) && !self.session_dir(&id).exists() {
+            let in_use = self.index.contains_key(&id) || self.staged.contains_key(&id);
+            if !in_use && !self.session_dir(&id).exists() {
                 return Ok(id);
             }
         }
@@ -308,6 +528,7 @@ fn load_indexed_session(
         diff_stat: read_diff_stat(session_dir, &metadata.filing.subject),
         metadata,
         decision: read_decision(session_dir)?,
+        attachments: read_attachments(session_dir)?,
     })
 }
 
@@ -340,6 +561,19 @@ mod tests {
     use super::*;
     use crate::instance::ClaimError;
 
+    impl Store {
+        fn create_published(
+            &mut self,
+            new_session: NewSession,
+            created_at: Timestamp,
+        ) -> Result<SessionSummary, StoreError> {
+            match self.create(new_session, created_at)? {
+                Created::Published(summary) => Ok(summary),
+                Created::Staged(id) => panic!("{id} was staged rather than published"),
+            }
+        }
+    }
+
     fn open_store(root: &Path) -> Store {
         Store::open(Arc::new(Instance::claim(&Home::new(root)).unwrap())).unwrap()
     }
@@ -367,7 +601,7 @@ mod tests {
         let mut store = open_store(root.path());
 
         let metadata = store
-            .create(
+            .create_published(
                 annotate_session("Spec", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
@@ -392,7 +626,7 @@ mod tests {
         let mut store = open_store(root.path());
 
         let metadata = store
-            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .create_published(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
             .unwrap()
             .metadata;
 
@@ -410,7 +644,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let id = store
-            .create(
+            .create_published(
                 NewSession {
                     description: Some("Start with `a.txt`.\n".to_owned()),
                     ..review_session("Diff", "/repo")
@@ -438,7 +672,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let id = store
-            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .create_published(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
             .unwrap()
             .metadata
             .id;
@@ -458,7 +692,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let id = store
-            .create(
+            .create_published(
                 NewSession {
                     description: Some("Start with `a.txt`.\n".to_owned()),
                     ..review_session("Diff", "/repo")
@@ -485,7 +719,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let metadata = store
-            .create(
+            .create_published(
                 annotate_session("Spec", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
@@ -512,7 +746,7 @@ mod tests {
 
     fn filed(store: &mut Store) -> SessionId {
         store
-            .create(
+            .create_published(
                 annotate_session("Spec", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
@@ -595,7 +829,7 @@ mod tests {
         let mut store = open_store(root.path());
         let annotate = filed(&mut store);
         let review = store
-            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .create_published(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
             .unwrap()
             .metadata
             .id;
@@ -656,14 +890,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let older = store
-            .create(
+            .create_published(
                 annotate_session("Older", "/repo"),
                 at("2026-11-29T10:00:00Z"),
             )
             .unwrap()
             .metadata;
         let newer = store
-            .create(
+            .create_published(
                 annotate_session("Newer", "/repo"),
                 at("2026-11-29T11:00:00Z"),
             )
@@ -705,10 +939,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let review = store
-            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .create_published(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
             .unwrap();
         let annotate = store
-            .create(annotate_session("Doc", "/repo"), at("2026-11-29T11:00:00Z"))
+            .create_published(annotate_session("Doc", "/repo"), at("2026-11-29T11:00:00Z"))
             .unwrap();
         drop(store);
 
@@ -731,7 +965,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let review = store
-            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .create_published(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
             .unwrap();
         drop(store);
         fs::write(
@@ -818,7 +1052,7 @@ mod tests {
         let annotate = filed(&mut store);
         let shadowed = filed(&mut store);
         let review = store
-            .create(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
+            .create_published(review_session("Diff", "/repo"), at("2026-11-29T10:00:00Z"))
             .unwrap()
             .metadata
             .id;

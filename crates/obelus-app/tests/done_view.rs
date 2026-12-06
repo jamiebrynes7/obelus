@@ -141,6 +141,7 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
             filing: annotate_filing("Plan", "/repos/alpha"),
             snapshot: PLAN.to_owned(),
             description: None,
+            attachments: Vec::new(),
         },
     );
     decide(
@@ -200,6 +201,7 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
             filing: review_filing("Socket errors", "/repos/beta"),
             snapshot: SOCKET_PATCH.to_owned(),
             description: None,
+            attachments: Vec::new(),
         },
     );
     decide(
@@ -283,6 +285,7 @@ fn a_decided_diff_taller_than_its_viewport_opens_at_its_first_file_header(cx: &m
                 "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}"
             ),
             description: None,
+            attachments: Vec::new(),
         },
     );
     decide(
@@ -347,6 +350,7 @@ fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut Te
             filing: review_filing("Retries", "/repos/beta"),
             snapshot: WIDE_CONTEXT_PATCH.to_owned(),
             description: None,
+            attachments: Vec::new(),
         },
     );
     decide(

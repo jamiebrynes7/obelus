@@ -101,6 +101,7 @@ fn answer(
                 summary,
                 snapshot: MARKDOWN_SNAPSHOT.to_owned(),
                 description: None,
+                attachments: Vec::new(),
             };
             connection.reply(&Response::Session { session });
         }

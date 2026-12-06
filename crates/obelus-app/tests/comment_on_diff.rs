@@ -97,6 +97,7 @@ fn start_reviewing_patch(
             filing: review_filing("Socket errors", "/repos/alpha"),
             snapshot: patch.to_owned(),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap();
     cx.executor().allow_parking();
@@ -477,6 +478,7 @@ fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
                 filing: review_filing("Socket errors, again", "/repos/alpha"),
                 snapshot: SOCKET_PATCH.to_owned(),
                 description: None,
+                attachments: Vec::new(),
             })
             .unwrap();
     wait_until(cx, window, "the second session is listed", |window, _| {

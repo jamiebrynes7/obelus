@@ -167,6 +167,7 @@ mod tests {
             summary: summary("ob-aaaaa1", "2026-11-29T10:00:00Z", filing),
             snapshot: snapshot.to_owned(),
             description: None,
+            attachments: Vec::new(),
         }
     }
 

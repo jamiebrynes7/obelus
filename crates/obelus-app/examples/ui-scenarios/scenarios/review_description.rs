@@ -38,6 +38,7 @@ fn described_review(harness: &Harness) -> anyhow::Result<SessionId> {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
         description: Some(SOCKET_DESCRIPTION.to_owned()),
+        attachments: Vec::new(),
     })
 }
 
@@ -67,6 +68,7 @@ fn review_long_description(harness: &mut Harness) -> anyhow::Result<()> {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
         description: Some(format!("## Where to look\n\n{steps}")),
+        attachments: Vec::new(),
     })?;
     open_listed(harness, &id)?;
     harness.wait_until(

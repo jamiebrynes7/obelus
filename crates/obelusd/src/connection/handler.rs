@@ -1,11 +1,16 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use obelus_protocol::{ErrorCode, Event, NewSession, Request, Response, SessionSummary, Subject};
+use obelus_protocol::{
+    ErrorCode, Event, NewSession, Request, Response, SessionId, SessionSummary, Subject,
+};
 use tokio::sync::broadcast;
 use tokio::task::JoinError;
 
 use crate::queue::Queue;
-use crate::store::StoreError;
+use crate::store::{Created, StoreError};
+
+pub type StagedByThisConnection = BTreeSet<SessionId>;
 
 pub enum Reply {
     Once(Box<Response>),
@@ -15,18 +20,67 @@ pub enum Reply {
     },
 }
 
-pub async fn handle(request: Request, queue: &Arc<Queue>) -> Result<Reply, JoinError> {
+pub async fn handle(
+    request: Request,
+    queue: &Arc<Queue>,
+    staged: &mut StagedByThisConnection,
+) -> Result<Reply, JoinError> {
     let response = match request {
         Request::Create(new_session) => {
-            if let Some(reason) = unfileable_description(&new_session) {
+            if let Some(reason) = unfileable(&new_session) {
                 return Ok(Reply::Once(Box::new(Response::Error {
                     code: ErrorCode::MalformedRequest,
                     message: format!("malformed request: {reason}"),
                 })));
             }
             match off_the_runtime(queue, move |queue| queue.create(new_session)).await? {
-                Ok(metadata) => Response::Created { id: metadata.id },
+                Ok(Created::Published(session)) => Response::Created {
+                    id: session.metadata.id,
+                },
+                Ok(Created::Staged(id)) => {
+                    staged.insert(id.clone());
+                    Response::Created { id }
+                }
                 Err(error) => failure("failed to store session", error),
+            }
+        }
+        Request::Attach { id, name, data } => {
+            if !staged.contains(&id) {
+                return Ok(unknown_session(id));
+            }
+            let attached = {
+                let id = id.clone();
+                off_the_runtime(queue, move |queue| queue.attach(&id, name, &data)).await?
+            };
+            match attached {
+                Ok(()) => Response::Attached,
+                Err(error) => failure(&format!("failed to store an attachment of {id}"), error),
+            }
+        }
+        Request::Commit { id } => {
+            if !staged.contains(&id) {
+                return Ok(unknown_session(id));
+            }
+            let committed = {
+                let id = id.clone();
+                off_the_runtime(queue, move |queue| queue.commit(&id)).await?
+            };
+            match committed {
+                Ok(()) => {
+                    staged.remove(&id);
+                    Response::Committed
+                }
+                Err(error) => failure(&format!("failed to commit {id}"), error),
+            }
+        }
+        Request::Attachment { id, name } => {
+            let read = {
+                let id = id.clone();
+                off_the_runtime(queue, move |queue| queue.attachment(&id, &name)).await?
+            };
+            match read {
+                Ok((kind, data)) => Response::Attachment { kind, data },
+                Err(error) => failure(&format!("failed to read an attachment of {id}"), error),
             }
         }
         Request::Get { id } => {
@@ -71,6 +125,10 @@ pub async fn handle(request: Request, queue: &Arc<Queue>) -> Result<Reply, JoinE
     Ok(Reply::Once(Box::new(response)))
 }
 
+fn unfileable(new_session: &NewSession) -> Option<&'static str> {
+    unfileable_description(new_session).or_else(|| unfileable_attachments(new_session))
+}
+
 fn unfileable_description(new_session: &NewSession) -> Option<&'static str> {
     let description = new_session.description.as_deref()?;
     if new_session.filing.subject != Subject::Review {
@@ -80,6 +138,19 @@ fn unfileable_description(new_session: &NewSession) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+fn unfileable_attachments(new_session: &NewSession) -> Option<&'static str> {
+    let carries_attachments = !new_session.attachments.is_empty();
+    (carries_attachments && new_session.filing.subject == Subject::Review)
+        .then_some("a review carries no attachments")
+}
+
+fn unknown_session(id: SessionId) -> Reply {
+    Reply::Once(Box::new(Response::Error {
+        code: ErrorCode::UnknownSession,
+        message: StoreError::UnknownSession(id).to_string(),
+    }))
 }
 
 async fn off_the_runtime<T: Send + 'static>(
@@ -100,7 +171,9 @@ fn failure(context: &str, error: StoreError) -> Response {
             code: ErrorCode::AlreadyDecided,
             message: error.to_string(),
         },
-        StoreError::MisfittingAnchor(..) => Response::Error {
+        StoreError::MisfittingAnchor(..)
+        | StoreError::Attachment(..)
+        | StoreError::DeclaredTwice(_) => Response::Error {
             code: ErrorCode::MalformedRequest,
             message: format!("malformed request: {error}"),
         },

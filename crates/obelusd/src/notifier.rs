@@ -62,7 +62,7 @@ mod tests {
     use crate::clock::SystemClock;
     use crate::instance::Instance;
     use crate::queue::Queue;
-    use crate::store::Store;
+    use crate::store::{Created, Store};
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -100,9 +100,18 @@ mod tests {
         let (replied, reply) = mpsc::channel();
         let queue = Arc::clone(queue);
         let new_session = annotate_session(title, "/repo");
-        thread::spawn(move || replied.send(queue.create(new_session)));
+        thread::spawn(move || {
+            let created = match queue
+                .create(new_session)
+                .expect("create stores the session")
+            {
+                Created::Published(session) => session.metadata,
+                Created::Staged(id) => panic!("{id} was staged rather than published"),
+            };
+            replied.send(created)
+        });
         match reply.recv_timeout(PATIENCE) {
-            Ok(created) => created.expect("create stores the session"),
+            Ok(created) => created,
             Err(RecvTimeoutError::Timeout) => panic!("create did not reply within {PATIENCE:?}"),
             Err(RecvTimeoutError::Disconnected) => panic!("create panicked before replying"),
         }

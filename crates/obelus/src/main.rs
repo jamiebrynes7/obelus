@@ -2,6 +2,7 @@ mod commands;
 mod exit;
 mod failure;
 mod git;
+mod local_images;
 mod output;
 
 use std::path::PathBuf;

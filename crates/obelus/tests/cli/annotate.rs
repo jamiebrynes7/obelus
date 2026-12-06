@@ -1,8 +1,10 @@
 use std::fs;
 use std::process::Command;
 
+use obelus_protocol::test_support::{gif_header, png_header};
 use obelus_protocol::{
-    DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId, Subject, VersionMismatch,
+    Attachment, AttachmentDetails, AttachmentKind, DaemonHello, Home, MAX_REQUEST_BYTES,
+    PROTOCOL_VERSION, SessionId, Subject, VersionMismatch,
 };
 
 use crate::support::{
@@ -281,4 +283,120 @@ fn filing_with_no_obelus_home_to_find_the_daemon_is_a_usage_error() {
         "{}",
         stderr(&output)
     );
+}
+
+fn image(name: &str, width: u32, height: u32) -> Attachment {
+    Attachment {
+        name: name.to_owned(),
+        details: AttachmentDetails::Image { width, height },
+    }
+}
+
+#[test]
+fn files_a_doc_with_its_local_images_as_attachments() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::create_dir(workdir.path().join("shots")).unwrap();
+    fs::write(workdir.path().join("shots/queue.png"), png_header(640, 480)).unwrap();
+    fs::write(workdir.path().join("my shot.gif"), gif_header(3, 2)).unwrap();
+    let absolute = elsewhere.path().join("abs.png");
+    fs::write(&absolute, png_header(10, 20)).unwrap();
+    let doc = format!(
+        "# Doc\n\n![queue](shots/queue.png)\n\n![again](shots/queue.png)\n\n\
+         ![spaced](my%20shot.gif)\n\n![absolute][abs]\n\n\
+         ![remote](https://example.com/r.png)\n\n[abs]: {}\n",
+        absolute.display()
+    );
+    fs::write(workdir.path().join("doc.md"), &doc).unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &["annotate", "--title", "Doc", "doc.md"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let id = only_filed_id(&daemon);
+    let mut client = daemon.client();
+    let session = client.get(id.clone()).unwrap();
+    assert_eq!(session.snapshot, doc);
+    let absolute_name = absolute.display().to_string();
+    let mut expected = vec![
+        image(&absolute_name, 10, 20),
+        image("my%20shot.gif", 3, 2),
+        image("shots/queue.png", 640, 480),
+    ];
+    expected.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(session.attachments, expected);
+    let (kind, data) = client.attachment(id, "my%20shot.gif".to_owned()).unwrap();
+    assert_eq!(kind, AttachmentKind::Image);
+    assert_eq!(data.into_bytes(), gif_header(3, 2));
+}
+
+#[test]
+fn a_doc_with_only_remote_images_is_filed_without_attachments() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    fs::write(
+        workdir.path().join("doc.md"),
+        "![a](https://example.com/a.png) ![b](data:image/png;base64,AAAA)\n",
+    )
+    .unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &["annotate", "--title", "Doc", "doc.md"],
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let id = only_filed_id(&daemon);
+    assert_eq!(daemon.client().get(id).unwrap().attachments, []);
+}
+
+#[test]
+fn unusable_local_images_exit_1_listing_every_one_and_file_nothing() {
+    let daemon = TestDaemon::start();
+    let workdir = tempfile::tempdir().unwrap();
+    fs::write(workdir.path().join("good.png"), png_header(1, 1)).unwrap();
+    fs::write(
+        workdir.path().join("vector.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#,
+    )
+    .unwrap();
+    fs::create_dir(workdir.path().join("folder.png")).unwrap();
+    let mut huge = png_header(1, 1);
+    huge.resize(MAX_REQUEST_BYTES / 4 * 3 + 1, 0);
+    fs::write(workdir.path().join("huge.png"), huge).unwrap();
+    fs::write(
+        workdir.path().join("doc.md"),
+        "![ok](good.png) ![gone](missing.png) ![svg](vector.svg) ![dir](folder.png) ![big](huge.png)\n",
+    )
+    .unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        workdir.path(),
+        &["annotate", "--title", "Doc", "doc.md"],
+    );
+
+    assert_eq!(output.status.code(), Some(1));
+    let message = stderr(&output);
+    assert!(
+        message.contains("cannot file doc.md: 4 of its local images cannot be attached"),
+        "{message}"
+    );
+    for expected in [
+        "missing.png: missing",
+        "vector.svg: unsupported format",
+        "folder.png: unreadable",
+        "huge.png: too large",
+    ] {
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+    assert!(!message.contains("good.png"), "{message}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(daemon.list(), []);
+    assert!(daemon.session_dir_names().is_empty());
 }

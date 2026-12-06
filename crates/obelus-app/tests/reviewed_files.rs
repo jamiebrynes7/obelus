@@ -30,6 +30,7 @@ fn file_patch(daemon: &TestDaemon, title: &str) -> SessionId {
             filing: review_filing(title, "/repos/alpha"),
             snapshot: TWO_FILES.to_owned(),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap()
 }
@@ -286,6 +287,7 @@ fn long_file_then_notes(daemon: &TestDaemon, title: &str) -> SessionId {
                     .unwrap()
             ),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap()
 }

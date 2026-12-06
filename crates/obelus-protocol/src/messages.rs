@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+use crate::attachment::{AttachmentData, AttachmentKind};
 use crate::decision::{Decision, Ruling};
 use crate::session::{NewSession, Session, SessionId, SessionSummary};
 
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
@@ -42,8 +43,20 @@ pub enum DaemonHello {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
     Create(NewSession),
+    Attach {
+        id: SessionId,
+        name: String,
+        data: AttachmentData,
+    },
+    Commit {
+        id: SessionId,
+    },
     Get {
         id: SessionId,
+    },
+    Attachment {
+        id: SessionId,
+        name: String,
     },
     List,
     Decide {
@@ -60,13 +73,32 @@ pub enum Request {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Response {
-    Created { id: SessionId },
-    Session { session: Session },
-    Sessions { sessions: Vec<SessionSummary> },
-    Subscribed { sessions: Vec<SessionSummary> },
-    Decided { decision: Decision },
+    Created {
+        id: SessionId,
+    },
+    Attached,
+    Committed,
+    Session {
+        session: Session,
+    },
+    Attachment {
+        kind: AttachmentKind,
+        data: AttachmentData,
+    },
+    Sessions {
+        sessions: Vec<SessionSummary>,
+    },
+    Subscribed {
+        sessions: Vec<SessionSummary>,
+    },
+    Decided {
+        decision: Decision,
+    },
     Pending,
-    Error { code: ErrorCode, message: String },
+    Error {
+        code: ErrorCode,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,10 +114,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::Verdict;
     use crate::test_support::{
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_decision, annotate_filing, annotate_session,
-        decided, review_decision, review_filing, review_session, session_id, summary,
+        decided, png_header, review_decision, review_filing, review_session, session_id, summary,
+    };
+    use crate::{
+        Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind,
+        Verdict,
     };
 
     #[test]
@@ -189,6 +224,119 @@ mod tests {
     }
 
     #[test]
+    fn create_declares_its_attachments_beside_the_snapshot() {
+        let doc = NewSession {
+            attachments: vec![AttachmentDeclaration {
+                name: "shots/queue.png".to_owned(),
+                kind: AttachmentKind::Image,
+            }],
+            ..annotate_session("Spec", "/repo")
+        };
+
+        assert_eq!(
+            serde_json::to_value(Request::Create(doc)).unwrap(),
+            json!({
+                "type": "create",
+                "title": "Spec",
+                "group": "/repo",
+                "kind": "annotate",
+                "path": "/repo/doc.md",
+                "snapshot": "# Doc\n",
+                "attachments": [{"name": "shots/queue.png", "kind": "image"}],
+            })
+        );
+    }
+
+    #[test]
+    fn a_create_sent_without_attachments_reads_as_declaring_none() {
+        let line = r#"{"type":"create","title":"Spec","group":"/r","kind":"annotate","path":"/r/a.md","snapshot":""}"#;
+
+        let Request::Create(new_session) = serde_json::from_str(line).unwrap() else {
+            panic!("a create request did not decode as one");
+        };
+
+        assert_eq!(new_session.attachments, []);
+    }
+
+    #[test]
+    fn attach_carries_the_bytes_as_base64() {
+        let request = Request::Attach {
+            id: session_id("ob-abc123"),
+            name: "shots/queue.png".to_owned(),
+            data: AttachmentData::new(b"\x89PNG".to_vec()),
+        };
+
+        assert_eq!(
+            serde_json::to_value(request).unwrap(),
+            json!({
+                "type": "attach",
+                "id": "ob-abc123",
+                "name": "shots/queue.png",
+                "data": "iVBORw==",
+            })
+        );
+    }
+
+    #[test]
+    fn commit_and_attachment_requests_have_their_wire_shapes() {
+        assert_eq!(
+            serde_json::to_value(Request::Commit {
+                id: session_id("ob-abc123")
+            })
+            .unwrap(),
+            json!({"type": "commit", "id": "ob-abc123"})
+        );
+        assert_eq!(
+            serde_json::to_value(Request::Attachment {
+                id: session_id("ob-abc123"),
+                name: "shots/queue.png".to_owned(),
+            })
+            .unwrap(),
+            json!({"type": "attachment", "id": "ob-abc123", "name": "shots/queue.png"})
+        );
+    }
+
+    #[test]
+    fn attachment_answers_with_its_kind_and_bytes() {
+        let response = Response::Attachment {
+            kind: AttachmentKind::Image,
+            data: AttachmentData::new(b"\x89PNG".to_vec()),
+        };
+
+        assert_eq!(
+            serde_json::to_value(response).unwrap(),
+            json!({"type": "attachment", "kind": "image", "data": "iVBORw=="})
+        );
+    }
+
+    #[test]
+    fn a_session_lists_its_attachments_without_their_bytes() {
+        let session = Session {
+            summary: summary(
+                "ob-abc123",
+                "2026-11-29T10:00:00Z",
+                annotate_filing("Spec", "/repo"),
+            ),
+            snapshot: MARKDOWN_SNAPSHOT.to_owned(),
+            description: None,
+            attachments: vec![Attachment {
+                name: "shots/queue.png".to_owned(),
+                details: AttachmentDetails::Image {
+                    width: 640,
+                    height: 480,
+                },
+            }],
+        };
+
+        let json = serde_json::to_value(&session).unwrap();
+
+        assert_eq!(
+            json["attachments"],
+            json!([{"name": "shots/queue.png", "kind": "image", "width": 640, "height": 480}])
+        );
+    }
+
+    #[test]
     fn a_review_created_with_a_description_carries_it_beside_the_snapshot() {
         let review = NewSession {
             description: Some("Start with `a.txt`.\n".to_owned()),
@@ -264,8 +412,27 @@ mod tests {
     fn requests_roundtrip() {
         let requests = [
             Request::Create(annotate_session("Spec", "/repo")),
+            Request::Create(NewSession {
+                attachments: vec![AttachmentDeclaration {
+                    name: "shots/queue.png".to_owned(),
+                    kind: AttachmentKind::Image,
+                }],
+                ..annotate_session("Spec", "/repo")
+            }),
+            Request::Attach {
+                id: session_id("ob-abc123"),
+                name: "shots/queue.png".to_owned(),
+                data: AttachmentData::new(png_header(640, 480)),
+            },
+            Request::Commit {
+                id: session_id("ob-abc123"),
+            },
             Request::Get {
                 id: session_id("ob-abc123"),
+            },
+            Request::Attachment {
+                id: session_id("ob-abc123"),
+                name: "shots/queue.png".to_owned(),
             },
             Request::List,
             Request::Decide {
@@ -294,12 +461,25 @@ mod tests {
             Response::Created {
                 id: session_id("ob-abc123"),
             },
+            Response::Attached,
+            Response::Committed,
             Response::Session {
                 session: Session {
                     summary: filed.clone(),
                     snapshot: MARKDOWN_SNAPSHOT.to_owned(),
                     description: None,
+                    attachments: vec![Attachment {
+                        name: "shots/queue.png".to_owned(),
+                        details: AttachmentDetails::Image {
+                            width: 640,
+                            height: 480,
+                        },
+                    }],
                 },
+            },
+            Response::Attachment {
+                kind: AttachmentKind::Image,
+                data: AttachmentData::new(png_header(640, 480)),
             },
             Response::Session {
                 session: Session {
@@ -310,6 +490,7 @@ mod tests {
                     ),
                     snapshot: PATCH_SNAPSHOT.to_owned(),
                     description: Some("Start with `a.txt`.\n".to_owned()),
+                    attachments: Vec::new(),
                 },
             },
             Response::Sessions {

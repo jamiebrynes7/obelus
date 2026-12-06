@@ -1,12 +1,18 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use obelus_protocol::{Decision, DiffStat, SessionId, SessionMetadata, Subject};
 
+use super::attachment_manifest::{
+    AttachmentManifest, StoredAttachment, UnreadableAttachmentManifest,
+};
 use super::decision_record::{DecisionRecord, InvalidDecisionRecord, UnreadableDecisionRecord};
 use super::records::{InvalidSessionRecord, SessionRecord, UnreadableSessionRecord};
-use super::{DECISION_FILE_NAME, RECORD_FILE_NAME, snapshot_file_name};
+use super::{
+    ATTACHMENT_MANIFEST_FILE_NAME, DECISION_FILE_NAME, RECORD_FILE_NAME, snapshot_file_name,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CorruptSession {
@@ -26,6 +32,10 @@ pub enum CorruptSession {
     InvalidDecisionRecord(#[from] InvalidDecisionRecord),
     #[error("snapshot {file} is missing or not a file")]
     MissingSnapshot { file: &'static str },
+    #[error(transparent)]
+    UnreadableAttachmentManifest(#[from] UnreadableAttachmentManifest),
+    #[error("attachment {name:?} is stored as {}, which is missing or not a file", .file.display())]
+    MissingAttachment { name: String, file: PathBuf },
     #[error("session record names {recorded} but is stored under {stored_under}")]
     MisplacedSessionRecord {
         recorded: SessionId,
@@ -66,6 +76,34 @@ pub fn read_decision(session_dir: &Path) -> Result<Option<Decision>, CorruptSess
     Ok(Some(Decision::try_from(DecisionRecord::try_from(
         json.as_slice(),
     )?)?))
+}
+
+pub fn read_attachments(
+    session_dir: &Path,
+) -> Result<BTreeMap<String, StoredAttachment>, CorruptSession> {
+    let json = match fs::read(session_dir.join(ATTACHMENT_MANIFEST_FILE_NAME)) {
+        Ok(json) => json,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(source) => {
+            return Err(CorruptSession::Io {
+                file: ATTACHMENT_MANIFEST_FILE_NAME,
+                source,
+            });
+        }
+    };
+    let attachments = AttachmentManifest::try_from(json.as_slice())?.into_attachments()?;
+    for (name, stored) in &attachments {
+        let file = stored.relative_path();
+        let present =
+            fs::metadata(session_dir.join(&file)).is_ok_and(|metadata| metadata.is_file());
+        if !present {
+            return Err(CorruptSession::MissingAttachment {
+                name: name.clone(),
+                file,
+            });
+        }
+    }
+    Ok(attachments)
 }
 
 pub fn read_diff_stat(session_dir: &Path, subject: &Subject) -> Option<DiffStat> {

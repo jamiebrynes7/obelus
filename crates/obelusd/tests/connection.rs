@@ -3,9 +3,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use obelus_protocol::test_support::{
-    annotate_decision, annotate_session, review_decision, review_session, session_id,
+    annotate_decision, annotate_session, gif_header, png_header, review_decision, review_session,
+    session_id,
 };
 use obelus_protocol::{
+    Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind,
     DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
     Response, Ruling, SessionId, Verdict, VersionMismatch,
 };
@@ -667,4 +669,385 @@ fn subscribers_are_told_when_a_running_daemon_prunes_a_decided_session() {
     let mut client = connect(&daemon);
     client.handshake();
     assert_eq!(listed_sessions(&mut client), [pending]);
+}
+
+fn image_declarations(names: &[&str]) -> Vec<AttachmentDeclaration> {
+    names
+        .iter()
+        .map(|name| AttachmentDeclaration {
+            name: (*name).to_owned(),
+            kind: AttachmentKind::Image,
+        })
+        .collect()
+}
+
+fn doc_with_images(names: &[&str]) -> NewSession {
+    NewSession {
+        attachments: image_declarations(names),
+        ..annotate_session("Doc with images", "/repo")
+    }
+}
+
+impl RawConnection {
+    fn stage(&mut self, names: &[&str]) -> SessionId {
+        match self.request(&Request::Create(doc_with_images(names))) {
+            Response::Created { id } => id,
+            other => panic!("expected created, got {other:?}"),
+        }
+    }
+
+    fn attach(&mut self, id: &SessionId, name: &str, bytes: Vec<u8>) -> Response {
+        self.request(&Request::Attach {
+            id: id.clone(),
+            name: name.to_owned(),
+            data: AttachmentData::new(bytes),
+        })
+    }
+
+    fn commit(&mut self, id: &SessionId) -> Response {
+        self.request(&Request::Commit { id: id.clone() })
+    }
+
+    fn file_with_images(&mut self, images: &[(&str, Vec<u8>)]) -> SessionId {
+        let names: Vec<&str> = images.iter().map(|(name, _)| *name).collect();
+        let id = self.stage(&names);
+        for (name, bytes) in images {
+            assert_eq!(self.attach(&id, name, bytes.clone()), Response::Attached);
+        }
+        assert_eq!(self.commit(&id), Response::Committed);
+        id
+    }
+}
+
+fn expect_malformed(response: Response, mentioning: &str) {
+    let (code, message) = expect_error(response);
+    assert_eq!(code, ErrorCode::MalformedRequest, "{message}");
+    assert!(message.contains(mentioning), "{message}");
+}
+
+fn expect_unknown_session(response: Response) {
+    let (code, message) = expect_error(response);
+    assert_eq!(code, ErrorCode::UnknownSession, "{message}");
+}
+
+fn wait_until(condition: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + REPLY_TIMEOUT;
+    while !condition() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition not met within {REPLY_TIMEOUT:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn create_attach_commit_publishes_the_session_with_its_attachments() {
+    let daemon = TestDaemon::start();
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+    subscribed_sessions(subscriber.request(&Request::Subscribe));
+    let mut filer = connect(&daemon);
+    filer.handshake();
+
+    let id = filer.file_with_images(&[
+        ("shots/queue.png", png_header(640, 480)),
+        ("b.gif", gif_header(3, 2)),
+    ]);
+
+    let Event::Created { session } = subscriber.receive() else {
+        panic!("expected a created event");
+    };
+    assert_eq!(session.metadata.id, id);
+    let Response::Session { session } = filer.request(&Request::Get { id: id.clone() }) else {
+        panic!("expected the session");
+    };
+    assert_eq!(
+        session.attachments,
+        [
+            Attachment {
+                name: "b.gif".to_owned(),
+                details: AttachmentDetails::Image {
+                    width: 3,
+                    height: 2
+                },
+            },
+            Attachment {
+                name: "shots/queue.png".to_owned(),
+                details: AttachmentDetails::Image {
+                    width: 640,
+                    height: 480
+                },
+            },
+        ]
+    );
+    assert_eq!(
+        filer.request(&Request::Attachment {
+            id: id.clone(),
+            name: "shots/queue.png".to_owned(),
+        }),
+        Response::Attachment {
+            kind: AttachmentKind::Image,
+            data: AttachmentData::new(png_header(640, 480)),
+        }
+    );
+    assert_eq!(listed_sessions(&mut filer), [id]);
+}
+
+#[test]
+fn a_staged_session_is_invisible_until_committed() {
+    let daemon = TestDaemon::start();
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+    subscribed_sessions(subscriber.request(&Request::Subscribe));
+    let mut filer = connect(&daemon);
+    filer.handshake();
+
+    let staged = filer.stage(&["a.png"]);
+    assert_eq!(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        Response::Attached
+    );
+
+    assert_eq!(listed_sessions(&mut filer), []);
+    expect_unknown_session(filer.request(&Request::Get { id: staged.clone() }));
+    let mut late_subscriber = connect(&daemon);
+    late_subscriber.handshake();
+    assert_eq!(
+        subscribed_sessions(late_subscriber.request(&Request::Subscribe)),
+        []
+    );
+    let published = filer.file("Published");
+    let Event::Created { session } = subscriber.receive() else {
+        panic!("expected a created event");
+    };
+    assert_eq!(session.metadata.id, published);
+}
+
+#[test]
+fn closing_the_connection_before_commit_discards_the_staged_session() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["a.png", "b.png"]);
+    assert_eq!(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        Response::Attached
+    );
+    assert!(!daemon.session_dir_names().is_empty());
+
+    drop(filer);
+
+    wait_until(|| daemon.session_dir_names().is_empty());
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(listed_sessions(&mut client), []);
+}
+
+#[test]
+fn a_connection_that_subscribes_after_staging_discards_it_when_closed() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    filer.stage(&["a.png"]);
+    subscribed_sessions(filer.request(&Request::Subscribe));
+    assert!(!daemon.session_dir_names().is_empty());
+
+    drop(filer);
+
+    wait_until(|| daemon.session_dir_names().is_empty());
+}
+
+#[test]
+fn another_connection_cannot_attach_to_or_commit_a_staged_session() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["a.png"]);
+    let mut intruder = connect(&daemon);
+    intruder.handshake();
+
+    expect_unknown_session(intruder.attach(&staged, "a.png", png_header(1, 1)));
+    expect_unknown_session(intruder.commit(&staged));
+
+    assert_eq!(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        Response::Attached
+    );
+    assert_eq!(filer.commit(&staged), Response::Committed);
+}
+
+#[test]
+fn attach_or_commit_of_an_unknown_or_committed_session_is_unknown() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let committed = filer.file_with_images(&[("a.png", png_header(1, 1))]);
+    let published = filer.file("Published");
+
+    for id in [committed, published, session_id("ob-zzzzzz")] {
+        expect_unknown_session(filer.attach(&id, "a.png", png_header(1, 1)));
+        expect_unknown_session(filer.commit(&id));
+    }
+}
+
+#[test]
+fn commit_with_attachments_missing_is_refused_and_the_session_stays_staged() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["a.png", "b.png", "c.png"]);
+    assert_eq!(
+        filer.attach(&staged, "b.png", png_header(1, 1)),
+        Response::Attached
+    );
+
+    expect_malformed(filer.commit(&staged), "a.png, c.png");
+
+    assert_eq!(listed_sessions(&mut filer), []);
+    assert_eq!(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        Response::Attached
+    );
+    assert_eq!(
+        filer.attach(&staged, "c.png", png_header(1, 1)),
+        Response::Attached
+    );
+    assert_eq!(filer.commit(&staged), Response::Committed);
+}
+
+#[test]
+fn an_undeclared_repeated_or_mismatched_attachment_is_malformed() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["a.png", "b.svg"]);
+    assert_eq!(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        Response::Attached
+    );
+
+    expect_malformed(
+        filer.attach(&staged, "other.png", png_header(1, 1)),
+        "\"other.png\" was not declared",
+    );
+    expect_malformed(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        "\"a.png\" is already attached",
+    );
+    expect_malformed(
+        filer.attach(&staged, "b.svg", b"<svg/>".to_vec()),
+        "unsupported format",
+    );
+}
+
+#[test]
+fn a_create_declaring_attachments_for_a_review_or_twice_is_malformed() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let review = NewSession {
+        attachments: image_declarations(&["a.png"]),
+        ..review_session("Diff", "/repo")
+    };
+
+    expect_malformed(
+        filer.request(&Request::Create(review)),
+        "a review carries no attachments",
+    );
+    expect_malformed(
+        filer.request(&Request::Create(doc_with_images(&["a.png", "a.png"]))),
+        "\"a.png\" is declared twice",
+    );
+    assert!(daemon.session_dir_names().is_empty());
+}
+
+#[test]
+fn asking_for_an_unknown_attachment_is_malformed_and_of_an_unknown_session_is_unknown() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let id = filer.file_with_images(&[("a.png", png_header(1, 1))]);
+
+    expect_malformed(
+        filer.request(&Request::Attachment {
+            id,
+            name: "missing.png".to_owned(),
+        }),
+        "no attachment named \"missing.png\"",
+    );
+    expect_unknown_session(filer.request(&Request::Attachment {
+        id: session_id("ob-zzzzzz"),
+        name: "a.png".to_owned(),
+    }));
+}
+
+#[test]
+fn attachments_survive_a_restart() {
+    let mut daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let id = filer.file_with_images(&[("a.png", png_header(4, 5))]);
+    drop(filer);
+
+    daemon.restart();
+
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(
+        client.request(&Request::Attachment {
+            id,
+            name: "a.png".to_owned(),
+        }),
+        Response::Attachment {
+            kind: AttachmentKind::Image,
+            data: AttachmentData::new(png_header(4, 5)),
+        }
+    );
+}
+
+#[test]
+fn a_session_staged_when_the_daemon_stopped_is_discarded_at_startup() {
+    let mut daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["a.png"]);
+    assert_eq!(
+        filer.attach(&staged, "a.png", png_header(1, 1)),
+        Response::Attached
+    );
+    assert!(!daemon.session_dir_names().is_empty());
+
+    daemon.restart();
+
+    assert_eq!(daemon.session_dir_names(), Vec::<String>::new());
+    let mut client = connect(&daemon);
+    client.handshake();
+    expect_unknown_session(client.commit(&staged));
+}
+
+#[test]
+fn a_session_whose_attachments_are_unreadable_or_missing_is_skipped_at_startup() {
+    let mut daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let intact = filer.file_with_images(&[("a.png", png_header(1, 1))]);
+    let bad_manifest = filer.file_with_images(&[("a.png", png_header(1, 1))]);
+    let missing_file = filer.file_with_images(&[("a.png", png_header(1, 1))]);
+    drop(filer);
+    daemon.stop();
+    std::fs::write(
+        daemon.session_dir(&bad_manifest).join("attachments.json"),
+        b"not json",
+    )
+    .unwrap();
+    std::fs::remove_file(daemon.session_dir(&missing_file).join("attachments/0")).unwrap();
+
+    daemon.restart();
+
+    let mut client = connect(&daemon);
+    client.handshake();
+    assert_eq!(listed_sessions(&mut client), [intact]);
+    assert!(daemon.session_dir(&bad_manifest).exists());
+    assert!(daemon.session_dir(&missing_file).exists());
 }

@@ -71,6 +71,7 @@ fn open(harness: &mut Harness, doc: &str) -> anyhow::Result<()> {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: doc.to_owned(),
         description: None,
+        attachments: Vec::new(),
     })?;
     harness.wait_until("the session is listed", |window, _| {
         listed_titles(window).len() == 1

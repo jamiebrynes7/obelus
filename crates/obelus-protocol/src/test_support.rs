@@ -34,6 +34,7 @@ pub fn annotate_session(title: &str, group: impl AsRef<Path>) -> NewSession {
         filing: annotate_filing(title, group),
         snapshot: MARKDOWN_SNAPSHOT.to_owned(),
         description: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -50,6 +51,7 @@ pub fn review_session(title: &str, group: impl AsRef<Path>) -> NewSession {
         filing: review_filing(title, group),
         snapshot: PATCH_SNAPSHOT.to_owned(),
         description: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -129,4 +131,35 @@ pub fn lines(first: u32, last: u32) -> LineRange {
 
 fn timestamp(timestamp: &str) -> Timestamp {
     timestamp.parse().expect("fixture timestamp is a timestamp")
+}
+
+pub fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut header = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    header.extend(width.to_be_bytes());
+    header.extend(height.to_be_bytes());
+    header.extend(b"\x08\x06\0\0\0\0\0\0\0");
+    header
+}
+
+pub fn jpeg_header(width: u16, height: u16) -> Vec<u8> {
+    let mut header = b"\xff\xd8\xff\xc0\0\x11\x08".to_vec();
+    header.extend(height.to_be_bytes());
+    header.extend(width.to_be_bytes());
+    header.extend(b"\x03\x01\x22\0\x02\x11\x01\x03\x11\x01");
+    header
+}
+
+pub fn gif_header(width: u16, height: u16) -> Vec<u8> {
+    let mut header = b"GIF89a".to_vec();
+    header.extend(width.to_le_bytes());
+    header.extend(height.to_le_bytes());
+    header.extend(b"\0\0\0;");
+    header
+}
+
+pub fn webp_header(width: u32, height: u32) -> Vec<u8> {
+    let mut header = b"RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0".to_vec();
+    header.extend(&(width - 1).to_le_bytes()[..3]);
+    header.extend(&(height - 1).to_le_bytes()[..3]);
+    header
 }

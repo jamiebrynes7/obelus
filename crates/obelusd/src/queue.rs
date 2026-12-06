@@ -2,12 +2,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use obelus_protocol::{
-    Decision, Event, NewSession, Ruling, Session, SessionId, SessionMetadata, SessionSummary,
+    AttachmentData, AttachmentKind, Decision, Event, NewSession, Ruling, Session, SessionId,
+    SessionSummary,
 };
 use tokio::sync::broadcast;
 
 use crate::clock::Clock;
-use crate::store::{Store, StoreError};
+use crate::store::{Created, Store, StoreError};
 
 const EVENT_BACKLOG: usize = 256;
 
@@ -26,12 +27,49 @@ impl Queue {
         }
     }
 
-    pub fn create(&self, new_session: NewSession) -> Result<SessionMetadata, StoreError> {
+    pub fn create(&self, new_session: NewSession) -> Result<Created, StoreError> {
         let mut store = self.lock();
-        let session = store.create(new_session, self.clock.now())?;
-        let metadata = session.metadata.clone();
+        let filed = store.create(new_session, self.clock.now())?;
+        if let Created::Published(session) = &filed {
+            self.announce_created(session.clone());
+        }
+        Ok(filed)
+    }
+
+    pub fn attach(
+        &self,
+        id: &SessionId,
+        name: String,
+        data: &AttachmentData,
+    ) -> Result<(), StoreError> {
+        self.lock().attach(id, name, data)
+    }
+
+    pub fn commit(&self, id: &SessionId) -> Result<(), StoreError> {
+        let mut store = self.lock();
+        let session = store.commit(id)?;
+        self.announce_created(session);
+        Ok(())
+    }
+
+    pub fn discard_staged(&self, ids: impl IntoIterator<Item = SessionId>) {
+        let mut store = self.lock();
+        for id in ids {
+            tracing::info!(session = %id, "discarding a session its connection never committed");
+            store.discard_staged(&id);
+        }
+    }
+
+    pub fn attachment(
+        &self,
+        id: &SessionId,
+        name: &str,
+    ) -> Result<(AttachmentKind, AttachmentData), StoreError> {
+        self.lock().attachment(id, name)
+    }
+
+    fn announce_created(&self, session: SessionSummary) {
         let _undelivered_without_subscribers = self.events.send(Event::Created { session });
-        Ok(metadata)
     }
 
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
@@ -93,6 +131,13 @@ mod tests {
 
     const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+    fn published_id(filed: Created) -> SessionId {
+        match filed {
+            Created::Published(session) => session.metadata.id,
+            Created::Staged(id) => panic!("{id} was staged rather than published"),
+        }
+    }
+
     fn queue_on(root: &std::path::Path, clock: Arc<TestClock>) -> Queue {
         let store = Store::open(Arc::new(Instance::claim(&Home::new(root)).unwrap())).unwrap();
         Queue::new(store, clock)
@@ -105,18 +150,9 @@ mod tests {
         let queue = queue_on(root.path(), Arc::clone(&clock));
         let decided_at: Timestamp = "2027-01-01T00:00:00Z".parse().unwrap();
         clock.set(decided_at);
-        let pending = queue
-            .create(annotate_session("Pending", "/repo"))
-            .unwrap()
-            .id;
-        let expired = queue
-            .create(annotate_session("Expired", "/repo"))
-            .unwrap()
-            .id;
-        let recent = queue
-            .create(annotate_session("Recent", "/repo"))
-            .unwrap()
-            .id;
+        let pending = published_id(queue.create(annotate_session("Pending", "/repo")).unwrap());
+        let expired = published_id(queue.create(annotate_session("Expired", "/repo")).unwrap());
+        let recent = published_id(queue.create(annotate_session("Recent", "/repo")).unwrap());
         let ruling = annotate_decision("2027-01-01T00:00:00Z").ruling;
         queue.decide(&expired, ruling.clone()).unwrap();
         clock.set(decided_at + SignedDuration::from_hours(24));

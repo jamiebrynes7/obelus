@@ -47,6 +47,7 @@ fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
             filing: review_filing(title, "/repos/alpha"),
             snapshot: patch.to_owned(),
             description: None,
+            attachments: Vec::new(),
         },
     )
 }
