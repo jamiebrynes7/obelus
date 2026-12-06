@@ -3,9 +3,10 @@
 title: Decide which Obelus.app bundle the LaunchAgent obelusd runs from
 status: todo
 type: task
+priority: normal
 created_at: 2026-11-30T20:36:56Z
-updated_at: 2026-11-30T20:36:56Z
-blocking:
+updated_at: 2026-12-06T17:35:03Z
+blocked_by:
     - obelus-ehyz
 ---
 
