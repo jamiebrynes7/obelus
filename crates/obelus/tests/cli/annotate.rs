@@ -305,7 +305,9 @@ fn files_a_doc_with_its_local_images_as_attachments() {
     let doc = format!(
         "# Doc\n\n![queue](shots/queue.png)\n\n![again](shots/queue.png)\n\n\
          ![spaced](my%20shot.gif)\n\n![absolute][abs]\n\n\
-         ![remote](https://example.com/r.png)\n\n[abs]: {}\n",
+         ![raw](shots/queue.png?raw=true)\n\n![dark](my%20shot.gif#gh-dark-mode-only)\n\n\
+         ![remote](https://example.com/r.png)\n\n![protocol-relative](//example.com/p.png)\n\n\
+         [abs]: {}\n",
         absolute.display()
     );
     fs::write(workdir.path().join("doc.md"), &doc).unwrap();
@@ -325,7 +327,9 @@ fn files_a_doc_with_its_local_images_as_attachments() {
     let mut expected = vec![
         image(&absolute_name, 10, 20),
         image("my%20shot.gif", 3, 2),
+        image("my%20shot.gif#gh-dark-mode-only", 3, 2),
         image("shots/queue.png", 640, 480),
+        image("shots/queue.png?raw=true", 640, 480),
     ];
     expected.sort_by(|a, b| a.name.cmp(&b.name));
     assert_eq!(session.attachments, expected);
@@ -371,7 +375,7 @@ fn unusable_local_images_exit_1_listing_every_one_and_file_nothing() {
     fs::write(workdir.path().join("huge.png"), huge).unwrap();
     fs::write(
         workdir.path().join("doc.md"),
-        "![ok](good.png) ![gone](missing.png) ![svg](vector.svg) ![dir](folder.png) ![big](huge.png)\n",
+        "![ok](good.png) ![gone](missing.png) ![svg](vector.svg) ![dir](folder.png) ![big](huge.png) ![empty]() ![query only](?raw=true)\n",
     )
     .unwrap();
 
@@ -384,7 +388,7 @@ fn unusable_local_images_exit_1_listing_every_one_and_file_nothing() {
     assert_eq!(output.status.code(), Some(1));
     let message = stderr(&output);
     assert!(
-        message.contains("cannot file doc.md: 4 of its local images cannot be attached"),
+        message.contains("cannot file doc.md: 6 of its local images cannot be attached"),
         "{message}"
     );
     for expected in [
@@ -392,6 +396,8 @@ fn unusable_local_images_exit_1_listing_every_one_and_file_nothing() {
         "vector.svg: unsupported format",
         "folder.png: unreadable",
         "huge.png: too large",
+        "\"\": empty image path",
+        "\"?raw=true\": empty image path",
     ] {
         assert!(message.contains(expected), "{expected}: {message}");
     }

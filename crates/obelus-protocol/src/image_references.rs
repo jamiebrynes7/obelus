@@ -60,6 +60,10 @@ fn collect_image_destinations<'a>(
 }
 
 pub fn is_remote_image_reference(reference: &str) -> bool {
+    reference.starts_with("//") || has_url_scheme(reference)
+}
+
+fn has_url_scheme(reference: &str) -> bool {
     let Some((scheme, _)) = reference.split_once(':') else {
         return false;
     };
@@ -108,12 +112,23 @@ Some ![inline](dir/b.png) text, and ![by reference][shot].
         let markdown = "\
 ![web](https://example.com/a.png) ![plain](http://example.com/b.png)
 ![data](data:image/png;base64,AAAA) ![file](file:///tmp/c.png) ![other](x-custom+1.2:thing)
+![protocol-relative](//example.com/g.png)
 ![local](d.png) ![absolute](/tmp/e.png) ![colon later](dir/f:g.png)
 ";
 
         assert_eq!(
             local_image_references(markdown),
             ["d.png", "/tmp/e.png", "dir/f:g.png"]
+        );
+    }
+
+    #[test]
+    fn a_query_or_fragment_stays_part_of_the_reference_as_written() {
+        let markdown = "![a](a.png?raw=true) ![b](a.png#gh-dark-mode-only) ![c](a.png)\n";
+
+        assert_eq!(
+            local_image_references(markdown),
+            ["a.png?raw=true", "a.png#gh-dark-mode-only", "a.png"]
         );
     }
 
