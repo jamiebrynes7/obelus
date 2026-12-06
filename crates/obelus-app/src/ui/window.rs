@@ -234,6 +234,11 @@ impl QueueWindow {
         }
     }
 
+    pub fn focus_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
     fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(closed) = self.shown_doc_mut().and_then(ShownDoc::close_lightbox) else {
             return false;
@@ -681,8 +686,7 @@ impl QueueWindow {
         if let Some(findable) = self.shown_findable_mut() {
             findable.clear_matches(cx);
         }
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
+        self.focus_window(window, cx);
     }
 
     fn shown_findable(&self) -> Option<&dyn Findable> {
