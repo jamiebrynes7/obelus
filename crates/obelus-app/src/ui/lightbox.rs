@@ -245,7 +245,7 @@ impl Lightbox {
         Press::OnImage
     }
 
-    pub fn drag_to(&mut self, position: Point<Pixels>) -> bool {
+    pub fn drag_to(&mut self, position: Point<Pixels>, mode: LightboxMode) -> bool {
         self.pointer = Some(position);
         let Some(stage) = self.stage.get() else {
             return false;
@@ -253,9 +253,11 @@ impl Lightbox {
         let at = image_fraction_at(self.image_bounds(stage), position);
         if let Some(drawing) = self.drawing.as_mut() {
             drawing.to = at;
+        }
+        if self.live_drawing(mode).is_some() {
             return true;
         }
-        let Some(from) = self.panning_from else {
+        let Some(from) = self.live_panning_from(mode) else {
             return false;
         };
         let fitted = contained(stage, self.aspect_ratio());
@@ -267,9 +269,11 @@ impl Lightbox {
         true
     }
 
-    pub fn release(&mut self) -> Release {
+    pub fn release(&mut self, mode: LightboxMode) -> Release {
         self.panning_from = None;
-        let (Some(drawing), Some(stage)) = (self.drawing.take(), self.stage.get()) else {
+        let drawing = self.live_drawing(mode);
+        self.drawing = None;
+        let (Some(drawing), Some(stage)) = (drawing, self.stage.get()) else {
             return Release::Nothing;
         };
         let shown = self.image_bounds(stage).size;
@@ -284,8 +288,18 @@ impl Lightbox {
             .map_or(Release::Nothing, Release::Drew)
     }
 
-    fn drawing_fractions(&self) -> Option<Bounds<f32>> {
-        let RegionDrag { from, to } = self.drawing?;
+    fn live_panning_from(&self, mode: LightboxMode) -> Option<Point<Pixels>> {
+        self.panning_from
+            .filter(|_| self.tool(mode) == LightboxTool::Pan)
+    }
+
+    fn live_drawing(&self, mode: LightboxMode) -> Option<RegionDrag> {
+        self.drawing
+            .filter(|_| self.tool(mode) == LightboxTool::Region)
+    }
+
+    fn drawing_fractions(&self, mode: LightboxMode) -> Option<Bounds<f32>> {
+        let RegionDrag { from, to } = self.live_drawing(mode)?;
         Some(Bounds::from_corners(
             point(from.x.min(to.x), from.y.min(to.y)),
             point(from.x.max(to.x), from.y.max(to.y)),
@@ -414,7 +428,7 @@ pub fn lightbox(
                 .test_support();
             outline.into_any_element()
         })
-        .chain(lightbox.drawing_fractions().map(|drawing| {
+        .chain(lightbox.drawing_fractions(mode).map(|drawing| {
             region_outline(drawing, cx)
                 .id("region-being-drawn")
                 .test_support()
@@ -712,7 +726,7 @@ fn card_origin(
 fn cursor_for(lightbox: &Lightbox, mode: LightboxMode) -> CursorStyle {
     match lightbox.tool(mode) {
         LightboxTool::Zoom => CursorStyle::PointingHand,
-        LightboxTool::Pan if lightbox.panning_from.is_some() => CursorStyle::ClosedHand,
+        LightboxTool::Pan if lightbox.live_panning_from(mode).is_some() => CursorStyle::ClosedHand,
         LightboxTool::Pan => CursorStyle::OpenHand,
         LightboxTool::Region => CursorStyle::Crosshair,
     }
@@ -865,9 +879,9 @@ mod tests {
 
         assert_eq!(lightbox.tool(LightboxMode::Reading), LightboxTool::Pan);
         lightbox.press(point(px(200.), px(100.)), false, LightboxMode::Reading);
-        lightbox.drag_to(point(px(300.), px(150.)));
-        assert_eq!(lightbox.drawing_fractions(), None);
-        assert_eq!(lightbox.release(), Release::Nothing);
+        lightbox.drag_to(point(px(300.), px(150.)), LightboxMode::Reading);
+        assert_eq!(lightbox.drawing_fractions(LightboxMode::Reading), None);
+        assert_eq!(lightbox.release(LightboxMode::Reading), Release::Nothing);
     }
 
     fn recorded_on(lightbox: &Lightbox, regions: &[[u32; 4]]) -> Vec<RecordedRegion<'static>> {
@@ -943,7 +957,7 @@ mod tests {
 
         lightbox.press(point(px(250.), px(125.)), false, LightboxMode::Commenting);
         assert_eq!(shown(&lightbox, &recorded), Some(0));
-        lightbox.drag_to(point(px(450.), px(125.)));
+        lightbox.drag_to(point(px(450.), px(125.)), LightboxMode::Commenting);
 
         assert_eq!(shown(&lightbox, &recorded), None);
     }
@@ -1026,12 +1040,12 @@ mod tests {
         lightbox.choose(LightboxTool::Pan, LightboxMode::Commenting);
 
         lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting);
-        assert!(lightbox.drag_to(point(px(400.), px(100.))));
-        lightbox.release();
+        assert!(lightbox.drag_to(point(px(400.), px(100.)), LightboxMode::Commenting));
+        lightbox.release(LightboxMode::Commenting);
 
         let after = lightbox.view.offset();
         assert_eq!((after.x - before.x, after.y - before.y), (0.25, -0.25));
-        assert!(!lightbox.drag_to(point(px(450.), px(100.))));
+        assert!(!lightbox.drag_to(point(px(450.), px(100.)), LightboxMode::Commenting));
     }
 
     #[test]
@@ -1044,9 +1058,64 @@ mod tests {
             lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting),
             Press::OnImage
         );
-        assert!(lightbox.drag_to(point(px(350.), px(150.))));
-        lightbox.release();
+        assert!(lightbox.drag_to(point(px(350.), px(150.)), LightboxMode::Commenting));
+        lightbox.release(LightboxMode::Commenting);
         assert_eq!(lightbox.view, before);
+    }
+
+    fn drawing_from_the_middle(lightbox: &mut Lightbox) {
+        lightbox.press(point(px(200.), px(100.)), false, LightboxMode::Commenting);
+        lightbox.drag_to(point(px(300.), px(150.)), LightboxMode::Commenting);
+    }
+
+    #[test]
+    fn a_region_being_drawn_is_not_shown_or_extended_while_the_mode_offers_no_region_tool() {
+        let mut lightbox = filling_the_stage();
+        drawing_from_the_middle(&mut lightbox);
+
+        assert_eq!(lightbox.drawing_fractions(LightboxMode::Reading), None);
+        assert!(!lightbox.drag_to(point(px(400.), px(200.)), LightboxMode::Reading));
+        assert_eq!(lightbox.view, ZoomedView::default());
+    }
+
+    #[test]
+    fn a_region_being_drawn_follows_the_pointer_back_once_the_region_tool_returns() {
+        let mut lightbox = filling_the_stage();
+        drawing_from_the_middle(&mut lightbox);
+        lightbox.drag_to(point(px(400.), px(200.)), LightboxMode::Reading);
+
+        assert_eq!(
+            lightbox.drawing_fractions(LightboxMode::Commenting),
+            Some(Bounds::new(point(0.25, 0.25), size(0.5, 0.5)))
+        );
+        assert_eq!(
+            lightbox.release(LightboxMode::Commenting),
+            region([300, 150, 600, 300])
+        );
+    }
+
+    #[test]
+    fn a_pan_under_way_stops_moving_the_image_once_the_pan_tool_is_gone() {
+        let mut lightbox = filling_the_stage();
+        lightbox.view.zoom_at(point(0.5, 0.5), 4.);
+        let before = lightbox.view;
+        lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Reading);
+
+        assert!(!lightbox.drag_to(point(px(400.), px(100.)), LightboxMode::Commenting));
+        assert_eq!(lightbox.view, before);
+        assert_eq!(
+            cursor_for(&lightbox, LightboxMode::Commenting),
+            CursorStyle::Crosshair
+        );
+    }
+
+    #[test]
+    fn a_region_being_drawn_released_while_the_mode_offers_no_region_tool_draws_nothing() {
+        let mut lightbox = filling_the_stage();
+        drawing_from_the_middle(&mut lightbox);
+
+        assert_eq!(lightbox.release(LightboxMode::Reading), Release::Nothing);
+        assert_eq!(lightbox.drawing_fractions(LightboxMode::Commenting), None);
     }
 
     fn region(region: [u32; 4]) -> Release {
@@ -1059,8 +1128,8 @@ mod tests {
             false,
             LightboxMode::Commenting,
         );
-        lightbox.drag_to(point(px(to.0), px(to.1)));
-        lightbox.release()
+        lightbox.drag_to(point(px(to.0), px(to.1)), LightboxMode::Commenting);
+        lightbox.release(LightboxMode::Commenting)
     }
 
     #[test]
@@ -1110,22 +1179,22 @@ mod tests {
             drag(&mut lightbox, (200., 100.), (203., 102.)),
             Release::Clicked(point(0.25, 0.25))
         );
-        assert_eq!(lightbox.release(), Release::Nothing);
+        assert_eq!(lightbox.release(LightboxMode::Commenting), Release::Nothing);
     }
 
     #[test]
     fn a_region_being_drawn_is_shown_as_a_share_of_the_image_and_choosing_a_tool_drops_it() {
         let mut lightbox = filling_the_stage();
         lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting);
-        lightbox.drag_to(point(px(200.), px(100.)));
+        lightbox.drag_to(point(px(200.), px(100.)), LightboxMode::Commenting);
 
         assert_eq!(
-            lightbox.drawing_fractions(),
+            lightbox.drawing_fractions(LightboxMode::Commenting),
             Some(Bounds::new(point(0.25, 0.25), size(0.25, 0.25)))
         );
         lightbox.choose(LightboxTool::Zoom, LightboxMode::Commenting);
-        assert_eq!(lightbox.drawing_fractions(), None);
-        assert_eq!(lightbox.release(), Release::Nothing);
+        assert_eq!(lightbox.drawing_fractions(LightboxMode::Commenting), None);
+        assert_eq!(lightbox.release(LightboxMode::Commenting), Release::Nothing);
     }
 
     fn region_at(x: f32, y: f32, width: f32) -> Bounds<Pixels> {
