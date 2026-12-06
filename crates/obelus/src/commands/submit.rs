@@ -1,8 +1,8 @@
 use std::env;
 use std::path::PathBuf;
 
-use obelus_client::{Client, ClientError};
-use obelus_protocol::{ErrorCode, NewSession};
+use obelus_client::Client;
+use obelus_protocol::NewSession;
 
 use crate::commands::arguments::require_utf8;
 use crate::failure::Failure;
@@ -17,23 +17,10 @@ pub fn submit(session: NewSession, images: Vec<LocalImage>) -> Result<Filed, Fai
         return Ok(Filed::from(id));
     }
     for image in images {
-        let name = image.name;
-        client
-            .attach(id.clone(), name.clone(), image.data)
-            .map_err(|error| refused_attachment(&name, error))?;
+        client.attach(id.clone(), image.name, image.data)?;
     }
     client.commit(id.clone())?;
     Ok(Filed::from(id))
-}
-
-fn refused_attachment(name: &str, error: ClientError) -> Failure {
-    match error {
-        ClientError::RequestRejected {
-            code: ErrorCode::MalformedRequest,
-            message,
-        } => Failure::Usage(format!("obelusd refused image {name}: {message}")),
-        other => Failure::from(other),
-    }
 }
 
 pub fn caller_group() -> Result<PathBuf, Failure> {

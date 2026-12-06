@@ -12,6 +12,14 @@ pub enum AttachmentKind {
     Image,
 }
 
+impl fmt::Display for AttachmentKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Image => formatter.write_str("image"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentDeclaration {
     pub name: String,
@@ -146,6 +154,13 @@ mod tests {
 
     use super::*;
     use crate::test_support::{gif_header, jpeg_header, png_header, webp_header};
+
+    #[test]
+    fn an_attachment_kind_reads_as_its_wire_name() {
+        let kind = AttachmentKind::Image;
+
+        assert_eq!(json!(kind.to_string()), serde_json::to_value(kind).unwrap());
+    }
 
     #[test]
     fn a_declaration_names_the_attachment_and_its_kind() {
