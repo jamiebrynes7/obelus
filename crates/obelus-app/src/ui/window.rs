@@ -6,12 +6,12 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
 use gpui_kit::{
     App, AppContext, Context, ElementId, Entity, EntityId, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Styled,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled,
     Subscription, Task, Window, div, px,
 };
 use obelus_protocol::{SessionId, Verdict};
 
-use crate::content::{LoadFailure, OpenSession, SessionContent};
+use crate::content::{DocImage, LoadFailure, OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
@@ -20,6 +20,7 @@ use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
+use crate::ui::lightbox::{CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press};
 use crate::ui::matches::{FindDirection, Findable};
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
@@ -203,6 +204,101 @@ impl QueueWindow {
         }
     }
 
+    pub fn open_lightbox(
+        &mut self,
+        spot: DocSpot,
+        image: DocImage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = if self.decidable_session(cx).is_some() {
+            LightboxMode::Commenting
+        } else {
+            LightboxMode::Reading
+        };
+        let focused = window.focused(cx);
+        let Some(lightbox) = self
+            .shown_doc_mut()
+            .and_then(|doc| doc.open_lightbox(spot, image, mode))
+        else {
+            return;
+        };
+        lightbox.return_focus_to(focused);
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    pub fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dismiss_lightbox(window, cx) {
+            cx.propagate();
+        }
+    }
+
+    fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(closed) = self.shown_doc_mut().and_then(ShownDoc::close_lightbox) else {
+            return false;
+        };
+        let focus = closed
+            .returns_focus_to()
+            .cloned()
+            .unwrap_or_else(|| self.focus_handle.clone());
+        window.focus(&focus, cx);
+        cx.notify();
+        true
+    }
+
+    pub fn choose_lightbox_tool(&mut self, tool: LightboxTool, cx: &mut Context<Self>) {
+        if let Some(lightbox) = self.shown_lightbox_mut() {
+            lightbox.choose(tool);
+            cx.notify();
+        }
+    }
+
+    pub fn press_in_lightbox(
+        &mut self,
+        position: Point<Pixels>,
+        zooming_out: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(lightbox) = self.shown_lightbox_mut() else {
+            return;
+        };
+        match lightbox.press(position, zooming_out) {
+            Press::OnImage => cx.notify(),
+            Press::OutsideImage => {
+                self.dismiss_lightbox(window, cx);
+            }
+        }
+    }
+
+    pub fn drag_in_lightbox(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self
+            .shown_lightbox_mut()
+            .is_some_and(|lightbox| lightbox.drag_to(position))
+        {
+            cx.notify();
+        }
+    }
+
+    pub fn release_in_lightbox(&mut self, cx: &mut Context<Self>) {
+        if let Some(lightbox) = self.shown_lightbox_mut() {
+            lightbox.release();
+            cx.notify();
+        }
+    }
+
+    fn shown_lightbox_mut(&mut self) -> Option<&mut Lightbox> {
+        self.shown_doc_mut()?.lightbox_mut()
+    }
+
+    fn shown_doc_mut(&mut self) -> Option<&mut ShownDoc> {
+        match &mut self.open_session {
+            OpenSession::Showing { content, .. } => content.shown_doc_mut(),
+            _ => None,
+        }
+    }
+
     fn shown_doc_of(&self, id: &SessionId) -> Option<&ShownDoc> {
         match &self.open_session {
             OpenSession::Showing { id: shown, content } if shown == id => content.shown_doc(),
@@ -241,6 +337,7 @@ impl QueueWindow {
                 return self.reveal_annotation(&unsaved, window, cx);
             }
         };
+        self.dismiss_lightbox(window, cx);
         cx.notify();
         let decided = self.link.read(cx).decide(id.clone(), ruling);
         cx.spawn(async move |this, cx| {
@@ -471,6 +568,7 @@ impl QueueWindow {
         if self.open_session.open_id().is_none() {
             return;
         }
+        self.dismiss_lightbox(window, cx);
         let bar = match &mut self.find_bar {
             Some(bar) => bar,
             None => self.find_bar.insert(FindBar::new(window, cx)),
@@ -539,6 +637,7 @@ impl QueueWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.dismiss_lightbox(window, cx);
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
@@ -806,6 +905,9 @@ impl Render for QueueWindow {
             .key_context(QUEUE_WINDOW_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &CloseLightbox, window, cx| this.close_lightbox(window, cx)),
+            )
             .on_action(
                 cx.listener(|this, _: &FindNext, _, cx| this.step_match(FindDirection::Next, cx)),
             )

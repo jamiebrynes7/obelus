@@ -2,12 +2,15 @@ use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, Div, Hsla, Image, ImageFormat, ImageSource, IntoElement, ParentElement,
-    Pixels, Role, SharedString, Styled, StyledImage, TestSupportExt, div, img, prelude::*, px,
+    AnyElement, ClickEvent, Context, Div, Hsla, Image, ImageFormat, ImageSource, IntoElement,
+    ParentElement, Pixels, Role, SharedString, Styled, StyledImage, TestSupportExt, div, img,
+    prelude::*, px,
 };
 use obelus_protocol::{AttachmentData, AttachmentDetails, AttachmentKind, ImageEncoding};
 
 use crate::content::DocImage;
+use crate::ui::QueueWindow;
+use crate::ui::annotation::DocSpot;
 
 const UNDECODABLE: &str = "the image could not be decoded";
 
@@ -53,19 +56,26 @@ pub struct DrawnImage<'a> {
 }
 
 pub fn drawn_image_row<'a>(
+    spot: DocSpot,
     images: impl IntoIterator<Item = DrawnImage<'a>>,
     scale_factor: f32,
-    cx: &App,
+    cx: &Context<QueueWindow>,
 ) -> Div {
     div().w_full().flex().flex_wrap().gap_2().children(
         images
             .into_iter()
             .enumerate()
-            .map(|(index, drawn)| drawn_image(index, drawn, scale_factor, cx)),
+            .map(|(index, drawn)| drawn_image(spot, index, drawn, scale_factor, cx)),
     )
 }
 
-fn drawn_image(index: usize, drawn: DrawnImage<'_>, scale_factor: f32, cx: &App) -> AnyElement {
+fn drawn_image(
+    spot: DocSpot,
+    index: usize,
+    drawn: DrawnImage<'_>,
+    scale_factor: f32,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
     let AttachmentDetails::Image { width, height } = drawn.details;
     let theme = cx.theme();
     let placeholder = theme.muted;
@@ -97,6 +107,13 @@ fn drawn_image(index: usize, drawn: DrawnImage<'_>, scale_factor: f32, cx: &App)
             .into_any_element(),
         ImageLoad::Loaded(image) => {
             let fallback_alt = alt.clone();
+            let opened = drawn.image.clone();
+            let frame = frame.cursor_pointer().on_click(cx.listener(
+                move |queue_window, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    queue_window.open_lightbox(spot, opened.clone(), window, cx)
+                },
+            ));
             let drawn = img(ImageSource::Image(Arc::clone(image)))
                 .size_full()
                 .with_loading(move || {

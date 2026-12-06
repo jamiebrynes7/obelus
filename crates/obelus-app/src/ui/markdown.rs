@@ -32,7 +32,7 @@ const LOCATED_FRAME_INSET: Pixels = px(5.);
 const BLOCK_GROUP: &str = "doc-block";
 const CELL_GROUP: &str = "doc-table-cell";
 const NESTED_LIST_INDENT: f32 = 24.;
-const COMMENT_ON_TABLE_TOP: Pixels = px(28.);
+const COMMENT_ON_WHOLE_TOP: Pixels = px(28.);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CommentsByBlock<Card> {
@@ -324,6 +324,8 @@ fn markdown_block(
         BlockState::ReadOnly
     };
     let is_table = block.table.is_some();
+    let draws_images = shown.draws_images_at(DocSpot::block(index), &block.images);
+    let body_claimed_by_finer_targets = is_table || draws_images;
     let cells_commentable = view.commentable && takes_comments;
     div()
         .id(("block", index))
@@ -336,13 +338,16 @@ fn markdown_block(
         .when(is_ruled_heading(block.kind), |heading| {
             heading.pb_1().border_b_1().border_color(theme.border)
         })
-        .when(state != BlockState::ReadOnly && !is_table, |block_div| {
-            block_div.cursor_pointer().on_click(cx.listener(
-                move |queue_window, _: &ClickEvent, window, cx| {
-                    queue_window.annotate_spot(DocSpot::block(index), window, cx)
-                },
-            ))
-        })
+        .when(
+            state != BlockState::ReadOnly && !body_claimed_by_finer_targets,
+            |block_div| {
+                block_div.cursor_pointer().on_click(cx.listener(
+                    move |queue_window, _: &ClickEvent, window, cx| {
+                        queue_window.annotate_spot(DocSpot::block(index), window, cx)
+                    },
+                ))
+            },
+        )
         .map(|block_div| {
             if let Some(table) = &block.table {
                 block_div.child(table_grid(
@@ -371,10 +376,25 @@ fn markdown_block(
             block_div.child(commented_mark(index, cx))
         })
         .when(is_table && state != BlockState::ReadOnly, |block_div| {
-            block_div.child(comment_on_table(index, cx))
+            block_div.child(comment_on_whole(
+                index,
+                "comment-on-whole-table",
+                IconName::Table,
+                "Comment on the whole table",
+                cx,
+            ))
+        })
+        .when(draws_images && state != BlockState::ReadOnly, |block_div| {
+            block_div.child(comment_on_whole(
+                index,
+                "comment-on-whole-image",
+                IconName::Image,
+                "Comment on the whole image",
+                cx,
+            ))
         })
         .children(spot_outline(
-            framed_state(state, is_table),
+            framed_state(state, body_claimed_by_finer_targets),
             BLOCK_GROUP,
             "commenting-block",
             -OUTLINE_OUTSET,
@@ -383,8 +403,8 @@ fn markdown_block(
         .into_any_element()
 }
 
-fn framed_state(state: BlockState, is_table: bool) -> BlockState {
-    match (state, is_table) {
+fn framed_state(state: BlockState, body_claimed_by_finer_targets: bool) -> BlockState {
+    match (state, body_claimed_by_finer_targets) {
         (BlockState::Commentable, true) => BlockState::ReadOnly,
         (state, _) => state,
     }
@@ -525,21 +545,27 @@ fn table_grid(
         .into_any_element()
 }
 
-fn comment_on_table(block: usize, cx: &Context<QueueWindow>) -> AnyElement {
+fn comment_on_whole(
+    block: usize,
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
     div()
-        .id("comment-on-table")
+        .id("comment-on-whole")
         .test_support()
         .absolute()
-        .top(COMMENT_ON_TABLE_TOP)
+        .top(COMMENT_ON_WHOLE_TOP)
         .left_full()
         .ml(COMMENTED_MARK_INSET)
         .child(
-            Button::new("comment-on-whole-table")
+            Button::new(id)
                 .xsmall()
                 .ghost()
-                .icon(Icon::new(IconName::Table).text_color(cx.theme().info))
-                .tooltip("Comment on the whole table")
-                .accessibility_label("Comment on the whole table")
+                .icon(Icon::new(icon).text_color(cx.theme().info))
+                .tooltip(label)
+                .accessibility_label(label)
                 .on_click(
                     cx.listener(move |queue_window, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
@@ -622,7 +648,7 @@ fn spot_content(
     images: &[DocImage],
     alignment: CellAlignment,
     scale_factor: f32,
-    cx: &App,
+    cx: &Context<QueueWindow>,
 ) -> Option<AnyElement> {
     Some(match shown.content_at(spot, images)? {
         SpotContent::Text(text) => {
@@ -631,7 +657,7 @@ fn spot_content(
                 .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
                 .into_any_element()
         }
-        SpotContent::Images(images) => drawn_image_row(images, scale_factor, cx)
+        SpotContent::Images(images) => drawn_image_row(spot, images, scale_factor, cx)
             .map(|row| match alignment {
                 CellAlignment::Start => row,
                 CellAlignment::Center => row.justify_center(),
