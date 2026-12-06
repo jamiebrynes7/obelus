@@ -18,6 +18,7 @@ use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, Draf
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
+use crate::ui::drawn_image::ImageLoad;
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
 use crate::ui::matches::{FindDirection, Findable};
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
@@ -167,8 +168,52 @@ impl QueueWindow {
                 parsed.show(diff_mode, shown_lines, reviewed_files, cx)
             });
         self.find_again(cx);
+        self.load_doc_images(id, cx);
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
             self.open(id.clone(), cx);
+        }
+    }
+
+    fn load_doc_images(&mut self, id: &SessionId, cx: &mut Context<Self>) {
+        let Some(doc) = self.shown_doc_of(id) else {
+            return;
+        };
+        for name in doc.images_to_load() {
+            let fetched = self
+                .link
+                .read(cx)
+                .fetch_attachment(id.clone(), name.to_string());
+            let id = id.clone();
+            cx.spawn(async move |this, cx| {
+                let fetched = fetched.await;
+                if let Err(error) = &fetched {
+                    tracing::warn!(%id, image = %name, %error, "failed to load an image");
+                }
+                let load = cx
+                    .background_spawn(async move { ImageLoad::of(fetched) })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if let Some(doc) = this.shown_doc_of_mut(&id) {
+                        doc.image_loaded(&name, load);
+                        cx.notify();
+                    }
+                })
+            })
+            .detach();
+        }
+    }
+
+    fn shown_doc_of(&self, id: &SessionId) -> Option<&ShownDoc> {
+        match &self.open_session {
+            OpenSession::Showing { id: shown, content } if shown == id => content.shown_doc(),
+            _ => None,
+        }
+    }
+
+    fn shown_doc_of_mut(&mut self, id: &SessionId) -> Option<&mut ShownDoc> {
+        match &mut self.open_session {
+            OpenSession::Showing { id: shown, content } if shown == id => content.shown_doc_mut(),
+            _ => None,
         }
     }
 
@@ -752,6 +797,7 @@ impl Render for QueueWindow {
             open_decision.as_ref(),
             self.navigator_column,
             shown_find_bar,
+            window.scale_factor(),
             cx,
         );
         let theme = cx.theme();

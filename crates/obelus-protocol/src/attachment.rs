@@ -46,15 +46,28 @@ impl AttachmentDetails {
     }
 }
 
-fn inspect_image(bytes: &[u8]) -> Result<AttachmentDetails, UnusableAttachment> {
-    let image_type =
-        imagesize::image_type(bytes).map_err(|_| UnusableAttachment::UnsupportedFormat)?;
-    if !matches!(
-        image_type,
-        ImageType::Png | ImageType::Jpeg | ImageType::Gif | ImageType::Webp
-    ) {
-        return Err(UnusableAttachment::UnsupportedFormat);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageEncoding {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl ImageEncoding {
+    pub fn of(bytes: &[u8]) -> Result<Self, UnusableAttachment> {
+        match imagesize::image_type(bytes) {
+            Ok(ImageType::Png) => Ok(Self::Png),
+            Ok(ImageType::Jpeg) => Ok(Self::Jpeg),
+            Ok(ImageType::Gif) => Ok(Self::Gif),
+            Ok(ImageType::Webp) => Ok(Self::Webp),
+            Ok(_) | Err(_) => Err(UnusableAttachment::UnsupportedFormat),
+        }
     }
+}
+
+fn inspect_image(bytes: &[u8]) -> Result<AttachmentDetails, UnusableAttachment> {
+    ImageEncoding::of(bytes)?;
     let size = imagesize::blob_size(bytes)
         .map_err(|error| UnusableAttachment::Corrupt(error.to_string()))?;
     let dimension = |pixels: usize| {
@@ -220,6 +233,20 @@ mod tests {
                 "{format}"
             );
         }
+    }
+
+    #[test]
+    fn each_supported_image_format_is_recognised_by_its_encoding() {
+        assert_eq!(ImageEncoding::of(&png_header(1, 1)), Ok(ImageEncoding::Png));
+        assert_eq!(
+            ImageEncoding::of(&jpeg_header(1, 1)),
+            Ok(ImageEncoding::Jpeg)
+        );
+        assert_eq!(ImageEncoding::of(&gif_header(1, 1)), Ok(ImageEncoding::Gif));
+        assert_eq!(
+            ImageEncoding::of(&webp_header(1, 1)),
+            Ok(ImageEncoding::Webp)
+        );
     }
 
     #[test]

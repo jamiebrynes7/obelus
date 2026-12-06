@@ -4,9 +4,8 @@ use std::sync::Arc;
 use markdown::mdast::{AlignKind, Node};
 use markdown::{ParseOptions, to_mdast};
 
-use crate::content::markdown::{
-    Definitions, plain_text, position_of, rendered_with_its_definitions,
-};
+use crate::content::doc_image::{DocImage, standalone_images};
+use crate::content::markdown::{Definitions, plain_text, position_of, rendered_for_display};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
@@ -28,6 +27,7 @@ pub struct Cell {
     pub source: Arc<str>,
     pub accessible_name: Arc<str>,
     pub rendered: Arc<str>,
+    pub images: Vec<DocImage>,
 }
 
 impl Table {
@@ -92,11 +92,12 @@ impl Cell {
             columns: first_column..=first_column + text.chars().count().saturating_sub(1),
             source: Arc::from(text),
             accessible_name: Arc::from(plain_text(cell)),
-            rendered: Arc::from(rendered_with_its_definitions(
+            rendered: Arc::from(rendered_for_display(
                 children,
                 &as_inline_text(written),
                 definitions,
             )),
+            images: standalone_images(cell, &definitions.images),
         }
     }
 }
@@ -198,6 +199,18 @@ mod tests {
         let cell = &doc.blocks()[0].table.as_ref().unwrap().rows[0][0];
         assert_eq!(&*cell.source, "[spec][s]");
         assert_eq!(&*cell.rendered, "[spec][s]\n\n[s]: /spec");
+    }
+
+    #[test]
+    fn a_cell_of_only_images_carries_them() {
+        let table =
+            table_of("| ![queue](queue.png) | text ![icon](icon.png) | plain |\n| - | - | - |\n");
+
+        let carried: Vec<Vec<&str>> = table.rows[0]
+            .iter()
+            .map(|cell| cell.images.iter().map(|image| &*image.name).collect())
+            .collect();
+        assert_eq!(carried, [vec!["queue.png"], vec![], vec![]]);
     }
 
     #[test]

@@ -10,7 +10,7 @@ pub mod test_support;
 
 pub use attachment::{
     Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind,
-    UnusableAttachment,
+    ImageEncoding, UnusableAttachment,
 };
 pub use decision::{
     Anchor, Annotation, ColumnRange, Decision, DiffLines, FileLines, FileSpan, InvalidColumnRange,
@@ -18,7 +18,7 @@ pub use decision::{
 };
 pub use diff_stat::DiffStat;
 pub use home::{Home, HomeError, user_home};
-pub use image_references::{is_remote_image_reference, local_image_references};
+pub use image_references::{ImageDefinitions, is_remote_image_reference, local_image_references};
 pub use messages::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
     Response, VersionMismatch,

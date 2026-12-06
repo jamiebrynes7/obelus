@@ -9,12 +9,15 @@ use gpui_kit::{
 use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
-use obelus_protocol::test_support::annotate_filing;
-use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
+use obelus_protocol::test_support::{annotate_filing, png_header};
+use obelus_protocol::{
+    AttachmentData, AttachmentDeclaration, AttachmentKind, NewSession, Ruling, SessionId, Verdict,
+};
 use obelusd::test_support::TestDaemon;
 use serde_json::json;
 
 const EVERY_BLOCK: &str = include_str!("fixtures/every-block.md");
+const QUEUE_MOCK: &[u8] = include_bytes!("fixtures/queue-mock.png");
 const PARAGRAPH: usize = 1;
 const SECOND_LIST_ITEM: usize = 3;
 const CODE: usize = 4;
@@ -28,15 +31,44 @@ fn start_annotating(
     snapshot: &str,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, SessionId) {
-    let id = Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
-        .unwrap()
+    start_annotating_with_images(daemon, snapshot, &[], cx)
+}
+
+fn start_annotating_with_images(
+    daemon: &TestDaemon,
+    snapshot: &str,
+    images: &[(&str, Vec<u8>)],
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, SessionId) {
+    let mut client =
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap();
+    let id = client
         .create(NewSession {
             filing: annotate_filing("Release plan", "/repos/alpha"),
             snapshot: snapshot.to_owned(),
             description: None,
-            attachments: Vec::new(),
+            attachments: images
+                .iter()
+                .map(|(name, _)| AttachmentDeclaration {
+                    name: (*name).to_owned(),
+                    kind: AttachmentKind::Image,
+                })
+                .collect(),
         })
         .unwrap();
+    if !images.is_empty() {
+        for (name, bytes) in images {
+            client
+                .attach(
+                    id.clone(),
+                    (*name).to_owned(),
+                    AttachmentData::new(bytes.clone()),
+                )
+                .unwrap();
+        }
+        client.commit(id.clone()).unwrap();
+    }
     cx.executor().allow_parking();
     let config = Config {
         home: daemon.home(),
@@ -626,4 +658,57 @@ fn following_a_link_in_a_block_opens_no_comment(cx: &mut TestAppContext) {
     act(cx, window, |window, _| {
         assert_eq!(comment_box_count(window), 0)
     });
+}
+
+#[gpui_kit::test]
+fn a_block_drawn_as_an_image_and_the_blocks_around_an_undecodable_one_take_comments(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let doc = "![the queue](queue.png)\n\n![broken](broken.png)\n\nShip it.\n";
+    let (window, id) = start_annotating_with_images(
+        &daemon,
+        doc,
+        &[
+            ("queue.png", QUEUE_MOCK.to_vec()),
+            ("broken.png", png_header(40, 30)),
+        ],
+        cx,
+    );
+    wait_until(
+        cx,
+        window,
+        "one image is drawn and one is unavailable",
+        |window, _| {
+            window.find_all("image-loading").is_empty()
+                && window.find_all("image-decoding").is_empty()
+                && !window.find_all("image-shown").is_empty()
+                && !window.find_all("image-unavailable").is_empty()
+        },
+    );
+
+    comment_on(cx, window, 0, 0, "crop the sidebar");
+    comment_on(cx, window, 2, 1, "when?");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id),
+        json!({
+            "decision": "changes_requested",
+            "annotations": [
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [1, 1],
+                    "quote": "![the queue](queue.png)",
+                    "comment": "crop the sidebar",
+                },
+                {
+                    "file": "/repos/alpha/doc.md",
+                    "lines": [5, 5],
+                    "quote": "Ship it.",
+                    "comment": "when?",
+                },
+            ],
+        })
+    );
 }

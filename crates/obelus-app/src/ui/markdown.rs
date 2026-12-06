@@ -8,16 +8,17 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{AnnotatedDoc, BlockKind, CellAlignment, MarkdownDoc, Table};
+use crate::content::{AnnotatedDoc, BlockKind, CellAlignment, DocImage, MarkdownDoc, Table};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocSpot, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::doc_rows::DocRows;
+use crate::ui::drawn_image::drawn_image_row;
 use crate::ui::navigator::NavigatorColumn;
 use crate::ui::recorded_decision::recorded_annotation;
-use crate::ui::shown_doc::ShownDoc;
+use crate::ui::shown_doc::{ShownDoc, SpotContent};
 use crate::ui::table_of_contents::table_of_contents;
 
 pub const READING_WIDTH: Pixels = px(720.);
@@ -73,6 +74,7 @@ pub fn annotate_view(
     shown: &ShownDoc,
     decision: Option<&OpenDecision>,
     navigator_column: NavigatorColumn,
+    scale_factor: f32,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let doc = &shown.annotated().doc;
@@ -127,6 +129,7 @@ pub fn annotate_view(
                 state,
                 commented,
                 commentable,
+                scale_factor,
             };
             doc_row(markdown_block(shown, block, &commenting, cx), group).map(|row| {
                 match space_before(previous, doc.blocks()[index].kind) {
@@ -279,6 +282,7 @@ struct BlockView {
     state: BlockState,
     commented: bool,
     commentable: bool,
+    scale_factor: f32,
 }
 
 fn recorded_cards(
@@ -344,17 +348,23 @@ fn markdown_block(
                 block_div.child(table_grid(
                     shown,
                     table,
-                    index,
-                    cells_commentable,
+                    TableView {
+                        index,
+                        commentable: cells_commentable,
+                        scale_factor: view.scale_factor,
+                    },
                     commenting,
                     cx,
                 ))
             } else {
-                block_div.children(shown.text_at(DocSpot::block(index)).map(|text| {
-                    let rows = shown.rows();
-                    TextView::new(text)
-                        .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
-                }))
+                block_div.children(spot_content(
+                    shown,
+                    DocSpot::block(index),
+                    &block.images,
+                    CellAlignment::Start,
+                    view.scale_factor,
+                    cx,
+                ))
             }
         })
         .when(view.commented, |block_div| {
@@ -412,14 +422,25 @@ fn spot_outline(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct TableView {
+    index: usize,
+    commentable: bool,
+    scale_factor: f32,
+}
+
 fn table_grid(
     shown: &ShownDoc,
     table: &Table,
-    index: usize,
-    commentable: bool,
+    view: TableView,
     commenting: &[DocSpot],
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
+    let TableView {
+        index,
+        commentable,
+        scale_factor,
+    } = view;
     let theme = cx.theme();
     div()
         .w_full()
@@ -483,12 +504,14 @@ fn table_grid(
                                 },
                             ))
                         })
-                        .children(shown.text_at(spot).map(|text| {
-                            let rows = shown.rows();
-                            TextView::new(text).on_reveal(move |line, window, _| {
-                                rows.bring_into_view(line, window)
-                            })
-                        }))
+                        .children(spot_content(
+                            shown,
+                            spot,
+                            &cell.images,
+                            alignment,
+                            scale_factor,
+                            cx,
+                        ))
                         .children(spot_outline(
                             state,
                             CELL_GROUP,
@@ -591,6 +614,31 @@ fn role(kind: BlockKind) -> Role {
         BlockKind::Rule => Role::Splitter,
         BlockKind::Other => Role::GenericContainer,
     }
+}
+
+fn spot_content(
+    shown: &ShownDoc,
+    spot: DocSpot,
+    images: &[DocImage],
+    alignment: CellAlignment,
+    scale_factor: f32,
+    cx: &App,
+) -> Option<AnyElement> {
+    Some(match shown.content_at(spot, images)? {
+        SpotContent::Text(text) => {
+            let rows = shown.rows();
+            TextView::new(text)
+                .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
+                .into_any_element()
+        }
+        SpotContent::Images(images) => drawn_image_row(images, scale_factor, cx)
+            .map(|row| match alignment {
+                CellAlignment::Start => row,
+                CellAlignment::Center => row.justify_center(),
+                CellAlignment::End => row.justify_end(),
+            })
+            .into_any_element(),
+    })
 }
 
 #[cfg(test)]

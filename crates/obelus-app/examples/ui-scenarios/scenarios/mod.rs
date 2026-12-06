@@ -1,5 +1,6 @@
 mod content;
 mod diff;
+mod drawn_image;
 mod file_tree;
 mod find_bar;
 mod markdown;
@@ -19,6 +20,7 @@ const GROUPS: &[&[Scenario]] = &[
     sidebar::SCENARIOS,
     content::SCENARIOS,
     markdown::SCENARIOS,
+    drawn_image::SCENARIOS,
     session_header::SCENARIOS,
     recorded_decision::SCENARIOS,
     diff::SCENARIOS,

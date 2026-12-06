@@ -6,8 +6,7 @@ use markdown::{ParseOptions, to_mdast};
 pub fn local_image_references(markdown: &str) -> Vec<String> {
     let root = to_mdast(markdown, &ParseOptions::gfm())
         .expect("markdown without MDX extensions always parses");
-    let mut definitions = HashMap::new();
-    collect_definitions(&root, &mut definitions);
+    let definitions = ImageDefinitions::of(&root);
     let mut references = Vec::new();
     collect_image_destinations(&root, &definitions, &mut references);
     let mut seen = HashSet::new();
@@ -16,6 +15,24 @@ pub fn local_image_references(markdown: &str) -> Vec<String> {
         .filter(|reference| !is_remote_image_reference(reference))
         .filter(|reference| seen.insert(reference.clone()))
         .collect()
+}
+
+pub struct ImageDefinitions<'a>(HashMap<&'a str, &'a str>);
+
+impl<'a> ImageDefinitions<'a> {
+    pub fn of(root: &'a Node) -> Self {
+        let mut definitions = HashMap::new();
+        collect_definitions(root, &mut definitions);
+        Self(definitions)
+    }
+
+    pub fn destination_of(&self, image: &'a Node) -> Option<&'a str> {
+        match image {
+            Node::Image(image) => Some(image.url.as_str()),
+            Node::ImageReference(reference) => self.0.get(reference.identifier.as_str()).copied(),
+            _ => None,
+        }
+    }
 }
 
 fn collect_definitions<'a>(node: &'a Node, definitions: &mut HashMap<&'a str, &'a str>) {
@@ -29,19 +46,13 @@ fn collect_definitions<'a>(node: &'a Node, definitions: &mut HashMap<&'a str, &'
     }
 }
 
-fn collect_image_destinations(
-    node: &Node,
-    definitions: &HashMap<&str, &str>,
+fn collect_image_destinations<'a>(
+    node: &'a Node,
+    definitions: &ImageDefinitions<'a>,
     references: &mut Vec<String>,
 ) {
-    match node {
-        Node::Image(image) => references.push(image.url.clone()),
-        Node::ImageReference(reference) => {
-            if let Some(url) = definitions.get(reference.identifier.as_str()) {
-                references.push((*url).to_owned());
-            }
-        }
-        _ => {}
+    if let Some(destination) = definitions.destination_of(node) {
+        references.push(destination.to_owned());
     }
     for child in node.children().into_iter().flatten() {
         collect_image_destinations(child, definitions, references);
