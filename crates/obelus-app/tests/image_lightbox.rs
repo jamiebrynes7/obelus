@@ -288,6 +288,15 @@ fn lightbox_has(window: &mut Window, id: impl Into<ElementId>) -> bool {
 }
 
 fn comment_in_lightbox(cx: &mut TestAppContext, window: AnyWindowHandle, comment: &str) {
+    type_region_comment(cx, window, comment);
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("save-annotation", cx)
+    });
+}
+
+fn type_region_comment(cx: &mut TestAppContext, window: AnyWindowHandle, comment: &str) {
     wait_until(
         cx,
         window,
@@ -299,11 +308,6 @@ fn comment_in_lightbox(cx: &mut TestAppContext, window: AnyWindowHandle, comment
             .within(("annotation", 0usize))
             .click("annotation-comment", cx);
         window.input(comment, cx);
-    });
-    act(cx, window, |window, cx| {
-        window
-            .within(("annotation", 0usize))
-            .click("save-annotation", cx)
     });
 }
 
@@ -429,4 +433,41 @@ fn clicking_a_region_edits_its_comment_and_removing_it_in_the_margin_clears_its_
         assert!(!lightbox_has(window, ("image-region", 0usize)));
         assert!(window.find_all(("image-region", 0usize)).is_empty());
     });
+}
+
+#[gpui_kit::test]
+fn escape_in_a_region_comment_leaves_it_unsaved_and_a_second_escape_closes_the_lightbox(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = file_and_show_doc_with_an_image(&daemon, cx);
+    open_lightbox_in(cx, window);
+    draw_region(cx, window, (0.25, 0.25), (0.5, 0.5));
+    type_region_comment(cx, window, "crop the sidebar");
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    act(cx, window, |window, cx| {
+        assert!(is_open(window, cx));
+        assert!(lightbox_has(window, "unsaved-comment"));
+    });
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("save-annotation", cx)
+    });
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
+    wait_until(cx, window, "the session is decided", |window, _| {
+        window.try_find("empty-queue").is_some()
+    });
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        "crop the sidebar"
+    );
 }
