@@ -12,6 +12,7 @@ use crate::ui::comment_margin::CommentMargin;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::find_query::FindQuery;
+use crate::ui::lightbox::{Lightbox, LightboxMode};
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
 
 pub enum SpotContent<'a> {
@@ -26,6 +27,7 @@ pub struct ShownDoc {
     texts: Vec<(DocSpot, Entity<TextViewState>)>,
     text_index: HashMap<DocSpot, usize>,
     image_loads: HashMap<Arc<str>, ImageLoad>,
+    lightbox: Option<Lightbox>,
     matches: Matches<DocMatch>,
 }
 
@@ -71,6 +73,7 @@ impl ShownDoc {
             texts,
             text_index,
             image_loads,
+            lightbox: None,
             matches: Matches::default(),
         }
     }
@@ -87,6 +90,37 @@ impl ShownDoc {
         if let Some(loading) = self.image_loads.get_mut(name) {
             *loading = load;
         }
+    }
+
+    pub fn open_lightbox(
+        &mut self,
+        spot: DocSpot,
+        image: DocImage,
+        mode: LightboxMode,
+    ) -> Option<&mut Lightbox> {
+        let Some(ImageLoad::Loaded(drawn)) = self.image_loads.get(&image.name) else {
+            return None;
+        };
+        let drawn = Arc::clone(drawn);
+        let details = *self.annotated.attachments.get(&*image.name)?;
+        self.lightbox = Some(Lightbox::of(spot, image, drawn, details, mode)?);
+        self.lightbox.as_mut()
+    }
+
+    pub fn close_lightbox(&mut self) -> Option<Lightbox> {
+        self.lightbox.take()
+    }
+
+    pub fn lightbox_mut(&mut self) -> Option<&mut Lightbox> {
+        self.lightbox.as_mut()
+    }
+
+    pub fn lightboxed(&self) -> Option<&Lightbox> {
+        self.lightbox.as_ref()
+    }
+
+    pub fn draws_images_at(&self, spot: DocSpot, images: &[DocImage]) -> bool {
+        !images.is_empty() && !self.text_index.contains_key(&spot)
     }
 
     pub fn content_at<'a>(

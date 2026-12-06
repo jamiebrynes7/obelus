@@ -6,8 +6,8 @@ use obelus_protocol::test_support::{annotate_filing, png_header};
 use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
-const QUEUE_MOCK: &[u8] = include_bytes!("../../../tests/fixtures/queue-mock.png");
-const DOC_WITH_A_SCREENSHOT: &str = "# Queue redesign\n\nThe sidebar now groups sessions by repository, and the open session stays highlighted.\n\n![The queue window after the redesign](shots/queue.png)\n\nThe content pane keeps its reading width.\n";
+pub const QUEUE_MOCK: &[u8] = include_bytes!("../../../tests/fixtures/queue-mock.png");
+pub const DOC_WITH_A_SCREENSHOT: &str = "# Queue redesign\n\nThe sidebar now groups sessions by repository, and the open session stays highlighted.\n\n![The queue window after the redesign](shots/queue.png)\n\nThe content pane keeps its reading width.\n";
 const SCREENSHOTS_IN_A_TABLE: &str = "# Before and after\n\n| Before | After |\n| --- | --- |\n| ![The old queue](shots/old.png) | ![The new queue](shots/new.png) |\n| Flat list | Grouped by repository |\n";
 const IMAGES_THAT_CANNOT_BE_SHOWN: &str = "# Images that cannot be shown\n\n![A screenshot whose bytes do not decode](shots/broken.png)\n\nA remote image: ![The project logo](https://example.com/logo.png)\n\nAn image inside a sentence ![a small icon](shots/queue.png) stays as its alt text.\n";
 
@@ -26,7 +26,7 @@ pub const SCENARIOS: &[Scenario] = &[
     },
 ];
 
-fn open(harness: &mut Harness, doc: &str, images: &[(&str, &[u8])]) -> anyhow::Result<()> {
+pub fn open(harness: &mut Harness, doc: &str, images: &[(&str, &[u8])]) -> anyhow::Result<()> {
     let id = harness.file_doc_with_images(
         annotate_filing("Redesign the queue", "/repos/alpha"),
         doc,
@@ -51,7 +51,7 @@ fn images_settled(window: &mut Window, _: &mut App) -> bool {
     window.find_all("image-loading").is_empty() && window.find_all("image-decoding").is_empty()
 }
 
-fn wait_for_shown_images(harness: &mut Harness) -> anyhow::Result<()> {
+pub fn wait_for_shown_images(harness: &mut Harness) -> anyhow::Result<()> {
     harness.wait_until("the images are shown", |window, cx| {
         images_settled(window, cx) && !window.find_all("image-shown").is_empty()
     })

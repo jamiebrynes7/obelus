@@ -9,12 +9,16 @@ icon_assets!(
         ChevronsLeft,
         Eye,
         FolderTree,
+        Hand,
+        Image,
         MessageSquare,
         MessageSquareText,
         PanelLeftClose,
         PanelLeftOpen,
+        SquareDashed,
         Table,
-        TableOfContents
+        TableOfContents,
+        ZoomIn
     ]
 );
 
@@ -49,6 +53,11 @@ mod tests {
             IconName::MessageSquare,
             IconName::MessageSquareText,
             IconName::ChevronDown,
+            IconName::Close,
+            IconName::Hand,
+            IconName::Image,
+            IconName::SquareDashed,
+            IconName::ZoomIn,
             IconName::ChevronLeft,
             IconName::ChevronsLeft,
             IconName::File,

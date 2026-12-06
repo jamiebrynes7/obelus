@@ -11,6 +11,7 @@ use crate::ui::QueueWindow;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::file_tree;
+use crate::ui::lightbox::lightbox;
 use crate::ui::navigator::NavigatorColumn;
 use crate::ui::review_description::review_description;
 use crate::ui::reviewed_files::ReviewedFiles;
@@ -81,15 +82,17 @@ pub fn content_pane(
         OpenSession::Showing {
             content: ShownContent::Annotate(doc),
             ..
-        } => column
-            .children(find_bar)
-            .child(pane.child(markdown::annotate_view(
-                doc,
-                decision,
-                navigator_column,
-                scale_factor,
-                cx,
-            ))),
+        } => column.children(find_bar).child(
+            pane.relative()
+                .child(markdown::annotate_view(
+                    doc,
+                    decision,
+                    navigator_column,
+                    scale_factor,
+                    cx,
+                ))
+                .children(doc.lightboxed().map(|lightboxed| lightbox(lightboxed, cx))),
+        ),
         OpenSession::Showing {
             content: ShownContent::Review { description, patch },
             ..

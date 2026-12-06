@@ -217,6 +217,14 @@ fn click_whole_table(table: usize) -> impl FnOnce(&mut Window, &mut App) {
     }
 }
 
+fn click_whole_image(block: usize) -> impl FnOnce(&mut Window, &mut App) {
+    move |window, cx| {
+        window
+            .within(("block", block))
+            .click("comment-on-whole-image", cx)
+    }
+}
+
 fn click_cell(table: usize, row: usize, column: usize) -> impl FnOnce(&mut Window, &mut App) {
     move |window, cx| {
         window
@@ -687,7 +695,7 @@ fn a_block_drawn_as_an_image_and_the_blocks_around_an_undecodable_one_take_comme
         },
     );
 
-    comment_on(cx, window, 0, 0, "crop the sidebar");
+    comment_on_clicked(cx, window, click_whole_image(0), 0, "crop the sidebar");
     comment_on(cx, window, 2, 1, "when?");
     request_changes(cx, window);
 

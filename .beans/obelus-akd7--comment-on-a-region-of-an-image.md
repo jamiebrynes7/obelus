@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-05T18:45:17Z
-updated_at: 2026-12-05T18:45:17Z
+updated_at: 2026-12-06T08:38:55Z
 parent: obelus-mf3m
 blocked_by:
     - obelus-a9ks
@@ -30,3 +30,8 @@ In a pending session, a reviewer marks a rectangle on an image in the lightbox a
 ## Notes
 
 Mapping a drag at any zoom level to a clamped pixel region is view-model logic worth unit-testing.
+
+## Notes from obelus-a9ks
+
+- `Lightbox` already holds the `DocSpot` it was opened from (block, or cell for a table image), unread until this bean: build the region anchor's `file`/`lines` from it, not from a lookup by image name (one image can appear in several blocks).
+- `ZoomedView` maps fitted-image fractions forward only; the region tool needs the inverse (pointer → image fraction → image pixels) and the clamp to the image's bounds. Put it on `ZoomedView`/`Lightbox`, beside the forward mapping.

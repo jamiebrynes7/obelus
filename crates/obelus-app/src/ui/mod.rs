@@ -14,6 +14,8 @@ mod file_tree;
 mod file_tree_items;
 mod find_bar;
 mod find_query;
+mod image_zoom;
+mod lightbox;
 mod line_counts;
 mod line_number_selection;
 mod markdown;
@@ -37,6 +39,10 @@ mod title_bar;
 mod verdict;
 mod window;
 
-pub use find_bar::bind_keys;
 pub use title_bar::unified_title_bar;
 pub use window::QueueWindow;
+
+pub fn bind_keys(cx: &mut gpui_kit::App) {
+    find_bar::bind_keys(cx);
+    lightbox::bind_keys(cx);
+}

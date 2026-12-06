@@ -3,6 +3,7 @@ mod diff;
 mod drawn_image;
 mod file_tree;
 mod find_bar;
+mod lightbox;
 mod markdown;
 mod recorded_decision;
 mod review_description;
@@ -21,6 +22,7 @@ const GROUPS: &[&[Scenario]] = &[
     content::SCENARIOS,
     markdown::SCENARIOS,
     drawn_image::SCENARIOS,
+    lightbox::SCENARIOS,
     session_header::SCENARIOS,
     recorded_decision::SCENARIOS,
     diff::SCENARIOS,
