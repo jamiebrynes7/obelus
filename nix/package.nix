@@ -60,6 +60,10 @@ craneLib.buildPackage (
       mkdir -p $contents/Resources
       cp ${appIcon} $contents/Resources/${iconFile}
     '';
+    postFixup = ''
+      ${pkgs.darwin.sigtool}/bin/codesign --force --sign - --identifier ${bundleIdentifier} \
+        $out/${appBundle}/${daemonInBundle}
+    '';
     passthru = {
       inherit bundleIdentifier;
       daemonPath = "${appBundle}/${daemonInBundle}";

@@ -40,3 +40,14 @@ Swap `notify.swift` in for `daemon.swift` to reproduce the short-lived poster. L
 `-i dev.obelus.spike3` to reproduce the signing-identifier rejection. Clean up with
 `launchctl bootout "gui/$(id -u)/dev.obelus.spike3"`, `lsregister -u "$A"` and removing
 the app from System Settings → Notifications.
+
+To run from `/nix/store` instead (the second run), build the bundle as above but outside
+`~/Applications`, then add it to the store and point the agent at the store path:
+
+```sh
+S="$(nix store add-path --name obelus-store-spike "$(dirname "$A")")/$(basename "$A")"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$S"
+sed "s#__HOME__/Applications/ObelusSpike3.app#$S#" dev.obelus.spike3.plist > /tmp/obelus-spike/agent.plist
+```
+
+Repeat with a changed `notify.swift` to get a new code hash at a new store path.
