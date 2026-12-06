@@ -284,7 +284,8 @@ impl QueueWindow {
     }
 
     pub fn drag_in_lightbox(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.move_lightbox_pointer(cx, |lightbox| lightbox.drag_to(position));
+        let mode = self.lightbox_mode(cx);
+        self.move_lightbox_pointer(cx, |lightbox| lightbox.drag_to(position, mode));
     }
 
     fn move_lightbox_pointer(
@@ -310,10 +311,11 @@ impl QueueWindow {
     }
 
     pub fn release_in_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.lightbox_mode(cx);
         let Some(lightbox) = self.shown_lightbox_mut() else {
             return;
         };
-        let released = lightbox.release();
+        let released = lightbox.release(mode);
         cx.notify();
         match released {
             Release::Nothing => {}
@@ -1901,13 +1903,12 @@ mod tests {
         .unwrap()
     }
 
-    #[gpui_kit::test]
-    fn a_lightbox_left_open_as_its_draft_stops_being_editable_takes_away_the_region_tool(
+    fn lightbox_open_on_an_image(
+        daemon: &TestDaemon,
         cx: &mut TestAppContext,
-    ) {
-        let daemon = TestDaemon::start();
-        let id = file_doc_with_an_image(&daemon);
-        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+    ) -> (WindowHandle<QueueWindow>, SessionId) {
+        let id = file_doc_with_an_image(daemon);
+        let (window, queue) = queue_window_and_its_queue(daemon, cx);
         wait_until_listed(cx, &queue, 1);
         open_and_show(cx, window, &id);
         let give_up_at = Instant::now() + DEADLINE;
@@ -1924,6 +1925,63 @@ mod tests {
             window.click(("drawn-image", 0usize), cx)
         })
         .unwrap();
+        (window, id)
+    }
+
+    fn begin_sending(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &SessionId) {
+        window
+            .update(cx, |queue_window, _, cx| {
+                queue_window
+                    .decision_drafts
+                    .get_mut(id)
+                    .unwrap()
+                    .begin_sending(cx)
+                    .unwrap();
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_region_being_drawn_as_its_draft_starts_sending_is_hidden_and_records_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let (window, id) = lightbox_open_on_an_image(&daemon, cx);
+        let image = rendered(cx, window, |window| window.find("lightbox-zoomed").bounds());
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.press_in_lightbox(image.center(), false, window, cx);
+                queue_window.drag_in_lightbox(image.bottom_right(), cx);
+            })
+            .unwrap();
+        assert!(rendered(cx, window, |window| {
+            window.try_find("region-being-drawn").is_some()
+        }));
+
+        begin_sending(cx, window, &id);
+
+        assert!(rendered(cx, window, |window| {
+            window.try_find("region-being-drawn").is_none()
+        }));
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.drag_in_lightbox(image.origin, cx);
+                queue_window.release_in_lightbox(window, cx);
+            })
+            .unwrap();
+        window
+            .update(cx, |queue_window, _, _| {
+                assert!(queue_window.decision_drafts[&id].annotations().is_empty());
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_lightbox_left_open_as_its_draft_stops_being_editable_takes_away_the_region_tool(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let (window, id) = lightbox_open_on_an_image(&daemon, cx);
         assert!(rendered(cx, window, |window| {
             window
                 .within("lightbox")
@@ -1931,16 +1989,7 @@ mod tests {
                 .is_some()
         }));
 
-        window
-            .update(cx, |queue_window, _, cx| {
-                queue_window
-                    .decision_drafts
-                    .get_mut(&id)
-                    .unwrap()
-                    .begin_sending(cx)
-                    .unwrap();
-            })
-            .unwrap();
+        begin_sending(cx, window, &id);
         let image = rendered(cx, window, |window| {
             assert!(window.try_find("lightbox-stage").is_some());
             assert!(
