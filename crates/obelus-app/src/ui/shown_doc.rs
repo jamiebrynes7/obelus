@@ -6,7 +6,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::{App, AppContext, Entity, ScrollHandle};
 
-use crate::content::{AnnotatedDoc, DocImage};
+use crate::content::{AnnotatedDoc, DocImage, SpotImages};
 use crate::ui::annotation::DocSpot;
 use crate::ui::comment_margin::CommentMargin;
 use crate::ui::doc_rows::DocRows;
@@ -18,6 +18,7 @@ use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Match
 pub enum SpotContent<'a> {
     Text(&'a Entity<TextViewState>),
     Images(Vec<DrawnImage<'a>>),
+    TextAndImages(&'a Entity<TextViewState>, Vec<DrawnImage<'a>>),
 }
 
 pub struct ShownDoc {
@@ -35,12 +36,11 @@ impl ShownDoc {
     pub fn new(annotated: AnnotatedDoc, cx: &mut App) -> Self {
         let mut texts = Vec::new();
         let mut image_loads = HashMap::new();
-        let mut show = |spot: DocSpot, rendered: &str, images: &[DocImage], cx: &mut App| {
-            if annotated.are_attached(images) {
-                for image in images {
-                    image_loads.insert(Arc::clone(&image.name), ImageLoad::Loading);
-                }
-            } else {
+        let mut show = |spot: DocSpot, rendered: &str, images: &SpotImages, cx: &mut App| {
+            for image in images.all() {
+                image_loads.insert(Arc::clone(&image.name), ImageLoad::Loading);
+            }
+            if !matches!(images, SpotImages::Standalone(_)) {
                 let text = cx.new(|cx| TextViewState::markdown(rendered, cx));
                 texts.push((spot, text));
             }
@@ -119,38 +119,46 @@ impl ShownDoc {
         self.lightbox.as_ref()
     }
 
-    pub fn draws_images_at(&self, spot: DocSpot, images: &[DocImage]) -> bool {
-        !images.is_empty() && !self.text_index.contains_key(&spot)
+    pub fn images_replace_text_at(&self, spot: DocSpot, images: &SpotImages) -> bool {
+        !images.all().is_empty() && !self.text_index.contains_key(&spot)
     }
 
     pub fn content_at<'a>(
         &'a self,
         spot: DocSpot,
-        images: &'a [DocImage],
+        images: &'a SpotImages,
     ) -> Option<SpotContent<'a>> {
-        if let Some(index) = self.text_index.get(&spot) {
-            return self
-                .texts
-                .get(*index)
-                .map(|(_, text)| SpotContent::Text(text));
-        }
-        self.drawn_images(images).map(SpotContent::Images)
+        let Some(index) = self.text_index.get(&spot) else {
+            return self.drawn_images(images.all()).map(SpotContent::Images);
+        };
+        let (_, text) = self.texts.get(*index)?;
+        let drawn: Vec<_> = match images {
+            SpotImages::InText(images) => images
+                .iter()
+                .filter_map(|image| self.drawn_image(image))
+                .collect(),
+            SpotImages::None | SpotImages::Standalone(_) => Vec::new(),
+        };
+        Some(if drawn.is_empty() {
+            SpotContent::Text(text)
+        } else {
+            SpotContent::TextAndImages(text, drawn)
+        })
     }
 
     fn drawn_images<'a>(&'a self, images: &'a [DocImage]) -> Option<Vec<DrawnImage<'a>>> {
         if images.is_empty() {
             return None;
         }
-        images
-            .iter()
-            .map(|image| {
-                Some(DrawnImage {
-                    image,
-                    details: *self.annotated.attachments.get(&*image.name)?,
-                    load: self.image_loads.get(&image.name)?,
-                })
-            })
-            .collect()
+        images.iter().map(|image| self.drawn_image(image)).collect()
+    }
+
+    fn drawn_image<'a>(&'a self, image: &'a DocImage) -> Option<DrawnImage<'a>> {
+        Some(DrawnImage {
+            image,
+            details: *self.annotated.attachments.get(&*image.name)?,
+            load: self.image_loads.get(&image.name)?,
+        })
     }
 
     pub fn annotated(&self) -> &AnnotatedDoc {

@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{BlockKind, CellAlignment, DocImage, MarkdownDoc, Table};
+use crate::content::{BlockKind, CellAlignment, MarkdownDoc, SpotImages, Table};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocSpot, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
@@ -368,7 +368,7 @@ fn markdown_block(
         BlockState::ReadOnly
     };
     let is_table = block.table.is_some();
-    let draws_images = shown.draws_images_at(DocSpot::block(index), &block.images);
+    let draws_images = shown.images_replace_text_at(DocSpot::block(index), &block.images);
     let body_claimed_by_finer_targets = is_table || draws_images;
     let cells_commentable = view.commentable && takes_comments;
     div()
@@ -693,25 +693,34 @@ fn role(kind: BlockKind) -> Role {
 fn spot_content(
     shown: &ShownDoc,
     spot: DocSpot,
-    images: &[DocImage],
+    images: &SpotImages,
     outlined: &OutlinedRegions,
     alignment: CellAlignment,
     scale_factor: f32,
     cx: &Context<QueueWindow>,
 ) -> Option<AnyElement> {
+    let text_view = |text| {
+        let rows = shown.rows();
+        TextView::new(text)
+            .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
+            .into_any_element()
+    };
+    let image_row = |images| {
+        drawn_image_row(spot, images, outlined, scale_factor, cx).map(|row| match alignment {
+            CellAlignment::Start => row,
+            CellAlignment::Center => row.justify_center(),
+            CellAlignment::End => row.justify_end(),
+        })
+    };
     Some(match shown.content_at(spot, images)? {
-        SpotContent::Text(text) => {
-            let rows = shown.rows();
-            TextView::new(text)
-                .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
-                .into_any_element()
-        }
-        SpotContent::Images(images) => drawn_image_row(spot, images, outlined, scale_factor, cx)
-            .map(|row| match alignment {
-                CellAlignment::Start => row,
-                CellAlignment::Center => row.justify_center(),
-                CellAlignment::End => row.justify_end(),
-            })
+        SpotContent::Text(text) => text_view(text),
+        SpotContent::Images(images) => image_row(images).into_any_element(),
+        SpotContent::TextAndImages(text, images) => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(text_view(text))
+            .child(image_row(images))
             .into_any_element(),
     })
 }

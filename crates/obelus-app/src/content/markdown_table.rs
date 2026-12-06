@@ -4,7 +4,7 @@ use std::sync::Arc;
 use markdown::mdast::{AlignKind, Node};
 use markdown::{ParseOptions, to_mdast};
 
-use crate::content::doc_image::{DocImage, standalone_images};
+use crate::content::doc_image::{SpotImages, spot_images};
 use crate::content::markdown::{Definitions, plain_text, position_of, rendered_for_display};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub struct Cell {
     pub source: Arc<str>,
     pub accessible_name: Arc<str>,
     pub rendered: Arc<str>,
-    pub images: Vec<DocImage>,
+    pub images: SpotImages,
 }
 
 impl Table {
@@ -87,6 +87,7 @@ impl Cell {
             }
         };
         let first_column = column_at(source, start.offset);
+        let images = spot_images(cell, source, &definitions.images, definitions.is_attached);
         Self {
             line: start.line,
             columns: first_column..=first_column + text.chars().count().saturating_sub(1),
@@ -96,8 +97,9 @@ impl Cell {
                 children,
                 &as_inline_text(written),
                 definitions,
+                &images,
             )),
-            images: standalone_images(cell, source, &definitions.images),
+            images,
         }
     }
 }
@@ -202,15 +204,17 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_of_only_images_carries_them() {
+    fn a_cell_carries_its_images_standalone_or_in_its_text() {
         let table =
             table_of("| ![queue](queue.png) | text ![icon](icon.png) | plain |\n| - | - | - |\n");
 
         let carried: Vec<Vec<&str>> = table.rows[0]
             .iter()
-            .map(|cell| cell.images.iter().map(|image| &*image.name).collect())
+            .map(|cell| cell.images.all().iter().map(|image| &*image.name).collect())
             .collect();
-        assert_eq!(carried, [vec!["queue.png"], vec![], vec![]]);
+        assert_eq!(carried, [vec!["queue.png"], vec!["icon.png"], vec![]]);
+        assert!(matches!(table.rows[0][0].images, SpotImages::Standalone(_)));
+        assert!(matches!(table.rows[0][1].images, SpotImages::InText(_)));
     }
 
     #[test]
