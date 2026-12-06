@@ -43,8 +43,8 @@ impl Queue {
         data: &AttachmentData,
     ) -> Result<(), StoreError> {
         let prepared = self.lock().prepare_attachment(id, name, data)?;
-        let written = prepared.write()?;
-        self.lock().record_attachment(written)
+        let write = prepared.write();
+        self.lock().finish_attachment(write)
     }
 
     pub fn commit(&self, id: &SessionId) -> Result<(), StoreError> {
@@ -125,6 +125,7 @@ impl Queue {
 mod tests {
     use std::fs;
     use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::sync::mpsc;
 
@@ -136,7 +137,7 @@ mod tests {
 
     use super::*;
     use crate::instance::Instance;
-    use crate::store::AttachmentError;
+    use crate::store::{AttachmentError, PreparedAttachment, sessions_dir};
     use crate::test_support::TestClock;
 
     const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -285,28 +286,148 @@ mod tests {
         ));
     }
 
+    fn prepared_image<'a>(
+        queue: &Queue,
+        id: &SessionId,
+        data: &'a AttachmentData,
+    ) -> Result<PreparedAttachment<'a>, StoreError> {
+        queue
+            .lock()
+            .prepare_attachment(id, "queue.png".to_owned(), data)
+    }
+
+    fn sessions_dir_entries(root: &Path) -> Vec<String> {
+        let mut entries: Vec<String> = fs::read_dir(sessions_dir(root))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        entries
+    }
+
     #[test]
-    fn the_second_of_two_racing_attaches_to_one_name_is_already_attached() {
+    fn a_second_attach_to_a_name_being_attached_is_refused_while_the_first_writes() {
         let root = tempfile::tempdir().unwrap();
         let queue = queue_on(root.path(), Arc::new(TestClock::new()));
         let id = staged_with_a_declared_image(&queue);
         let data = AttachmentData::new(png_header(4, 3));
-        let first = queue
-            .lock()
-            .prepare_attachment(&id, "queue.png".to_owned(), &data)
-            .unwrap();
-        let second = queue
-            .lock()
-            .prepare_attachment(&id, "queue.png".to_owned(), &data)
-            .unwrap();
-
-        let written = first.write().unwrap();
+        let first = prepared_image(&queue, &id, &data).unwrap();
 
         assert!(matches!(
-            second.write(),
+            prepared_image(&queue, &id, &data),
+            Err(StoreError::Attachment(_, AttachmentError::BeingAttached(name))) if name == "queue.png"
+        ));
+        queue.lock().finish_attachment(first.write()).unwrap();
+        assert!(matches!(
+            prepared_image(&queue, &id, &data),
             Err(StoreError::Attachment(_, AttachmentError::AlreadyAttached(name))) if name == "queue.png"
         ));
-        queue.lock().record_attachment(written).unwrap();
+        queue.commit(&id).unwrap();
+    }
+
+    #[test]
+    fn a_session_discarded_while_an_attach_writes_into_it_goes_once_the_write_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let id = staged_with_a_declared_image(&queue);
+        let data = AttachmentData::new(png_header(4, 3));
+        let prepared = prepared_image(&queue, &id, &data).unwrap();
+
+        queue.discard_staged([id.clone()]);
+        assert_eq!(sessions_dir_entries(root.path()).len(), 1);
+        assert!(matches!(
+            queue.commit(&id),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+        assert!(matches!(
+            prepared_image(&queue, &id, &data),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+        let write = prepared.write();
+
+        assert!(matches!(
+            queue.lock().finish_attachment(write),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+        assert_eq!(sessions_dir_entries(root.path()), Vec::<String>::new());
+        assert!(matches!(
+            prepared_image(&queue, &id, &data),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+    }
+
+    #[test]
+    fn a_session_waits_to_be_discarded_until_its_last_attach_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let mut session = annotate_session("Shots", "/repo");
+        session.attachments = ["a.png", "b.png"]
+            .map(|name| AttachmentDeclaration {
+                name: name.to_owned(),
+                kind: AttachmentKind::Image,
+            })
+            .to_vec();
+        let Created::Staged(id) = queue.create(session).unwrap() else {
+            panic!("a session declaring attachments is staged");
+        };
+        let data = AttachmentData::new(png_header(4, 3));
+        let [a, b] = ["a.png", "b.png"].map(|name| {
+            queue
+                .lock()
+                .prepare_attachment(&id, name.to_owned(), &data)
+                .unwrap()
+        });
+
+        queue.discard_staged([id.clone()]);
+        assert!(matches!(
+            queue.lock().finish_attachment(a.write()),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+        assert_eq!(sessions_dir_entries(root.path()).len(), 1);
+        assert!(matches!(
+            queue.lock().finish_attachment(b.write()),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+
+        assert_eq!(sessions_dir_entries(root.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_session_with_an_attach_in_flight_cannot_be_committed_until_it_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let id = staged_with_a_declared_image(&queue);
+        let data = AttachmentData::new(png_header(4, 3));
+        let prepared = prepared_image(&queue, &id, &data).unwrap();
+
+        assert!(matches!(
+            queue.commit(&id),
+            Err(StoreError::Attachment(_, AttachmentError::BeingAttached(name))) if name == "queue.png"
+        ));
+        let write = prepared.write();
+        queue.lock().finish_attachment(write).unwrap();
+
+        queue.commit(&id).unwrap();
+        assert_eq!(queue.list().len(), 1);
+    }
+
+    #[test]
+    fn an_attach_whose_write_failed_can_be_tried_again() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let id = staged_with_a_declared_image(&queue);
+        let data = AttachmentData::new(png_header(4, 3));
+        let attachments_dir = sessions_dir(root.path())
+            .join(format!(".staging-{id}"))
+            .join("attachments");
+        let writable = fs::metadata(&attachments_dir).unwrap().permissions();
+        fs::set_permissions(&attachments_dir, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let failed = queue.attach(&id, "queue.png".to_owned(), &data);
+        fs::set_permissions(&attachments_dir, writable).unwrap();
+
+        assert!(matches!(failed, Err(StoreError::Storage(_))), "{failed:?}");
+        queue.attach(&id, "queue.png".to_owned(), &data).unwrap();
         queue.commit(&id).unwrap();
     }
 }
