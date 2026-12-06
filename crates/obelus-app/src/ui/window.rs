@@ -213,15 +213,10 @@ impl QueueWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mode = if self.decidable_session(cx).is_some() {
-            LightboxMode::Commenting
-        } else {
-            LightboxMode::Reading
-        };
         let focused = window.focused(cx);
         let Some(lightbox) = self
             .shown_doc_mut()
-            .and_then(|doc| doc.open_lightbox(block, image, mode))
+            .and_then(|doc| doc.open_lightbox(block, image))
         else {
             return;
         };
@@ -255,8 +250,9 @@ impl QueueWindow {
     }
 
     pub fn choose_lightbox_tool(&mut self, tool: LightboxTool, cx: &mut Context<Self>) {
+        let mode = self.lightbox_mode(cx);
         if let Some(lightbox) = self.shown_lightbox_mut() {
-            lightbox.choose(tool);
+            lightbox.choose(tool, mode);
             cx.notify();
         }
     }
@@ -268,10 +264,11 @@ impl QueueWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mode = self.lightbox_mode(cx);
         let Some(lightbox) = self.shown_lightbox_mut() else {
             return;
         };
-        match lightbox.press(position, zooming_out) {
+        match lightbox.press(position, zooming_out, mode) {
             Press::OnImage => cx.notify(),
             Press::OutsideImage => {
                 self.dismiss_lightbox(window, cx);
@@ -385,6 +382,11 @@ impl QueueWindow {
                 }
             }
         }
+    }
+
+    fn lightbox_mode(&self, cx: &App) -> LightboxMode {
+        let decidable = self.decidable_session(cx);
+        LightboxMode::of(self.open_decision(decidable.as_ref(), cx).as_ref())
     }
 
     fn shown_lightbox_mut(&mut self) -> Option<&mut Lightbox> {
@@ -1040,7 +1042,10 @@ mod tests {
     use obelus_protocol::test_support::{
         PATCH_SNAPSHOT, annotate_filing, annotate_session, review_session, session_id, summary,
     };
-    use obelus_protocol::{ErrorCode, NewSession, Ruling, Verdict};
+    use obelus_protocol::{
+        AttachmentData, AttachmentDeclaration, AttachmentKind, ErrorCode, NewSession, Ruling,
+        Verdict,
+    };
     use obelusd::test_support::TestDaemon;
 
     use super::*;
@@ -1855,6 +1860,110 @@ mod tests {
             assert!(content.top() >= find_bar.bottom());
         })
         .unwrap();
+    }
+
+    fn file_doc_with_an_image(daemon: &TestDaemon) -> SessionId {
+        let mut client =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap();
+        let id = client
+            .create(NewSession {
+                filing: annotate_filing("Queue redesign", "/repos/alpha"),
+                snapshot: "# Queue\n\n![the queue](queue.png)\n".to_owned(),
+                description: None,
+                attachments: vec![AttachmentDeclaration {
+                    name: "queue.png".to_owned(),
+                    kind: AttachmentKind::Image,
+                }],
+            })
+            .unwrap();
+        client
+            .attach(
+                id.clone(),
+                "queue.png".to_owned(),
+                AttachmentData::new(include_bytes!("../../tests/fixtures/queue-mock.png").to_vec()),
+            )
+            .unwrap();
+        client.commit(id.clone()).unwrap();
+        id
+    }
+
+    fn rendered<T>(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        look: impl FnOnce(&mut Window) -> T,
+    ) -> T {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            look(window)
+        })
+        .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_lightbox_left_open_as_its_draft_stops_being_editable_takes_away_the_region_tool(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let id = file_doc_with_an_image(&daemon);
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        let give_up_at = Instant::now() + DEADLINE;
+        while rendered(cx, window, |window| {
+            window.try_find("image-shown").is_none()
+        }) {
+            assert!(
+                Instant::now() < give_up_at,
+                "timed out waiting for the image"
+            );
+            thread::sleep(RECONNECT_INTERVAL);
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.click(("drawn-image", 0usize), cx)
+        })
+        .unwrap();
+        assert!(rendered(cx, window, |window| {
+            window
+                .within("lightbox")
+                .try_find("lightbox-region")
+                .is_some()
+        }));
+
+        window
+            .update(cx, |queue_window, _, cx| {
+                queue_window
+                    .decision_drafts
+                    .get_mut(&id)
+                    .unwrap()
+                    .begin_sending(cx)
+                    .unwrap();
+            })
+            .unwrap();
+        let image = rendered(cx, window, |window| {
+            assert!(window.try_find("lightbox-stage").is_some());
+            assert!(
+                window
+                    .within("lightbox")
+                    .try_find("lightbox-region")
+                    .is_none()
+            );
+            window.find("lightbox-zoomed").bounds()
+        });
+        window
+            .update(cx, |queue_window, _, cx| {
+                queue_window.choose_lightbox_tool(LightboxTool::Region, cx)
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.drag(image.center(), image.bottom_right(), cx);
+        })
+        .unwrap();
+
+        assert!(rendered(cx, window, |window| {
+            window.try_find("region-being-drawn").is_none()
+        }));
     }
 
     #[gpui_kit::test]
