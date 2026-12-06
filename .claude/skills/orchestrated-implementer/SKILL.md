@@ -95,9 +95,11 @@ Hand the change to fresh subagents rather than reviewing your own work — a sec
 
 Ontology first: its findings tend to produce renames and reuse of existing concepts, which the code review should see.
 
-Triage the ontological findings by the tier the skill assigns them: fix **Introduced** items before moving on — the code is still open and they are cheap now and expensive after the concept has spread. **Entrenched** items are pre-existing splits this change deepens; you are running unattended, so do not widen the branch's scope to fix one — file it as a bean and name it in the merge summary. Offer **Pre-existing** items as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
+**Default to fixing on this branch.** A finding this branch caused, exposed or deepened is fixed here before landing, whatever tier or severity it carries — Suggestions included, and wherever the fix lands, even in a file the branch never opened. The code is open and the context is loaded, so the fix is cheap now; a follow-up bean makes a later session re-learn all of it, and the follow-ups that get filed are mostly gaps the filing change itself made. A finding leaves the branch for one of two reasons only: it would be just as true on `main` without this branch, or it needs a user decision (a spec change, a new wire code, a fix that reworks code this branch did not cause to be wrong). "Minor", "a hardening gap", "an edge case" and "the hazard shows up in another module" are not reasons. Hold decision-needing findings for the user code review (Step 8) rather than filing them silently; the answer is often "do it here".
 
-Triage the reviewer's findings: address Blocking and Required items before landing. For Suggestions, apply the worthwhile ones and offer the rest to the user as optional follow-up beans.
+Triage the ontological findings by the tier the skill assigns them: fix **Introduced** and **Entrenched** items, holding any whose fix reworks code this branch did not cause to be wrong for Step 8. **Pre-existing** items are just as true on `main`: file them as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
+
+Triage the reviewer's findings by the same rule. A finding you judge wrong is held for Step 8 too, with your reason, so the user rather than you decides it does not apply.
 
 Re-run validation after any fixes from either pass.
 
@@ -105,7 +107,7 @@ Re-run validation after any fixes from either pass.
 
 Commit **before** the user code review, not after. A structured history is far easier to review than one undifferentiated blob, and the user's annotations then land as amendments to the commit that introduced the code rather than as a trailing "address review" commit.
 
-Only when every todo item across your subtree is checked and the subagent review is resolved:
+Only when every todo item across your subtree is checked and every subagent finding is fixed, filed, or held for Step 8:
 
 1. Complete **each child task**, then the dispatched bean itself, each with its own `## Summary of Changes`:
 
@@ -117,7 +119,7 @@ Only when every todo item across your subtree is checked and the subagent review
 
 2. **Stop at your dispatched bean. Do not walk up the parent chain.** The orchestrator completes finished ancestors on fresh `main` after your PR lands, in a PR of its own. This is what lets sibling workspaces run concurrently — if you edit an ancestor's bean file, you race whichever sibling lands next.
 
-3. **File deferred follow-up beans now, before committing.** Anything you consciously punted — a review Suggestion you chose not to apply, a hardening gap, an edge case out of scope — gets its bean created here, so the bean file lands in *this* PR alongside the change that spawned it. A follow-up filed after the PR merges strands a bean edit that then has to reach `main` on its own (which branch protection blocks) and divorces the follow-up from the context that motivated it. Reference the spawning bean id in the new bean's body; the PR's `Follow-ups:` line supplies the reverse link.
+3. **File follow-up beans now, before committing.** Only what Step 6 lets leave the branch without a user decision — findings just as true on `main` — gets a bean here. Held findings wait for Step 8; if the user sends one to a follow-up there, file it then and amend its bean into the commit that spawned it. Filing before the commit means the bean file lands in *this* PR alongside the change that spawned it. A follow-up filed after the PR merges strands a bean edit that then has to reach `main` on its own (which branch protection blocks) and divorces the follow-up from the context that motivated it. Reference the spawning bean id in the new bean's body; the PR's `Follow-ups:` line supplies the reverse link.
 
 4. Commit, following the repo's convention (see the root `CLAUDE.md`): `<area>: <imperative summary>` with a `Bean: <id>` trailer in the body.
 
@@ -127,7 +129,7 @@ Only when every todo item across your subtree is checked and the subagent review
 
 ## Step 8 — User code review
 
-Now request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item.
+Now request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item. Put every finding held at Step 6 to the user alongside it — each decision-needing one with the fix you would make here, each rejected one with your reason. The user's answer decides between fixing on this branch, filing a follow-up, and dropping it.
 
 **Amend fixes into the commit that introduced the code**, and restructure the commits if the review shows the split was wrong. Do not stack an "address review feedback" commit on top: the PR rebase-merges, so that history is what lands on `main`. Re-run validation after any changes.
 
@@ -145,7 +147,7 @@ Being dispatched is the request to land this work; the user acceptance in Step 5
    <what changed and why>
 
    Completes: <dispatched bean id, plus every child task id>
-   Follow-ups: <ids of any deferred follow-up beans, or "none">
+   Follow-ups: <ids of every follow-up bean filed, or "none">
    Acceptance: <approved | declined | skipped (<reason>)>
    PRBODY
    )"
