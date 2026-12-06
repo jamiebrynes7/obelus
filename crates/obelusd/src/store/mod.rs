@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
@@ -86,8 +87,11 @@ struct StagedSession {
     diff_stat: Option<DiffStat>,
     declared: BTreeMap<String, DeclaredAttachment>,
     attached: BTreeMap<String, StoredAttachment>,
+    attaching: BTreeSet<String>,
+    discard_when_attaching_ends: bool,
 }
 
+#[must_use]
 pub struct PreparedAttachment<'a> {
     id: SessionId,
     name: String,
@@ -97,25 +101,22 @@ pub struct PreparedAttachment<'a> {
 }
 
 impl PreparedAttachment<'_> {
-    pub fn write(self) -> Result<WrittenAttachment, StoreError> {
-        match write_staged_file(&self.path, self.data.as_bytes()) {
-            Ok(()) => Ok(WrittenAttachment {
-                id: self.id,
-                name: self.name,
-                stored: self.stored,
-            }),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(
-                StoreError::Attachment(self.id, AttachmentError::AlreadyAttached(self.name)),
-            ),
-            Err(error) => Err(error.into()),
+    pub fn write(self) -> AttachmentWrite {
+        AttachmentWrite {
+            written: write_staged_file(&self.path, self.data.as_bytes())
+                .map(|()| self.stored)
+                .map_err(StoreError::from),
+            id: self.id,
+            name: self.name,
         }
     }
 }
 
-pub struct WrittenAttachment {
+#[must_use]
+pub struct AttachmentWrite {
     id: SessionId,
     name: String,
-    stored: StoredAttachment,
+    written: Result<StoredAttachment, StoreError>,
 }
 
 pub struct CommittedAttachment {
@@ -175,6 +176,8 @@ pub enum AttachmentError {
     Undeclared(String),
     #[error("attachment {0:?} is already attached")]
     AlreadyAttached(String),
+    #[error("attachment {0:?} is being attached")]
+    BeingAttached(String),
     #[error("attachment {name:?} is not a usable {kind:?}: {source}")]
     Unusable {
         name: String,
@@ -299,6 +302,8 @@ impl Store {
                 diff_stat,
                 declared,
                 attached: BTreeMap::new(),
+                attaching: BTreeSet::new(),
+                discard_when_attaching_ends: false,
             },
         );
         Ok(Created::Staged(id))
@@ -342,15 +347,12 @@ impl Store {
     }
 
     pub fn prepare_attachment<'a>(
-        &self,
+        &mut self,
         id: &SessionId,
         name: String,
         data: &'a AttachmentData,
     ) -> Result<PreparedAttachment<'a>, StoreError> {
-        let staged = self
-            .staged
-            .get(id)
-            .ok_or_else(|| StoreError::UnknownSession(id.clone()))?;
+        let staged = self.live_staged_mut(id)?;
         let refuse = |error| StoreError::Attachment(id.clone(), error);
         let Some(&DeclaredAttachment { kind, file }) = staged.declared.get(&name) else {
             return Err(refuse(AttachmentError::Undeclared(name)));
@@ -358,12 +360,16 @@ impl Store {
         if staged.attached.contains_key(&name) {
             return Err(refuse(AttachmentError::AlreadyAttached(name)));
         }
+        if staged.attaching.contains(&name) {
+            return Err(refuse(AttachmentError::BeingAttached(name)));
+        }
         let details = match AttachmentDetails::inspect(kind, data.as_bytes()) {
             Ok(details) => details,
             Err(source) => {
                 return Err(refuse(AttachmentError::Unusable { kind, name, source }));
             }
         };
+        staged.attaching.insert(name.clone());
         Ok(PreparedAttachment {
             id: id.clone(),
             name,
@@ -373,19 +379,28 @@ impl Store {
         })
     }
 
-    pub fn record_attachment(&mut self, written: WrittenAttachment) -> Result<(), StoreError> {
-        let Some(staged) = self.staged.get_mut(&written.id) else {
-            return Err(StoreError::UnknownSession(written.id));
+    pub fn finish_attachment(&mut self, write: AttachmentWrite) -> Result<(), StoreError> {
+        let AttachmentWrite { id, name, written } = write;
+        let Some(staged) = self.staged.get_mut(&id) else {
+            return Err(StoreError::UnknownSession(id));
         };
-        staged.attached.insert(written.name, written.stored);
+        staged.attaching.remove(&name);
+        if staged.discard_when_attaching_ends {
+            self.discard_staged(&id);
+            return Err(StoreError::UnknownSession(id));
+        }
+        staged.attached.insert(name, written?);
         Ok(())
     }
 
     pub fn commit(&mut self, id: &SessionId) -> Result<SessionSummary, StoreError> {
-        let staged = self
-            .staged
-            .get(id)
-            .ok_or_else(|| StoreError::UnknownSession(id.clone()))?;
+        let staged = self.live_staged(id)?;
+        if let Some(name) = staged.attaching.first() {
+            return Err(StoreError::Attachment(
+                id.clone(),
+                AttachmentError::BeingAttached(name.clone()),
+            ));
+        }
         let not_attached: Vec<String> = staged
             .declared
             .keys()
@@ -429,8 +444,13 @@ impl Store {
     }
 
     pub fn discard_staged(&mut self, id: &SessionId) {
-        if let Some(staged) = self.staged.remove(id) {
-            staged.directory.discard();
+        let Entry::Occupied(mut staged) = self.staged.entry(id.clone()) else {
+            return;
+        };
+        if staged.get().attaching.is_empty() {
+            staged.remove().directory.discard();
+        } else {
+            staged.get_mut().discard_when_attaching_ends = true;
         }
     }
 
@@ -535,6 +555,20 @@ impl Store {
             pruned.push(id);
         }
         pruned
+    }
+
+    fn live_staged(&self, id: &SessionId) -> Result<&StagedSession, StoreError> {
+        self.staged
+            .get(id)
+            .filter(|staged| !staged.discard_when_attaching_ends)
+            .ok_or_else(|| StoreError::UnknownSession(id.clone()))
+    }
+
+    fn live_staged_mut(&mut self, id: &SessionId) -> Result<&mut StagedSession, StoreError> {
+        self.staged
+            .get_mut(id)
+            .filter(|staged| !staged.discard_when_attaching_ends)
+            .ok_or_else(|| StoreError::UnknownSession(id.clone()))
     }
 
     fn indexed(&self, id: &SessionId) -> Result<&IndexedSession, StoreError> {
