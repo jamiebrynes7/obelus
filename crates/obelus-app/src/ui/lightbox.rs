@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -6,10 +7,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable};
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, FocusHandle, Image, ImageSource,
-    InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Role, SharedString, Styled, TestSupportExt,
-    actions, canvas, div, img, point, prelude::*, px, size,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, FocusHandle, Image,
+    ImageSource, InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Role, SharedString, Styled,
+    TestSupportExt, actions, canvas, div, img, point, prelude::*, px, size,
 };
 use obelus_protocol::{AttachmentDetails, PixelRegion};
 
@@ -30,7 +31,7 @@ const ZOOM_STEP: f32 = 2.;
 const CLICK_SLOP: Pixels = px(4.);
 const REGION_CARD_WIDTH: Pixels = px(280.);
 const REGION_CARD_GAP: Pixels = px(12.);
-const REGION_CARD_ROOM: Pixels = px(160.);
+const REGION_CARD_UNMEASURED_HEIGHT: Pixels = px(160.);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -69,6 +70,12 @@ impl LightboxMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OffStage {
+    Hide,
+    KeepOnStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     OnImage,
     OutsideImage,
@@ -97,6 +104,7 @@ pub struct Lightbox {
     tool: LightboxTool,
     view: ZoomedView,
     stage: Rc<Cell<Option<Bounds<Pixels>>>>,
+    measured_card_heights: Rc<RefCell<HashMap<ElementId, Pixels>>>,
     panning_from: Option<Point<Pixels>>,
     drawing: Option<RegionDrag>,
 }
@@ -123,6 +131,7 @@ impl Lightbox {
             tool: mode.first_tool(),
             view: ZoomedView::default(),
             stage: Rc::default(),
+            measured_card_heights: Rc::default(),
             panning_from: None,
             drawing: None,
         })
@@ -351,31 +360,68 @@ pub fn lightbox(
         let image_bounds = lightbox.image_bounds(stage);
         regions
             .iter()
-            .map(|drafted| {
+            .filter_map(|drafted| {
+                let id = drafted.annotation.id.clone();
                 let region = within(image_bounds, lightbox.fractions_of(drafted.region));
-                let at = card_origin(region, stage);
-                div()
-                    .id(drafted.annotation.id.clone())
-                    .test_support()
-                    .key_context(REGION_CARD_CONTEXT)
-                    .on_action(
-                        cx.listener(|queue_window, _: &LeaveRegionComment, window, cx| {
-                            queue_window.focus_window(window, cx)
-                        }),
-                    )
-                    .absolute()
-                    .left(at.x - stage.origin.x)
-                    .top(at.y - stage.origin.y)
-                    .w(REGION_CARD_WIDTH)
-                    .rounded_md()
-                    .bg(theme.background)
-                    .shadow_md()
-                    .when(!drafted.annotation.is_saved(), |unsaved| {
-                        unsaved.p_3().border_1().border_color(theme.info)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(AnnotationCard::of(drafted.annotation, None, cx).render(editable, cx))
-                    .into_any_element()
+                let height = lightbox
+                    .measured_card_heights
+                    .borrow()
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(REGION_CARD_UNMEASURED_HEIGHT);
+                let off_stage = if drafted.annotation.is_saved() {
+                    OffStage::Hide
+                } else {
+                    OffStage::KeepOnStage
+                };
+                let at = card_origin(region, stage, height, off_stage)?;
+                let measured_card_heights = Rc::clone(&lightbox.measured_card_heights);
+                let measured = id.clone();
+                Some(
+                    div()
+                        .id(id)
+                        .test_support()
+                        .key_context(REGION_CARD_CONTEXT)
+                        .on_action(cx.listener(
+                            |queue_window, _: &LeaveRegionComment, window, cx| {
+                                queue_window.focus_window(window, cx)
+                            },
+                        ))
+                        .absolute()
+                        .left(at.x - stage.origin.x)
+                        .top(at.y - stage.origin.y)
+                        .w(REGION_CARD_WIDTH)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .rounded_md()
+                                .bg(theme.background)
+                                .shadow_md()
+                                .when(off_stage == OffStage::KeepOnStage, |unsaved| {
+                                    unsaved.p_3().border_1().border_color(theme.info)
+                                })
+                                .child(
+                                    AnnotationCard::of(drafted.annotation, None, cx)
+                                        .render(editable, cx),
+                                ),
+                        )
+                        .child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    let height = bounds.size.height;
+                                    if measured_card_heights.borrow_mut().insert(measured, height)
+                                        != Some(height)
+                                    {
+                                        window.refresh();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .into_any_element(),
+                )
             })
             .collect::<Vec<_>>()
     });
@@ -463,7 +509,15 @@ fn within(image: Bounds<Pixels>, fractions: Bounds<f32>) -> Bounds<Pixels> {
     )
 }
 
-fn card_origin(region: Bounds<Pixels>, stage: Bounds<Pixels>) -> Point<Pixels> {
+fn card_origin(
+    region: Bounds<Pixels>,
+    stage: Bounds<Pixels>,
+    card_height: Pixels,
+    off_stage: OffStage,
+) -> Option<Point<Pixels>> {
+    if off_stage == OffStage::Hide && !region.intersects(&stage) {
+        return None;
+    }
     let after = region.right() + REGION_CARD_GAP;
     let x = if after + REGION_CARD_WIDTH <= stage.right() {
         after
@@ -472,12 +526,12 @@ fn card_origin(region: Bounds<Pixels>, stage: Bounds<Pixels>) -> Point<Pixels> {
     };
     let furthest = point(
         stage.right() - REGION_CARD_WIDTH,
-        stage.bottom() - REGION_CARD_ROOM,
+        stage.bottom() - card_height,
     );
-    point(
+    Some(point(
         x.min(furthest.x).max(stage.left()),
         region.top().min(furthest.y).max(stage.top()),
-    )
+    ))
 }
 
 fn cursor_for(lightbox: &Lightbox) -> CursorStyle {
@@ -793,18 +847,86 @@ mod tests {
         assert_eq!(lightbox.release(), Release::Nothing);
     }
 
+    fn card_at(
+        x: f32,
+        y: f32,
+        width: f32,
+        card_height: f32,
+        off_stage: OffStage,
+    ) -> Option<Point<Pixels>> {
+        card_origin(
+            Bounds::new(point(px(x), px(y)), size(px(width), px(50.))),
+            Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(600.))),
+            px(card_height),
+            off_stage,
+        )
+    }
+
     #[test]
     fn a_comment_card_sits_beside_its_region_and_inside_the_stage() {
-        let stage = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(600.)));
-        let at = |x: f32, y: f32, width: f32| {
-            card_origin(
-                Bounds::new(point(px(x), px(y)), size(px(width), px(50.))),
-                stage,
-            )
-        };
+        assert_eq!(
+            card_at(100., 100., 200., 160., OffStage::Hide),
+            Some(point(px(312.), px(100.)))
+        );
+        assert_eq!(
+            card_at(700., 100., 200., 160., OffStage::Hide),
+            Some(point(px(408.), px(100.)))
+        );
+        assert_eq!(
+            card_at(50., 580., 900., 160., OffStage::Hide),
+            Some(point(px(0.), px(440.)))
+        );
+    }
 
-        assert_eq!(at(100., 100., 200.), point(px(312.), px(100.)));
-        assert_eq!(at(700., 100., 200.), point(px(408.), px(100.)));
-        assert_eq!(at(50., 580., 900.), point(px(0.), px(440.)));
+    #[test]
+    fn a_comment_card_near_the_bottom_rises_by_its_whole_height() {
+        assert_eq!(
+            card_at(100., 500., 200., 300., OffStage::Hide),
+            Some(point(px(312.), px(300.)))
+        );
+        assert_eq!(
+            card_at(100., 500., 200., 40., OffStage::Hide),
+            Some(point(px(312.), px(500.)))
+        );
+    }
+
+    #[test]
+    fn a_comment_card_taller_than_the_stage_starts_at_its_top() {
+        assert_eq!(
+            card_at(100., 100., 200., 900., OffStage::Hide),
+            Some(point(px(312.), px(0.)))
+        );
+    }
+
+    #[test]
+    fn a_saved_comment_card_is_hidden_while_its_region_is_out_of_view() {
+        assert_eq!(card_at(-300., 100., 200., 160., OffStage::Hide), None);
+        assert_eq!(card_at(1100., 100., 200., 160., OffStage::Hide), None);
+        assert_eq!(card_at(100., 650., 200., 160., OffStage::Hide), None);
+        assert_eq!(card_at(100., -60., 200., 160., OffStage::Hide), None);
+    }
+
+    #[test]
+    fn an_unsaved_comment_card_stays_on_the_stage_while_its_region_is_out_of_view() {
+        assert_eq!(
+            card_at(-300., 100., 200., 160., OffStage::KeepOnStage),
+            Some(point(px(0.), px(100.)))
+        );
+        assert_eq!(
+            card_at(1100., 100., 200., 160., OffStage::KeepOnStage),
+            Some(point(px(720.), px(100.)))
+        );
+    }
+
+    #[test]
+    fn a_comment_card_stays_beside_a_region_partly_in_view() {
+        assert_eq!(
+            card_at(-100., 100., 200., 160., OffStage::Hide),
+            Some(point(px(112.), px(100.)))
+        );
+        assert_eq!(
+            card_at(100., -20., 200., 160., OffStage::Hide),
+            Some(point(px(312.), px(0.)))
+        );
     }
 }
