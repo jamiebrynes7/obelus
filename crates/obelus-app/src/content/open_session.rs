@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use obelus_client::ClientError;
 use obelus_protocol::{AttachmentDetails, ErrorCode, Session, SessionId, Subject};
 
-use crate::content::{DocImage, MarkdownDoc};
+use crate::content::MarkdownDoc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionContent {
@@ -20,15 +20,6 @@ pub struct AnnotatedDoc {
     pub path: PathBuf,
     pub doc: MarkdownDoc,
     pub attachments: HashMap<String, AttachmentDetails>,
-}
-
-impl AnnotatedDoc {
-    pub fn are_attached(&self, images: &[DocImage]) -> bool {
-        !images.is_empty()
-            && images
-                .iter()
-                .all(|image| self.attachments.contains_key(&*image.name))
-    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -75,15 +66,20 @@ impl LoadFailure {
 impl SessionContent {
     pub fn of(session: &Session) -> Self {
         match &session.summary.metadata.filing.subject {
-            Subject::Annotate { path } => Self::Annotate(AnnotatedDoc {
-                path: path.clone(),
-                doc: MarkdownDoc::parse(&session.snapshot),
-                attachments: session
+            Subject::Annotate { path } => {
+                let attachments: HashMap<String, AttachmentDetails> = session
                     .attachments
                     .iter()
                     .map(|attachment| (attachment.name.clone(), attachment.details))
-                    .collect(),
-            }),
+                    .collect();
+                Self::Annotate(AnnotatedDoc {
+                    path: path.clone(),
+                    doc: MarkdownDoc::parse_with_attachments(&session.snapshot, &|name| {
+                        attachments.contains_key(name)
+                    }),
+                    attachments,
+                })
+            }
             Subject::Review => Self::Review {
                 patch: session.snapshot.clone(),
                 description: session.description.clone(),

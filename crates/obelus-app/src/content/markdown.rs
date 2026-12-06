@@ -7,7 +7,7 @@ use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::ImageDefinitions;
 
-use crate::content::doc_image::{DocImage, standalone_images, with_images_as_alt_text};
+use crate::content::doc_image::{SpotImages, spot_images, with_images_as_alt_text};
 use crate::content::markdown_table::Table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub struct Block {
     pub rendered: Arc<str>,
     pub nesting: usize,
     pub table: Option<Table>,
-    pub images: Vec<DocImage>,
+    pub images: SpotImages,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,10 +43,16 @@ pub enum BlockKind {
 pub(super) struct Definitions<'a> {
     verbatim: HashMap<&'a str, &'a str>,
     pub(super) images: ImageDefinitions<'a>,
+    pub(super) is_attached: &'a dyn Fn(&str) -> bool,
 }
 
 impl MarkdownDoc {
+    #[cfg(test)]
     pub fn parse(source: &str) -> Self {
+        Self::parse_with_attachments(source, &|_| true)
+    }
+
+    pub fn parse_with_attachments(source: &str, is_attached: &dyn Fn(&str) -> bool) -> Self {
         let root = to_mdast(source, &ParseOptions::gfm())
             .expect("markdown parses without error unless MDX is enabled");
         let mut verbatim = HashMap::new();
@@ -54,6 +60,7 @@ impl MarkdownDoc {
         let definitions = Definitions {
             verbatim,
             images: ImageDefinitions::of(&root),
+            is_attached,
         };
         let mut blocks = Vec::new();
         for node in root.children().map(Vec::as_slice).unwrap_or_default() {
@@ -270,8 +277,12 @@ pub(super) fn rendered_for_display<'a>(
     nodes: impl IntoIterator<Item = &'a Node>,
     body: &str,
     definitions: &Definitions,
+    images: &SpotImages,
 ) -> String {
-    with_images_as_alt_text(&rendered_with_its_definitions(nodes, body, definitions))
+    with_images_as_alt_text(
+        &rendered_with_its_definitions(nodes, body, definitions),
+        images,
+    )
 }
 
 fn rendered_with_its_definitions<'a>(
@@ -337,6 +348,12 @@ impl Block {
     fn of(node: &Node, nesting: usize, source: &str, definitions: &Definitions) -> Self {
         let verbatim = verbatim(node, source);
         let first_line = position_of(node).start.line;
+        let images = match node {
+            Node::Paragraph(_) => {
+                spot_images(node, source, &definitions.images, definitions.is_attached)
+            }
+            _ => SpotImages::None,
+        };
         Self {
             kind: BlockKind::of(node),
             lines: lines_spanned(first_line, verbatim),
@@ -346,13 +363,11 @@ impl Block {
                 [node],
                 &rendered_body(node, verbatim, source),
                 definitions,
+                &images,
             )),
             nesting,
             table: Table::of(node, source, definitions),
-            images: match node {
-                Node::Paragraph(_) => standalone_images(node, source, &definitions.images),
-                _ => Vec::new(),
-            },
+            images,
         }
     }
 
@@ -382,10 +397,11 @@ impl Block {
                 own_text,
                 &dedented(verbatim, indent_of(item, source)),
                 definitions,
+                &SpotImages::None,
             )),
             nesting,
             table: None,
-            images: Vec::new(),
+            images: SpotImages::None,
         }
     }
 }
@@ -563,11 +579,31 @@ mod tests {
     }
 
     fn image_names(block: &Block) -> Vec<&str> {
-        block.images.iter().map(|image| &*image.name).collect()
+        match &block.images {
+            SpotImages::Standalone(images) => images.iter().map(|image| &*image.name).collect(),
+            SpotImages::None | SpotImages::InText(_) => Vec::new(),
+        }
     }
 
     #[test]
-    fn a_paragraph_of_only_images_carries_them_and_any_other_block_carries_none() {
+    fn an_image_without_an_attachment_is_left_as_alt_text() {
+        let doc = MarkdownDoc::parse_with_attachments(
+            "![queue](queue.png)\n\nSee ![queue](queue.png) and ![logo](logo.png).\n",
+            &|name| name == "logo.png",
+        );
+
+        assert_eq!(doc.blocks()[0].images, SpotImages::None);
+        assert_eq!(&*doc.blocks()[0].rendered, "queue");
+        assert_eq!(doc.blocks()[1].images.all().len(), 1);
+        assert_eq!(&*doc.blocks()[1].images.all()[0].name, "logo.png");
+        assert_eq!(
+            &*doc.blocks()[1].rendered,
+            "See queue and 🖼\u{FE0F} *logo*."
+        );
+    }
+
+    #[test]
+    fn a_paragraph_of_only_images_carries_them_standalone_and_any_other_block_carries_none() {
         let doc = MarkdownDoc::parse(
             "![queue](shots/queue.png) ![detail][d]\n\nSee ![icon](icon.png) here.\n\n![logo](https://example.com/logo.png)\n\n- ![in a list](list.png)\n\n[d]: shots/detail.png\n",
         );
@@ -578,11 +614,12 @@ mod tests {
             [
                 vec!["shots/queue.png", "shots/detail.png"],
                 vec![],
-                vec!["https://example.com/logo.png"],
+                vec![],
                 vec![]
             ]
         );
-        assert_eq!(&*doc.blocks()[0].images[0].alt, "queue");
+        assert_eq!(&*doc.blocks()[0].images.all()[0].alt, "queue");
+        assert!(matches!(doc.blocks()[1].images, SpotImages::InText(_)));
     }
 
     #[test]
@@ -628,7 +665,7 @@ mod tests {
         assert_eq!(blocks.len(), 3);
         assert_eq!(
             &*blocks[0].rendered,
-            "See [the spec][S] and logo.\n\n[s]: https://example.com/spec\n[l]: logo.png"
+            "See [the spec][S] and 🖼\u{FE0F} *logo*.\n\n[s]: https://example.com/spec\n[l]: logo.png"
         );
         assert_eq!(&*blocks[1].rendered, "# After");
     }

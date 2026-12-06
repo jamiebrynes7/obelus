@@ -67,13 +67,17 @@ fn show_doc_with_an_image(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWi
 }
 
 fn file_doc_with_an_image(daemon: &TestDaemon) -> SessionId {
+    file_doc_with(daemon, DOC)
+}
+
+fn file_doc_with(daemon: &TestDaemon, doc: &str) -> SessionId {
     let mut client =
         Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
             .unwrap();
     let id = client
         .create(NewSession {
             filing: annotate_filing("Queue redesign", "/repos/alpha"),
-            snapshot: DOC.to_owned(),
+            snapshot: doc.to_owned(),
             description: None,
             attachments: vec![AttachmentDeclaration {
                 name: "queue.png".to_owned(),
@@ -559,5 +563,46 @@ fn a_decided_sessions_regions_are_outlined_inline_and_in_a_read_only_lightbox_th
         window,
         "the comment is hidden once the pointer leaves its region",
         |window, _| !lightbox_has(window, ("recorded-annotation", 0usize)),
+    );
+}
+
+#[gpui_kit::test]
+fn an_image_in_a_sentence_is_drawn_below_it_and_opens_the_lightbox_while_the_text_takes_block_comments(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let id = file_doc_with(
+        &daemon,
+        "# Queue\n\nSee ![the queue](queue.png) for the layout.\n",
+    );
+    let window = start_app(&daemon, cx);
+    show_session(cx, window, &id);
+    act(cx, window, |window, _| {
+        assert!(
+            window
+                .within(("block", 1usize))
+                .try_find(("drawn-image", 0usize))
+                .is_some()
+        );
+        assert!(window.try_find("comment-on-whole-image").is_none());
+    });
+
+    open_lightbox_in(cx, window);
+    act(cx, window, |window, _| {
+        assert!(window.find_all("annotation-comment").is_empty())
+    });
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+
+    act(cx, window, |window, cx| {
+        window.click_at(("block", 1usize), point(px(4.), px(4.)), cx)
+    });
+    wait_until(
+        cx,
+        window,
+        "the sentence's block takes a comment",
+        |window, _| window.try_find("annotation-comment").is_some(),
     );
 }

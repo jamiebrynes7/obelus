@@ -958,14 +958,15 @@ mod tests {
     fn image_in(doc: &MarkdownDoc, spot: DocSpot) -> DocImage {
         let block = &doc.blocks()[spot.block];
         match spot.cell {
-            None => block.images[0].clone(),
+            None => block.images.all()[0].clone(),
             Some(CellAt { row, position }) => block
                 .table
                 .as_ref()
                 .unwrap()
                 .cell(row, position)
                 .unwrap()
-                .images[0]
+                .images
+                .all()[0]
                 .clone(),
         }
     }
