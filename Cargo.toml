@@ -9,6 +9,7 @@ edition = "2024"
 [workspace.dependencies]
 anyhow = "1.0.105"
 base64 = "0.23.1"
+block2 = { version = "0.6.2", default-features = false, features = ["std"] }
 clap = { version = "4.6.10", features = ["derive"] }
 futures = "0.3.34"
 getrandom = "0.4.3"
@@ -20,6 +21,7 @@ markdown = "1.0.0"
 objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAppearance", "NSApplication", "NSDockTile", "NSResponder"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 obelus-app = { path = "crates/obelus-app" }
 obelus-client = { path = "crates/obelus-client" }
 obelus-protocol = { path = "crates/obelus-protocol" }
