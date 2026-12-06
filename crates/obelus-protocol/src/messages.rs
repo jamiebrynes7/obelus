@@ -4,7 +4,7 @@ use crate::attachment::{AttachmentData, AttachmentKind};
 use crate::decision::{Decision, Ruling};
 use crate::session::{NewSession, Session, SessionId, SessionSummary};
 
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
@@ -27,6 +27,7 @@ pub enum ErrorCode {
     UnknownSession,
     AlreadyDecided,
     MalformedRequest,
+    UnusableContent,
     RequestTooLarge,
     Storage,
 }
@@ -184,6 +185,7 @@ mod tests {
             ErrorCode::UnknownSession => "unknown_session",
             ErrorCode::AlreadyDecided => "already_decided",
             ErrorCode::MalformedRequest => "malformed_request",
+            ErrorCode::UnusableContent => "unusable_content",
             ErrorCode::RequestTooLarge => "request_too_large",
             ErrorCode::Storage => "storage",
         }
@@ -195,6 +197,7 @@ mod tests {
             ErrorCode::UnknownSession,
             ErrorCode::AlreadyDecided,
             ErrorCode::MalformedRequest,
+            ErrorCode::UnusableContent,
             ErrorCode::RequestTooLarge,
             ErrorCode::Storage,
         ];

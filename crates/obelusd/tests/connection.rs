@@ -225,11 +225,8 @@ fn a_blank_description_is_not_filed() {
         ..review_session("Diff", "/repo")
     })));
 
-    assert_eq!(code, ErrorCode::MalformedRequest);
-    assert_eq!(
-        message,
-        "malformed request: a description must not be blank"
-    );
+    assert_eq!(code, ErrorCode::UnusableContent);
+    assert_eq!(message, "a description must not be blank");
     assert_eq!(listed_sessions(&mut connection), []);
 }
 
@@ -917,11 +914,11 @@ fn commit_with_attachments_missing_is_refused_and_the_session_stays_staged() {
 }
 
 #[test]
-fn an_undeclared_repeated_or_mismatched_attachment_is_malformed() {
+fn an_undeclared_or_repeated_attachment_is_malformed() {
     let daemon = TestDaemon::start();
     let mut filer = connect(&daemon);
     filer.handshake();
-    let staged = filer.stage(&["a.png", "b.svg"]);
+    let staged = filer.stage(&["a.png"]);
     assert_eq!(
         filer.attach(&staged, "a.png", png_header(1, 1)),
         Response::Attached
@@ -935,9 +932,25 @@ fn an_undeclared_repeated_or_mismatched_attachment_is_malformed() {
         filer.attach(&staged, "a.png", png_header(1, 1)),
         "\"a.png\" is already attached",
     );
-    expect_malformed(
-        filer.attach(&staged, "b.svg", b"<svg/>".to_vec()),
-        "unsupported format",
+}
+
+#[test]
+fn an_attachment_whose_bytes_are_not_a_usable_image_is_unusable_content() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["b.svg"]);
+
+    let (code, message) = expect_error(filer.attach(&staged, "b.svg", b"<svg/>".to_vec()));
+
+    assert_eq!(code, ErrorCode::UnusableContent, "{message}");
+    assert!(
+        message.contains("attachment \"b.svg\" is not a usable image: unsupported format"),
+        "{message}"
+    );
+    assert_eq!(
+        filer.attach(&staged, "b.svg", png_header(1, 1)),
+        Response::Attached
     );
 }
 

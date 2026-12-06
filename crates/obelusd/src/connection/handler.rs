@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinError;
 
 use crate::queue::Queue;
-use crate::store::{Created, StoreError};
+use crate::store::{AttachmentError, Created, StoreError};
 
 pub type StagedByThisConnection = BTreeSet<SessionId>;
 
@@ -31,6 +31,12 @@ pub async fn handle(
                 return Ok(Reply::Once(Box::new(Response::Error {
                     code: ErrorCode::MalformedRequest,
                     message: format!("malformed request: {reason}"),
+                })));
+            }
+            if has_blank_description(&new_session) {
+                return Ok(Reply::Once(Box::new(Response::Error {
+                    code: ErrorCode::UnusableContent,
+                    message: "a description must not be blank".to_owned(),
                 })));
             }
             match off_the_runtime(queue, move |queue| queue.create(new_session)).await? {
@@ -130,14 +136,16 @@ fn unfileable(new_session: &NewSession) -> Option<&'static str> {
 }
 
 fn unfileable_description(new_session: &NewSession) -> Option<&'static str> {
-    let description = new_session.description.as_deref()?;
-    if new_session.filing.subject != Subject::Review {
-        Some("only a review carries a description")
-    } else if description.trim().is_empty() {
-        Some("a description must not be blank")
-    } else {
-        None
-    }
+    let carries_description = new_session.description.is_some();
+    (carries_description && new_session.filing.subject != Subject::Review)
+        .then_some("only a review carries a description")
+}
+
+fn has_blank_description(new_session: &NewSession) -> bool {
+    new_session
+        .description
+        .as_deref()
+        .is_some_and(|description| description.trim().is_empty())
 }
 
 fn unfileable_attachments(new_session: &NewSession) -> Option<&'static str> {
@@ -171,12 +179,18 @@ fn failure(context: &str, error: StoreError) -> Response {
             code: ErrorCode::AlreadyDecided,
             message: error.to_string(),
         },
-        StoreError::MisfittingAnchor(..)
-        | StoreError::Attachment(..)
-        | StoreError::DeclaredTwice(_) => Response::Error {
-            code: ErrorCode::MalformedRequest,
-            message: format!("malformed request: {error}"),
+        StoreError::Attachment(_, ref refusal) => match refusal {
+            AttachmentError::Unusable { .. } => Response::Error {
+                code: ErrorCode::UnusableContent,
+                message: error.to_string(),
+            },
+            AttachmentError::Undeclared(_)
+            | AttachmentError::AlreadyAttached(_)
+            | AttachmentError::BeingAttached(_)
+            | AttachmentError::NotAllAttached(_)
+            | AttachmentError::Unknown(_) => malformed(&error),
         },
+        StoreError::MisfittingAnchor(..) | StoreError::DeclaredTwice(_) => malformed(&error),
         StoreError::Storage(source) => {
             tracing::error!(context, error = %source, "storage failure");
             Response::Error {
@@ -184,6 +198,13 @@ fn failure(context: &str, error: StoreError) -> Response {
                 message: format!("{context}: {source}"),
             }
         }
+    }
+}
+
+fn malformed(error: &StoreError) -> Response {
+    Response::Error {
+        code: ErrorCode::MalformedRequest,
+        message: format!("malformed request: {error}"),
     }
 }
 
