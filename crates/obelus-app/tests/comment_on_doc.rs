@@ -34,6 +34,7 @@ fn start_annotating(
             filing: annotate_filing("Release plan", "/repos/alpha"),
             snapshot: snapshot.to_owned(),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap();
     cx.executor().allow_parking();

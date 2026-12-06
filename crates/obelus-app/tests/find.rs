@@ -27,6 +27,7 @@ fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
             filing: review_filing(title, "/repos/alpha"),
             snapshot: patch.to_owned(),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap()
 }
@@ -37,6 +38,7 @@ fn file_doc(daemon: &TestDaemon, title: &str, doc: &str) -> SessionId {
             filing: annotate_filing(title, "/repos/alpha"),
             snapshot: doc.to_owned(),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap()
 }

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use obelus_protocol::{
-    ClientHello, DaemonHello, Decision, ErrorCode, Event, Home, HomeError, MAX_REQUEST_BYTES,
-    NewSession, PROTOCOL_VERSION, Request, Response, Ruling, Session, SessionId, SessionSummary,
-    VersionMismatch,
+    AttachmentData, AttachmentKind, ClientHello, DaemonHello, Decision, ErrorCode, Event, Home,
+    HomeError, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, Response, Ruling, Session,
+    SessionId, SessionSummary, VersionMismatch,
 };
 use serde::de::DeserializeOwned;
 
@@ -171,6 +171,36 @@ impl Client {
     pub fn create(&mut self, new_session: NewSession) -> Result<SessionId, ClientError> {
         match self.request(&Request::Create(new_session))? {
             Response::Created { id } => Ok(id),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn attach(
+        &mut self,
+        id: SessionId,
+        name: String,
+        data: AttachmentData,
+    ) -> Result<(), ClientError> {
+        match self.request(&Request::Attach { id, name, data })? {
+            Response::Attached => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn commit(&mut self, id: SessionId) -> Result<(), ClientError> {
+        match self.request(&Request::Commit { id })? {
+            Response::Committed => Ok(()),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn attachment(
+        &mut self,
+        id: SessionId,
+        name: String,
+    ) -> Result<(AttachmentKind, AttachmentData), ClientError> {
+        match self.request(&Request::Attachment { id, name })? {
+            Response::Attachment { kind, data } => Ok((kind, data)),
             other => Err(unexpected(other)),
         }
     }

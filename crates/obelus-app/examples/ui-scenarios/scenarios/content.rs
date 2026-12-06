@@ -43,6 +43,7 @@ pub fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: RELEASE_PLAN.to_owned(),
         description: None,
+        attachments: Vec::new(),
     })?;
     harness.wait_until("the filed sessions are listed", |window, _| {
         listed_titles(window).len() == 2
@@ -60,6 +61,7 @@ fn open_footnoted_session(harness: &mut Harness) -> anyhow::Result<()> {
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: FOOTNOTED_PLAN.to_owned(),
         description: None,
+        attachments: Vec::new(),
     })?;
     harness.wait_until("the filed session is listed", |window, _| {
         listed_titles(window).len() == 1
@@ -77,6 +79,7 @@ fn session_opened_as_obelusd_stops(harness: &mut Harness) -> anyhow::Result<()> 
         filing: annotate_filing("Draft the release plan", "/repos/alpha"),
         snapshot: RELEASE_PLAN.to_owned(),
         description: None,
+        attachments: Vec::new(),
     })?;
     harness.wait_until("the filed session is listed", |window, _| {
         listed_titles(window).len() == 1

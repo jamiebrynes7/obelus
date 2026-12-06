@@ -4774,7 +4774,10 @@ dependencies = [
 name = "obelus-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "imagesize",
  "jiff",
+ "markdown",
  "obelus-protocol",
  "serde",
  "serde_json",

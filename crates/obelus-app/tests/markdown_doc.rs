@@ -24,6 +24,7 @@ fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
             filing: annotate_filing(title, "/repos/alpha"),
             snapshot: snapshot.to_owned(),
             description: None,
+            attachments: Vec::new(),
         })
         .unwrap()
 }

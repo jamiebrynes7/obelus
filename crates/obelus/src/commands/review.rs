@@ -29,15 +29,19 @@ pub fn review(
         return Err(Failure::Usage("nothing to review".to_owned()));
     }
 
-    submit(NewSession {
-        filing: Filing {
-            title,
-            group,
-            subject: Subject::Review,
+    submit(
+        NewSession {
+            filing: Filing {
+                title,
+                group,
+                subject: Subject::Review,
+            },
+            snapshot,
+            description,
+            attachments: Vec::new(),
         },
-        snapshot,
-        description,
-    })
+        Vec::new(),
+    )
 }
 
 fn read_description(path: &Path) -> Result<String, Failure> {

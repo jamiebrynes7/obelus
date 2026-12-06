@@ -15,13 +15,34 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::broadcast;
 
 use crate::queue::Queue;
-use handler::{Reply, handle};
+use handler::{Reply, StagedByThisConnection, handle};
 use reader::{Incoming, read_message};
 
 const MAX_HELLO_BYTES: usize = 1024;
 const NOT_UTF8: &str = "message is not valid UTF-8";
 
 pub async fn serve(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
+    let mut staged = StagedByThisConnection::new();
+    let served = converse(stream, &queue, &mut staged).await;
+    discard_uncommitted(queue, staged).await;
+    served
+}
+
+async fn discard_uncommitted(queue: Arc<Queue>, staged: StagedByThisConnection) {
+    if staged.is_empty() {
+        return;
+    }
+    let discarded = tokio::task::spawn_blocking(move || queue.discard_staged(staged)).await;
+    if let Err(error) = discarded {
+        tracing::error!(%error, "discarding the sessions a closed connection staged failed");
+    }
+}
+
+async fn converse(
+    stream: UnixStream,
+    queue: &Arc<Queue>,
+    staged: &mut StagedByThisConnection,
+) -> io::Result<()> {
     let (reader, mut writer) = stream.into_split();
     let mut reader = BufReader::new(reader);
 
@@ -61,7 +82,10 @@ pub async fn serve(stream: UnixStream, queue: Arc<Queue>) -> io::Result<()> {
                 message: format!("malformed request: {NOT_UTF8}"),
             },
             Incoming::Message(line) => match serde_json::from_str::<Request>(&line) {
-                Ok(request) => match handle(request, &queue).await.map_err(io::Error::other)? {
+                Ok(request) => match handle(request, queue, staged)
+                    .await
+                    .map_err(io::Error::other)?
+                {
                     Reply::Once(response) => *response,
                     Reply::Stream { sessions, events } => {
                         send(&mut writer, &Response::Subscribed { sessions }).await?;

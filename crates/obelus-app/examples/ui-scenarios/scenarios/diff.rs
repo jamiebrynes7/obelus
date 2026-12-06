@@ -64,6 +64,7 @@ fn open_review_of(
         filing: review_filing(title, "/repos/beta"),
         snapshot: patch.to_owned(),
         description: None,
+        attachments: Vec::new(),
     })?;
     harness.wait_until("the session is listed", |window, _| {
         listed_titles(window).len() == 1

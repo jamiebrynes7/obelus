@@ -31,6 +31,7 @@ fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
             filing: annotate_filing(title, "/repos/alpha"),
             snapshot: snapshot.to_owned(),
             description: None,
+            attachments: Vec::new(),
         },
     )
 }
@@ -211,6 +212,7 @@ fn hiding_the_contents_hides_the_file_tree_of_a_diff_too(cx: &mut TestAppContext
             filing: review_filing("Tighten socket handling", "/repos/alpha"),
             snapshot: TWO_FILES.to_owned(),
             description: None,
+            attachments: Vec::new(),
         },
     );
     let window = open_doc(cx, &daemon, SECTIONED);
