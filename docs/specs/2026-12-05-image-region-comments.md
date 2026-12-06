@@ -30,13 +30,16 @@ An **image reference** is the destination of a markdown image, inline (`![alt](s
 reference-style (`![alt][label]` with a definition), exactly as written in the doc. HTML `<img>`
 tags are not image references.
 
-- A destination with a URL scheme (`http:`, `https:`, `data:`, `file:` and so on) is **remote**:
-  it is not captured, and the app renders it as its alt text, as today.
+- A destination with a URL scheme (`http:`, `https:`, `data:`, `file:` and so on) or starting
+  with `//` (protocol-relative) is **remote**: it is not captured, and the app renders it as its
+  alt text, as today.
 - Any other destination is **local**: an absolute path, or a path relative to the doc's
-  directory, percent-decoded. Every local reference must name a readable PNG, JPEG, GIF or WebP
-  file. Otherwise `obelus annotate` refuses to file: it exits `1` and lists every bad reference
-  with its reason (missing, unreadable, unsupported format, too large). An SVG is an unsupported
-  format.
+  directory, percent-decoded. As in a URL, a query (`?…`) or fragment (`#…`) is not part of the
+  path, so `a.png?raw=true` reads `a.png`; a file whose name holds `?` or `#` is written
+  `%3F`/`%23`. The image is still named by its reference as written. Every local reference must
+  name a readable PNG, JPEG, GIF or WebP file. Otherwise `obelus annotate` refuses to file: it
+  exits `1` and lists every bad reference with its reason (empty image path, missing, unreadable,
+  unsupported format, too large). An SVG is an unsupported format.
 - A reference that appears more than once is captured once.
 
 ### Attachments
@@ -49,6 +52,8 @@ of attached content can be added later.
   like every other wire enum.
 - The `name` is the one identifier everywhere: in `create`, `attach`, `attachment`, the store
   manifest and an annotation's `image` field.
+- Different spellings of one file (`a.png`, `./a.png`, `a.png?raw=true`) are separate
+  attachments with the same bytes, and a region comment on one is not shown on the others.
 - obelusd reads each image attachment's format and pixel dimensions from its header with the
   **`imagesize`** crate (a new dependency). It refuses an attachment that is not PNG, JPEG, GIF
   or WebP. The CLI uses the same crate to refuse a bad reference before filing.

@@ -34,6 +34,7 @@ pub struct BadReference {
 
 #[derive(Debug)]
 enum Problem {
+    EmptyPath,
     Missing(PathBuf),
     Unreadable(PathBuf, io::Error),
     Unusable(UnusableAttachment),
@@ -44,6 +45,7 @@ impl fmt::Display for BadReference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let reference = &self.reference;
         match &self.problem {
+            Problem::EmptyPath => write!(f, "{reference:?}: empty image path"),
             Problem::Missing(path) => write!(f, "{reference}: missing ({})", path.display()),
             Problem::Unreadable(path, error) => {
                 write!(f, "{reference}: unreadable ({}): {error}", path.display())
@@ -76,7 +78,7 @@ pub fn read_local_images(
 }
 
 fn read_local_image(doc_dir: &Path, reference: &str) -> Result<AttachmentData, Problem> {
-    let path = resolve(doc_dir, reference);
+    let path = resolve(doc_dir, reference)?;
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -93,14 +95,26 @@ fn read_local_image(doc_dir: &Path, reference: &str) -> Result<AttachmentData, P
     Ok(data)
 }
 
-fn resolve(doc_dir: &Path, reference: &str) -> PathBuf {
-    let decoded = percent_decode(reference);
+fn resolve(doc_dir: &Path, reference: &str) -> Result<PathBuf, Problem> {
+    let encoded_path = without_query_or_fragment(reference);
+    if encoded_path.is_empty() {
+        return Err(Problem::EmptyPath);
+    }
+    let decoded = percent_decode(encoded_path);
     let path = Path::new(OsStr::from_bytes(&decoded));
     if path.is_absolute() {
-        path.to_path_buf()
+        Ok(path.to_path_buf())
     } else {
-        doc_dir.join(path)
+        Ok(doc_dir.join(path))
     }
+}
+
+fn without_query_or_fragment(reference: &str) -> &str {
+    reference
+        .find(['?', '#'])
+        .map_or(reference, |query_or_fragment| {
+            &reference[..query_or_fragment]
+        })
 }
 
 fn percent_decode(encoded: &str) -> Vec<u8> {
@@ -157,14 +171,51 @@ mod tests {
         let doc_dir = Path::new("/repo/docs");
 
         assert_eq!(
-            resolve(doc_dir, "shots/a%20b.png"),
-            Path::new("/repo/docs/shots/a b.png")
+            resolve(doc_dir, "shots/a%20b.png").ok(),
+            Some(PathBuf::from("/repo/docs/shots/a b.png"))
         );
         assert_eq!(
-            resolve(doc_dir, "../c.png"),
-            Path::new("/repo/docs/../c.png")
+            resolve(doc_dir, "../c.png").ok(),
+            Some(PathBuf::from("/repo/docs/../c.png"))
         );
-        assert_eq!(resolve(doc_dir, "/tmp/d.png"), Path::new("/tmp/d.png"));
+        assert_eq!(
+            resolve(doc_dir, "/tmp/d.png").ok(),
+            Some(PathBuf::from("/tmp/d.png"))
+        );
+    }
+
+    #[test]
+    fn a_query_or_fragment_is_not_part_of_the_path_but_an_encoded_one_is() {
+        let doc_dir = Path::new("/repo/docs");
+
+        assert_eq!(
+            resolve(doc_dir, "a.png?raw=true").ok(),
+            Some(PathBuf::from("/repo/docs/a.png"))
+        );
+        assert_eq!(
+            resolve(doc_dir, "a.png#gh-dark-mode-only").ok(),
+            Some(PathBuf::from("/repo/docs/a.png"))
+        );
+        assert_eq!(
+            resolve(doc_dir, "/tmp/b.png#x?y").ok(),
+            Some(PathBuf::from("/tmp/b.png"))
+        );
+        assert_eq!(
+            resolve(doc_dir, "what%3F%23.png").ok(),
+            Some(PathBuf::from("/repo/docs/what?#.png"))
+        );
+    }
+
+    #[test]
+    fn a_reference_with_no_path_is_an_empty_path() {
+        let doc_dir = Path::new("/repo/docs");
+
+        for pathless in ["", "?raw=true", "#top"] {
+            assert!(
+                matches!(resolve(doc_dir, pathless), Err(Problem::EmptyPath)),
+                "{pathless}"
+            );
+        }
     }
 
     #[test]
