@@ -9,7 +9,9 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
 use obelus_app::{AppAssets, Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
-use obelus_protocol::{NewSession, Ruling, SessionId};
+use obelus_protocol::{
+    AttachmentData, AttachmentDeclaration, AttachmentKind, Filing, NewSession, Ruling, SessionId,
+};
 use obelusd::test_support::TestDaemon;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -51,6 +53,41 @@ impl Harness {
         Client::connect_with_options(ConnectOptions::default().socket(self.daemon.home().socket()))
             .and_then(|mut client| client.create(session))
             .context("failed to file a session into the scenario daemon")
+    }
+
+    pub fn file_doc_with_images(
+        &self,
+        filing: Filing,
+        doc: &str,
+        images: &[(&str, &[u8])],
+    ) -> anyhow::Result<SessionId> {
+        let session = NewSession {
+            filing,
+            snapshot: doc.to_owned(),
+            description: None,
+            attachments: images
+                .iter()
+                .map(|(name, _)| AttachmentDeclaration {
+                    name: (*name).to_owned(),
+                    kind: AttachmentKind::Image,
+                })
+                .collect(),
+        };
+        let mut client = Client::connect_with_options(
+            ConnectOptions::default().socket(self.daemon.home().socket()),
+        )?;
+        let id = client.create(session)?;
+        for (name, bytes) in images {
+            client.attach(
+                id.clone(),
+                (*name).to_owned(),
+                AttachmentData::new(bytes.to_vec()),
+            )?;
+        }
+        if !images.is_empty() {
+            client.commit(id.clone())?;
+        }
+        Ok(id)
     }
 
     pub fn decide(&self, id: &SessionId, ruling: Ruling) -> anyhow::Result<()> {

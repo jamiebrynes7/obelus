@@ -6,6 +6,7 @@ mod content;
 mod decision_draft;
 mod diff;
 mod doc_rows;
+mod drawn_image;
 mod file_change;
 mod file_filter;
 mod file_header;

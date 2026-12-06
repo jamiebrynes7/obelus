@@ -105,6 +105,13 @@ impl<Diff, Doc> ShownContent<Diff, Doc> {
         }
     }
 
+    pub fn shown_doc_mut(&mut self) -> Option<&mut Doc> {
+        match self {
+            Self::Annotate(doc) => Some(doc),
+            Self::Review { .. } => None,
+        }
+    }
+
     pub fn shown_diff(&self) -> Option<&Diff> {
         match self {
             Self::Review {

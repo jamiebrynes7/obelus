@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use obelus_client::ClientError;
-use obelus_protocol::{ErrorCode, Session, SessionId, Subject};
+use obelus_protocol::{AttachmentDetails, ErrorCode, Session, SessionId, Subject};
 
-use crate::content::MarkdownDoc;
+use crate::content::{DocImage, MarkdownDoc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionContent {
@@ -18,6 +19,16 @@ pub enum SessionContent {
 pub struct AnnotatedDoc {
     pub path: PathBuf,
     pub doc: MarkdownDoc,
+    pub attachments: HashMap<String, AttachmentDetails>,
+}
+
+impl AnnotatedDoc {
+    pub fn are_attached(&self, images: &[DocImage]) -> bool {
+        !images.is_empty()
+            && images
+                .iter()
+                .all(|image| self.attachments.contains_key(&*image.name))
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -67,6 +78,11 @@ impl SessionContent {
             Subject::Annotate { path } => Self::Annotate(AnnotatedDoc {
                 path: path.clone(),
                 doc: MarkdownDoc::parse(&session.snapshot),
+                attachments: session
+                    .attachments
+                    .iter()
+                    .map(|attachment| (attachment.name.clone(), attachment.details))
+                    .collect(),
             }),
             Subject::Review => Self::Review {
                 patch: session.snapshot.clone(),
@@ -152,6 +168,7 @@ mod tests {
         SessionContent::Annotate(AnnotatedDoc {
             path: PathBuf::from("/repo/doc.md"),
             doc: MarkdownDoc::parse(source),
+            attachments: HashMap::new(),
         })
     }
 

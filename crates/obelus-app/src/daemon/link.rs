@@ -9,7 +9,9 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures::channel::oneshot;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
 use obelus_client::{Client, ClientError, ConnectOptions, Events};
-use obelus_protocol::{ErrorCode, Event, Ruling, Session, SessionId, SessionSummary};
+use obelus_protocol::{
+    AttachmentData, AttachmentKind, ErrorCode, Event, Ruling, Session, SessionId, SessionSummary,
+};
 
 use crate::queue::SessionQueue;
 
@@ -56,6 +58,14 @@ impl Link {
         id: SessionId,
     ) -> impl Future<Output = anyhow::Result<Session>> + use<> {
         self.call_off_thread("fetch", move |client| client.get(id))
+    }
+
+    pub fn fetch_attachment(
+        &self,
+        id: SessionId,
+        name: String,
+    ) -> impl Future<Output = anyhow::Result<(AttachmentKind, AttachmentData)>> + use<> {
+        self.call_off_thread("attachment", move |client| client.attachment(id, name))
     }
 
     pub fn decide(

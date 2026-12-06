@@ -1,16 +1,23 @@
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::{App, AppContext, Entity, ScrollHandle};
 
-use crate::content::AnnotatedDoc;
+use crate::content::{AnnotatedDoc, DocImage};
 use crate::ui::annotation::DocSpot;
 use crate::ui::comment_margin::CommentMargin;
 use crate::ui::doc_rows::DocRows;
+use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::find_query::FindQuery;
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
+
+pub enum SpotContent<'a> {
+    Text(&'a Entity<TextViewState>),
+    Images(Vec<DrawnImage<'a>>),
+}
 
 pub struct ShownDoc {
     annotated: AnnotatedDoc,
@@ -18,22 +25,37 @@ pub struct ShownDoc {
     comment_margin: CommentMargin,
     texts: Vec<(DocSpot, Entity<TextViewState>)>,
     text_index: HashMap<DocSpot, usize>,
+    image_loads: HashMap<Arc<str>, ImageLoad>,
     matches: Matches<DocMatch>,
 }
 
 impl ShownDoc {
     pub fn new(annotated: AnnotatedDoc, cx: &mut App) -> Self {
         let mut texts = Vec::new();
+        let mut image_loads = HashMap::new();
+        let mut show = |spot: DocSpot, rendered: &str, images: &[DocImage], cx: &mut App| {
+            if annotated.are_attached(images) {
+                for image in images {
+                    image_loads.insert(Arc::clone(&image.name), ImageLoad::Loading);
+                }
+            } else {
+                let text = cx.new(|cx| TextViewState::markdown(rendered, cx));
+                texts.push((spot, text));
+            }
+        };
         for (index, block) in annotated.doc.blocks().iter().enumerate() {
             let Some(table) = &block.table else {
-                let text = cx.new(|cx| TextViewState::markdown(&block.rendered, cx));
-                texts.push((DocSpot::block(index), text));
+                show(DocSpot::block(index), &block.rendered, &block.images, cx);
                 continue;
             };
             for (row, cells) in table.rows.iter().enumerate() {
                 for (position, cell) in cells.iter().enumerate() {
-                    let text = cx.new(|cx| TextViewState::markdown(&cell.rendered, cx));
-                    texts.push((DocSpot::cell(index, row, position), text));
+                    show(
+                        DocSpot::cell(index, row, position),
+                        &cell.rendered,
+                        &cell.images,
+                        cx,
+                    );
                 }
             }
         }
@@ -48,8 +70,53 @@ impl ShownDoc {
             comment_margin: CommentMargin::default(),
             texts,
             text_index,
+            image_loads,
             matches: Matches::default(),
         }
+    }
+
+    pub fn images_to_load(&self) -> Vec<Arc<str>> {
+        self.image_loads
+            .iter()
+            .filter(|(_, load)| matches!(load, ImageLoad::Loading))
+            .map(|(name, _)| Arc::clone(name))
+            .collect()
+    }
+
+    pub fn image_loaded(&mut self, name: &str, load: ImageLoad) {
+        if let Some(loading) = self.image_loads.get_mut(name) {
+            *loading = load;
+        }
+    }
+
+    pub fn content_at<'a>(
+        &'a self,
+        spot: DocSpot,
+        images: &'a [DocImage],
+    ) -> Option<SpotContent<'a>> {
+        if let Some(index) = self.text_index.get(&spot) {
+            return self
+                .texts
+                .get(*index)
+                .map(|(_, text)| SpotContent::Text(text));
+        }
+        self.drawn_images(images).map(SpotContent::Images)
+    }
+
+    fn drawn_images<'a>(&'a self, images: &'a [DocImage]) -> Option<Vec<DrawnImage<'a>>> {
+        if images.is_empty() {
+            return None;
+        }
+        images
+            .iter()
+            .map(|image| {
+                Some(DrawnImage {
+                    image,
+                    details: *self.annotated.attachments.get(&*image.name)?,
+                    load: self.image_loads.get(&image.name)?,
+                })
+            })
+            .collect()
     }
 
     pub fn annotated(&self) -> &AnnotatedDoc {
@@ -66,11 +133,6 @@ impl ShownDoc {
 
     pub fn comment_margin(&self) -> &CommentMargin {
         &self.comment_margin
-    }
-
-    pub fn text_at(&self, spot: DocSpot) -> Option<&Entity<TextViewState>> {
-        let index = self.text_index.get(&spot)?;
-        self.texts.get(*index).map(|(_, text)| text)
     }
 
     fn highlight_matches(&self, cx: &mut App) {

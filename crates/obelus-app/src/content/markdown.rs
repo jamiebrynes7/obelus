@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
+use obelus_protocol::ImageDefinitions;
 
+use crate::content::doc_image::{DocImage, standalone_images, with_images_as_alt_text};
 use crate::content::markdown_table::Table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +24,7 @@ pub struct Block {
     pub rendered: Arc<str>,
     pub nesting: usize,
     pub table: Option<Table>,
+    pub images: Vec<DocImage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,14 +40,21 @@ pub enum BlockKind {
     Other,
 }
 
-pub(super) type Definitions<'a> = HashMap<&'a str, &'a str>;
+pub(super) struct Definitions<'a> {
+    verbatim: HashMap<&'a str, &'a str>,
+    pub(super) images: ImageDefinitions<'a>,
+}
 
 impl MarkdownDoc {
     pub fn parse(source: &str) -> Self {
         let root = to_mdast(source, &ParseOptions::gfm())
             .expect("markdown parses without error unless MDX is enabled");
-        let mut definitions = Definitions::new();
-        collect_definitions(&root, source, &mut definitions);
+        let mut verbatim = HashMap::new();
+        collect_definitions(&root, source, &mut verbatim);
+        let definitions = Definitions {
+            verbatim,
+            images: ImageDefinitions::of(&root),
+        };
         let mut blocks = Vec::new();
         for node in root.children().map(Vec::as_slice).unwrap_or_default() {
             push_blocks(node, 0, source, &definitions, &mut blocks);
@@ -106,7 +116,7 @@ fn push_list_item_blocks(
     }
 }
 
-fn collect_definitions<'a>(node: &'a Node, source: &'a str, into: &mut Definitions<'a>) {
+fn collect_definitions<'a>(node: &'a Node, source: &'a str, into: &mut HashMap<&'a str, &'a str>) {
     if let Node::Definition(definition) = node {
         into.entry(definition.identifier.as_str())
             .or_insert_with(|| verbatim(node, source));
@@ -247,7 +257,7 @@ pub(super) fn position_of(node: &Node) -> &markdown::unist::Position {
         .expect("markdown parsed from source positions every node")
 }
 
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     text.chars()
         .flat_map(|character| {
             let escape = character.is_ascii_punctuation().then_some('\\');
@@ -256,7 +266,15 @@ fn escaped(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn rendered_with_its_definitions<'a>(
+pub(super) fn rendered_for_display<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    body: &str,
+    definitions: &Definitions,
+) -> String {
+    with_images_as_alt_text(&rendered_with_its_definitions(nodes, body, definitions))
+}
+
+fn rendered_with_its_definitions<'a>(
     nodes: impl IntoIterator<Item = &'a Node>,
     body: &str,
     definitions: &Definitions,
@@ -267,7 +285,7 @@ pub(super) fn rendered_with_its_definitions<'a>(
     }
     let in_scope: Vec<&str> = references
         .into_iter()
-        .filter_map(|identifier| definitions.get(identifier).copied())
+        .filter_map(|identifier| definitions.verbatim.get(identifier).copied())
         .collect();
     if in_scope.is_empty() {
         return body.to_owned();
@@ -324,13 +342,17 @@ impl Block {
             lines: lines_spanned(first_line, verbatim),
             source: Arc::from(verbatim),
             accessible_name: Arc::from(plain_text(node)),
-            rendered: Arc::from(rendered_with_its_definitions(
+            rendered: Arc::from(rendered_for_display(
                 [node],
                 &rendered_body(node, verbatim, source),
                 definitions,
             )),
             nesting,
             table: Table::of(node, source, definitions),
+            images: match node {
+                Node::Paragraph(_) => standalone_images(node, &definitions.images),
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -356,13 +378,14 @@ impl Block {
                     .collect::<Vec<_>>()
                     .join(" "),
             ),
-            rendered: Arc::from(rendered_with_its_definitions(
+            rendered: Arc::from(rendered_for_display(
                 own_text,
                 &dedented(verbatim, indent_of(item, source)),
                 definitions,
             )),
             nesting,
             table: None,
+            images: Vec::new(),
         }
     }
 }
@@ -539,6 +562,29 @@ mod tests {
         assert_eq!(with_table, [BlockKind::Table]);
     }
 
+    fn image_names(block: &Block) -> Vec<&str> {
+        block.images.iter().map(|image| &*image.name).collect()
+    }
+
+    #[test]
+    fn a_paragraph_of_only_images_carries_them_and_any_other_block_carries_none() {
+        let doc = MarkdownDoc::parse(
+            "![queue](shots/queue.png) ![detail][d]\n\nSee ![icon](icon.png) here.\n\n![logo](https://example.com/logo.png)\n\n- ![in a list](list.png)\n\n[d]: shots/detail.png\n",
+        );
+
+        let carried: Vec<_> = doc.blocks().iter().map(image_names).collect();
+        assert_eq!(
+            carried,
+            [
+                vec!["shots/queue.png", "shots/detail.png"],
+                vec![],
+                vec!["https://example.com/logo.png"],
+                vec![]
+            ]
+        );
+        assert_eq!(&*doc.blocks()[0].images[0].alt, "queue");
+    }
+
     #[test]
     fn a_deeply_nested_item_renders_its_later_lines_as_if_it_stood_alone() {
         let doc = MarkdownDoc::parse(
@@ -582,7 +628,7 @@ mod tests {
         assert_eq!(blocks.len(), 3);
         assert_eq!(
             &*blocks[0].rendered,
-            "See [the spec][S] and ![logo][l].\n\n[s]: https://example.com/spec\n[l]: logo.png"
+            "See [the spec][S] and logo.\n\n[s]: https://example.com/spec\n[l]: logo.png"
         );
         assert_eq!(&*blocks[1].rendered, "# After");
     }

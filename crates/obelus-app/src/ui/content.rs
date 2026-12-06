@@ -28,6 +28,7 @@ pub fn content_pane(
     decision: Option<&OpenDecision>,
     navigator_column: NavigatorColumn,
     find_bar: Option<AnyElement>,
+    scale_factor: f32,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
     let column = div().flex_1().min_h_0().w_full().flex().flex_col();
@@ -82,7 +83,13 @@ pub fn content_pane(
             ..
         } => column
             .children(find_bar)
-            .child(pane.child(markdown::annotate_view(doc, decision, navigator_column, cx))),
+            .child(pane.child(markdown::annotate_view(
+                doc,
+                decision,
+                navigator_column,
+                scale_factor,
+                cx,
+            ))),
         OpenSession::Showing {
             content: ShownContent::Review { description, patch },
             ..
