@@ -12,7 +12,7 @@ use crate::ui::comment_margin::CommentMargin;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::find_query::FindQuery;
-use crate::ui::lightbox::{Lightbox, LightboxMode};
+use crate::ui::lightbox::Lightbox;
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
 
 pub enum SpotContent<'a> {
@@ -92,18 +92,13 @@ impl ShownDoc {
         }
     }
 
-    pub fn open_lightbox(
-        &mut self,
-        block: usize,
-        image: DocImage,
-        mode: LightboxMode,
-    ) -> Option<&mut Lightbox> {
+    pub fn open_lightbox(&mut self, block: usize, image: DocImage) -> Option<&mut Lightbox> {
         let Some(ImageLoad::Loaded(drawn)) = self.image_loads.get(&image.name) else {
             return None;
         };
         let drawn = Arc::clone(drawn);
         let details = *self.annotated.attachments.get(&*image.name)?;
-        self.lightbox = Some(Lightbox::of(block, image, drawn, details, mode)?);
+        self.lightbox = Some(Lightbox::of(block, image, drawn, details)?);
         self.lightbox.as_mut()
     }
 
