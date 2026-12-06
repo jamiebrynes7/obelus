@@ -11,8 +11,10 @@ use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
+use obelus_protocol::test_support::file_lines;
 use obelus_protocol::{
-    AttachmentData, AttachmentDeclaration, AttachmentKind, NewSession, Ruling, SessionId, Verdict,
+    Anchor, Annotation, AttachmentData, AttachmentDeclaration, AttachmentKind, FileSpan,
+    ImageRegion, NewSession, PixelRegion, Ruling, SessionId, Verdict,
 };
 use obelusd::test_support::TestDaemon;
 
@@ -64,10 +66,7 @@ fn show_doc_with_an_image(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWi
     file_and_show_doc_with_an_image(daemon, cx).0
 }
 
-fn file_and_show_doc_with_an_image(
-    daemon: &TestDaemon,
-    cx: &mut TestAppContext,
-) -> (AnyWindowHandle, SessionId) {
+fn file_doc_with_an_image(daemon: &TestDaemon) -> SessionId {
     let mut client =
         Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
             .unwrap();
@@ -90,6 +89,10 @@ fn file_and_show_doc_with_an_image(
         )
         .unwrap();
     client.commit(id.clone()).unwrap();
+    id
+}
+
+fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.executor().allow_parking();
     let config = Config {
         home: daemon.home(),
@@ -97,7 +100,10 @@ fn file_and_show_doc_with_an_image(
         reconnect_interval: RECONNECT_INTERVAL,
         appearance: Appearance::Fixed(ThemeMode::Light),
     };
-    let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
+    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+}
+
+fn show_session(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
     wait_until(cx, window, "the session is listed", |window, _| {
         !listed_titles(window).is_empty()
     });
@@ -109,6 +115,15 @@ fn file_and_show_doc_with_an_image(
             && window.find_all("image-decoding").is_empty()
             && !window.find_all("image-shown").is_empty()
     });
+}
+
+fn file_and_show_doc_with_an_image(
+    daemon: &TestDaemon,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, SessionId) {
+    let id = file_doc_with_an_image(daemon);
+    let window = start_app(daemon, cx);
+    show_session(cx, window, &id);
     (window, id)
 }
 
@@ -469,5 +484,80 @@ fn escape_in_a_region_comment_leaves_it_unsaved_and_a_second_escape_closes_the_l
     assert_eq!(
         decision_json(&daemon, &id)["annotations"][0]["comment"],
         "crop the sidebar"
+    );
+}
+
+#[gpui_kit::test]
+fn a_decided_sessions_regions_are_outlined_inline_and_in_a_read_only_lightbox_that_shows_their_comments(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let id = file_doc_with_an_image(&daemon);
+    Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+        .unwrap()
+        .decide(
+            id.clone(),
+            Ruling {
+                verdict: Verdict::ChangesRequested,
+                comment: None,
+                annotations: vec![Annotation {
+                    anchor: Anchor::File(FileSpan::narrowed_to_image_region(
+                        file_lines("/repos/alpha/doc.md", 3, 3),
+                        ImageRegion {
+                            image: "queue.png".to_owned(),
+                            region: PixelRegion::try_from([360, 216, 480, 288]).unwrap(),
+                        },
+                    )),
+                    quote: "![the queue](queue.png)".to_owned(),
+                    comment: "crop the sidebar".to_owned(),
+                }],
+            },
+        )
+        .unwrap();
+    let window = start_app(&daemon, cx);
+    wait_until(cx, window, "Done is offered", |window, _| {
+        window.try_find("show-done").is_some()
+    });
+    act(cx, window, |window, cx| window.click("show-done", cx));
+    show_session(cx, window, &id);
+
+    act(cx, window, |window, _| {
+        assert!(
+            window
+                .within(("block", 1usize))
+                .try_find(("image-region", 0usize))
+                .is_some()
+        );
+    });
+    open_lightbox_in(cx, window);
+    act(cx, window, |window, _| {
+        assert!(lightbox_has(window, ("image-region", 0usize)));
+        assert!(lightbox_has(window, "lightbox-zoom"));
+        assert!(lightbox_has(window, "lightbox-pan"));
+        assert!(!lightbox_has(window, "lightbox-region"));
+        assert!(!lightbox_has(window, ("recorded-annotation", 0usize)));
+    });
+
+    act(cx, window, |window, cx| {
+        window
+            .within("lightbox")
+            .hover(("image-region", 0usize), cx)
+    });
+    wait_until(
+        cx,
+        window,
+        "the hovered region's comment is shown",
+        |window, _| {
+            lightbox_has(window, ("recorded-annotation", 0usize))
+                && window.find_all(("recorded-annotation", 0usize)).len() == 1
+        },
+    );
+
+    act(cx, window, |window, cx| window.hover("close-lightbox", cx));
+    wait_until(
+        cx,
+        window,
+        "the comment is hidden once the pointer leaves its region",
+        |window, _| !lightbox_has(window, ("recorded-annotation", 0usize)),
     );
 }

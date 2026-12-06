@@ -93,7 +93,7 @@ pub fn content_pane(
                 ))
                 .children(
                     doc.lightboxed()
-                        .map(|lightboxed| lightbox(lightboxed, decision, cx)),
+                        .map(|lightboxed| lightbox(lightboxed, decision, doc.annotated(), cx)),
                 ),
         ),
         OpenSession::Showing {

@@ -277,6 +277,20 @@ impl QueueWindow {
         }
     }
 
+    pub fn hover_recorded_region_in_lightbox(
+        &mut self,
+        index: usize,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .shown_lightbox_mut()
+            .is_some_and(|lightbox| lightbox.hover_recorded(index, hovered))
+        {
+            cx.notify();
+        }
+    }
+
     pub fn drag_in_lightbox(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         if self
             .shown_lightbox_mut()
