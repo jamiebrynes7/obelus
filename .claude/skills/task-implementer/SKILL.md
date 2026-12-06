@@ -90,15 +90,17 @@ Hand the change to fresh subagents rather than reviewing your own work — a sec
 
 Ontology first: its findings tend to produce renames and reuse of existing concepts, which the code review should see.
 
-Triage the ontological findings by the tier the skill assigns them: fix **Introduced** items before moving on — the code is still open and they are cheap now and expensive after the concept has spread. Put **Entrenched** items to the user at Step 7 rather than deciding alone; they are pre-existing splits this change deepens, and whether to widen the bean's scope is the user's call. Offer **Pre-existing** items as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
+**Default to fixing on this branch.** A finding this branch caused, exposed or deepened is fixed here before landing, whatever tier or severity it carries — Suggestions included, and wherever the fix lands, even in a file the branch never opened. The code is open and the context is loaded, so the fix is cheap now; a follow-up bean makes a later session re-learn all of it, and the follow-ups that get filed are mostly gaps the filing change itself made. A finding leaves the branch for one of two reasons only: it would be just as true on `main` without this branch, or it needs a user decision (a spec change, a new wire code, a fix that reworks code this branch did not cause to be wrong). "Minor", "a hardening gap", "an edge case" and "the hazard shows up in another module" are not reasons. Hold decision-needing findings for the user code review (Step 7) rather than filing them silently; the answer is often "do it here".
 
-Triage the reviewer's findings: address Blocking and Required items before landing. For Suggestions, apply the worthwhile ones and offer the rest to the user as optional follow-up beans.
+Triage the ontological findings by the tier the skill assigns them: fix **Introduced** and **Entrenched** items, holding any whose fix reworks code this branch did not cause to be wrong for Step 7. **Pre-existing** items are just as true on `main`: file them as follow-up beans and never block on them. An empty result is a normal outcome: most changes introduce no new concepts.
+
+Triage the reviewer's findings by the same rule. A finding you judge wrong is held for Step 7 too, with your reason, so the user rather than you decides it does not apply.
 
 Re-run the repo's validation after any fixes from either pass.
 
 ## Step 7 — User code review
 
-Before committing, request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item. Re-run the repo's validation after any changes.
+Before committing, request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item. Put every finding held at Step 6 to the user alongside it — each decision-needing one with the fix you would make here, each rejected one with your reason. The user's answer decides between fixing on this branch, filing a follow-up, and dropping it. Re-run the repo's validation after any changes.
 
 Treat this as a gate: do not commit until the user's review is resolved.
 
@@ -125,7 +127,7 @@ Only when every todo item on the bean is checked and both reviews are resolved:
 
    Judgment at the top of the chain: if an ancestor (usually an epic) carries acceptance criteria beyond "children done", or its children mostly `scrapped`, leave it and flag it for the user rather than auto-completing.
 
-3. **File deferred follow-up beans now, before committing.** Anything you consciously punted — a review Suggestion you chose not to apply, a hardening gap, an edge case out of scope — gets its bean created here, so the bean file lands in *this* PR alongside the change that spawned it. A follow-up filed after the PR merges strands a bean edit that then has to reach `main` on its own (which branch protection blocks) and divorces the follow-up from the context that motivated it. Reference the spawning bean id in the new bean's body; the PR's `Follow-ups:` line (Step 9) supplies the reverse link.
+3. **File follow-up beans now, before committing.** Only what Step 6 lets leave the branch gets a bean here: findings just as true on `main`, and held findings the user sent to a follow-up at Step 7. Filing before the commit means the bean file lands in *this* PR alongside the change that spawned it. A follow-up filed after the PR merges strands a bean edit that then has to reach `main` on its own (which branch protection blocks) and divorces the follow-up from the context that motivated it. Reference the spawning bean id in the new bean's body; the PR's `Follow-ups:` line (Step 9) supplies the reverse link.
 
 4. Commit **the code changes plus every bean file you touched — this bean, any rolled-up ancestors, and any follow-up beans filed above — together** in one commit on the branch. Bean state and the code it describes must never drift apart, and the follow-ups a change spawns belong in that change's PR. Follow the repo's commit convention (see the root `CLAUDE.md`): `<area>: <imperative summary>` with a `Bean: <id>` trailer in the body.
 
@@ -141,7 +143,7 @@ Invoking this skill on a bean is the request to land it; the user acceptance in 
    <what changed and why>
 
    Completes: <this bean id, plus any ancestors rolled up in Step 8>
-   Follow-ups: <ids of any deferred follow-up beans, or "none">
+   Follow-ups: <ids of every follow-up bean filed, or "none">
    Acceptance: <approved | declined | skipped (<reason>)>
    PRBODY
    )"
@@ -171,4 +173,4 @@ Invoking this skill on a bean is the request to land it; the user acceptance in 
    git branch -D <branch>
    ```
 
-The `Follow-ups:` line lists the beans you filed in Step 8 for deferred work — filed *before* the commit so their files ride in this PR, keeping a change and the follow-ups it spawns as one logical group. If a follow-up only becomes apparent after landing, file it then and link it in a PR comment.
+The `Follow-ups:` line lists the follow-up beans you filed in Step 8 — filed *before* the commit so their files ride in this PR, keeping a change and the follow-ups it spawns as one logical group. If a follow-up only becomes apparent after landing, file it then and link it in a PR comment.
