@@ -110,7 +110,7 @@ pub struct Lightbox {
     measured_card_heights: Rc<RefCell<HashMap<ElementId, Pixels>>>,
     panning_from: Option<Point<Pixels>>,
     drawing: Option<RegionDrag>,
-    hovered_recorded: Vec<usize>,
+    pointer: Option<Point<Pixels>>,
 }
 
 impl Lightbox {
@@ -138,7 +138,7 @@ impl Lightbox {
             measured_card_heights: Rc::default(),
             panning_from: None,
             drawing: None,
-            hovered_recorded: Vec::new(),
+            pointer: None,
         })
     }
 
@@ -172,17 +172,26 @@ impl Lightbox {
         self.returns_focus_to.as_ref()
     }
 
-    pub fn hover_recorded(&mut self, index: usize, hovered: bool) -> bool {
-        let shown = self.shown_recorded();
-        self.hovered_recorded.retain(|entered| *entered != index);
-        if hovered {
-            self.hovered_recorded.push(index);
-        }
-        self.shown_recorded() != shown
+    pub fn point_at(&mut self, pointer: Option<Point<Pixels>>) {
+        self.pointer = pointer;
     }
 
-    fn shown_recorded(&self) -> Option<usize> {
-        self.hovered_recorded.last().copied()
+    pub fn recorded_under_pointer<'a>(
+        &self,
+        recorded: impl IntoIterator<Item = &'a RecordedRegion<'a>>,
+    ) -> Option<usize> {
+        let (pointer, stage) = (self.pointer?, self.stage.get()?);
+        let image = self.image_bounds(stage);
+        recorded
+            .into_iter()
+            .filter_map(|recorded| {
+                let fractions = self.fractions_of(self.region_of(&recorded.anchor)?);
+                within(image, fractions)
+                    .contains(&pointer)
+                    .then_some((recorded.index, fractions.size.width * fractions.size.height))
+            })
+            .min_by(|(_, one), (_, other)| one.total_cmp(other))
+            .map(|(index, _)| index)
     }
 
     pub fn choose(&mut self, tool: LightboxTool) {
@@ -195,6 +204,7 @@ impl Lightbox {
     }
 
     pub fn press(&mut self, position: Point<Pixels>, zooming_out: bool) -> Press {
+        self.pointer = Some(position);
         let Some(stage) = self.stage.get() else {
             return Press::OutsideImage;
         };
@@ -221,6 +231,7 @@ impl Lightbox {
     }
 
     pub fn drag_to(&mut self, position: Point<Pixels>) -> bool {
+        self.pointer = Some(position);
         let Some(stage) = self.stage.get() else {
             return false;
         };
@@ -338,18 +349,27 @@ fn shown_regions<'a>(
                 })
             })
             .collect(),
+        Some(OpenDecision::Decided(_)) | None => recorded_in(decision, annotated)
+            .into_iter()
+            .filter_map(|recorded| {
+                Some(ShownRegion {
+                    region: lightbox.region_of(&recorded.anchor)?,
+                    comment: RegionComment::Recorded(recorded),
+                })
+            })
+            .collect(),
+    }
+}
+
+pub fn recorded_in<'a>(
+    decision: Option<&OpenDecision<'a>>,
+    annotated: &AnnotatedDoc,
+) -> Vec<RecordedRegion<'a>> {
+    match decision {
         Some(OpenDecision::Decided(decision)) => {
             recorded_regions(annotated, &decision.ruling.annotations)
-                .into_iter()
-                .filter_map(|recorded| {
-                    Some(ShownRegion {
-                        region: lightbox.region_of(&recorded.anchor)?,
-                        comment: RegionComment::Recorded(recorded),
-                    })
-                })
-                .collect()
         }
-        None => Vec::new(),
+        Some(OpenDecision::Drafting(_)) | None => Vec::new(),
     }
 }
 
@@ -363,6 +383,11 @@ pub fn lightbox(
     let alt = SharedString::from(lightbox.image.alt.clone());
     let stage_bounds = Rc::clone(&lightbox.stage);
     let regions = shown_regions(lightbox, decision, annotated);
+    let under_pointer =
+        lightbox.recorded_under_pointer(regions.iter().filter_map(|shown| match &shown.comment {
+            RegionComment::Recorded(recorded) => Some(recorded),
+            RegionComment::Drafted(_) => None,
+        }));
     let editable = matches!(decision, Some(OpenDecision::Drafting(draft)) if draft.is_editable());
     let outlines = regions
         .iter()
@@ -371,17 +396,7 @@ pub fn lightbox(
             let outline = region_outline(lightbox.fractions_of(shown.region), cx)
                 .id(("image-region", position))
                 .test_support();
-            match &shown.comment {
-                RegionComment::Drafted(_) => outline.into_any_element(),
-                RegionComment::Recorded(recorded) => {
-                    let index = recorded.index;
-                    outline
-                        .on_hover(cx.listener(move |queue_window, hovered: &bool, _, cx| {
-                            queue_window.hover_recorded_region_in_lightbox(index, *hovered, cx)
-                        }))
-                        .into_any_element()
-                }
-            }
+            outline.into_any_element()
         })
         .chain(lightbox.drawing_fractions().map(|drawing| {
             region_outline(drawing, cx)
@@ -406,10 +421,14 @@ pub fn lightbox(
     });
     let cards = lightbox.stage.get().map(|stage| {
         let image_bounds = lightbox.image_bounds(stage);
+        let outlined = regions
+            .iter()
+            .map(|shown| within(image_bounds, lightbox.fractions_of(shown.region)))
+            .collect::<Vec<_>>();
         regions
             .iter()
-            .filter_map(|shown| {
-                let region = within(image_bounds, lightbox.fractions_of(shown.region));
+            .zip(&outlined)
+            .filter_map(|(shown, region)| {
                 let card = match &shown.comment {
                     RegionComment::Drafted(annotation) => RegionCard {
                         id: annotation.id.clone(),
@@ -421,7 +440,7 @@ pub fn lightbox(
                         content: AnnotationCard::of(annotation, None, cx).render(editable, cx),
                     },
                     RegionComment::Recorded(recorded) => {
-                        if lightbox.shown_recorded() != Some(recorded.index) {
+                        if under_pointer != Some(recorded.index) {
                             return None;
                         }
                         RegionCard {
@@ -436,7 +455,12 @@ pub fn lightbox(
                         }
                     }
                 };
-                region_card(lightbox, card, region, stage, cx)
+                let placed = CardPlacement {
+                    region: *region,
+                    stage,
+                    outlined: &outlined,
+                };
+                region_card(lightbox, card, placed, cx)
             })
             .collect::<Vec<_>>()
     });
@@ -480,6 +504,13 @@ pub fn lightbox(
         .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, cx| {
             if event.pressed_button == Some(MouseButton::Left) {
                 queue_window.drag_in_lightbox(event.position, cx);
+            } else {
+                queue_window.point_in_lightbox(Some(event.position), cx);
+            }
+        }))
+        .on_hover(cx.listener(|queue_window, hovered: &bool, _, cx| {
+            if !hovered {
+                queue_window.point_in_lightbox(None, cx);
             }
         }))
         .on_mouse_up(
@@ -520,10 +551,10 @@ struct RegionCard {
 fn region_card(
     lightbox: &Lightbox,
     card: RegionCard,
-    region: Bounds<Pixels>,
-    stage: Bounds<Pixels>,
+    placed: CardPlacement,
     cx: &Context<QueueWindow>,
 ) -> Option<AnyElement> {
+    let stage = placed.stage;
     let theme = cx.theme();
     let RegionCard {
         id,
@@ -536,7 +567,7 @@ fn region_card(
         .get(&id)
         .copied()
         .unwrap_or(REGION_CARD_UNMEASURED_HEIGHT);
-    let at = card_origin(region, stage, height, off_stage)?;
+    let at = card_origin(placed, height, off_stage)?;
     let measured_card_heights = Rc::clone(&lightbox.measured_card_heights);
     let measured = id.clone();
     Some(
@@ -596,29 +627,70 @@ fn within(image: Bounds<Pixels>, fractions: Bounds<f32>) -> Bounds<Pixels> {
     )
 }
 
-fn card_origin(
+#[derive(Clone, Copy)]
+struct CardPlacement<'a> {
     region: Bounds<Pixels>,
     stage: Bounds<Pixels>,
+    outlined: &'a [Bounds<Pixels>],
+}
+
+fn card_origin(
+    placed: CardPlacement,
     card_height: Pixels,
     off_stage: OffStage,
 ) -> Option<Point<Pixels>> {
+    let CardPlacement {
+        region,
+        stage,
+        outlined,
+    } = placed;
     if off_stage == OffStage::Hide && !region.intersects(&stage) {
         return None;
     }
-    let after = region.right() + REGION_CARD_GAP;
-    let x = if after + REGION_CARD_WIDTH <= stage.right() {
-        after
-    } else {
-        region.left() - REGION_CARD_GAP - REGION_CARD_WIDTH
-    };
     let furthest = point(
         stage.right() - REGION_CARD_WIDTH,
         stage.bottom() - card_height,
     );
-    Some(point(
-        x.min(furthest.x).max(stage.left()),
-        region.top().min(furthest.y).max(stage.top()),
-    ))
+    let on_stage = |at: Point<Pixels>| {
+        point(
+            at.x.min(furthest.x).max(stage.left()),
+            at.y.min(furthest.y).max(stage.top()),
+        )
+    };
+    let right = point(region.right() + REGION_CARD_GAP, region.top());
+    let left = point(
+        region.left() - REGION_CARD_GAP - REGION_CARD_WIDTH,
+        region.top(),
+    );
+    let below = point(region.left(), region.bottom() + REGION_CARD_GAP);
+    let above = point(region.left(), region.top() - REGION_CARD_GAP - card_height);
+    let fitting = [
+        (right, right.x + REGION_CARD_WIDTH <= stage.right()),
+        (left, left.x >= stage.left()),
+        (below, below.y + card_height <= stage.bottom()),
+        (above, above.y >= stage.top()),
+    ]
+    .into_iter()
+    .filter(|(_, fits)| *fits)
+    .map(|(at, _)| on_stage(at))
+    .collect::<Vec<_>>();
+    let covers_no_region = |at: &Point<Pixels>| {
+        let card = Bounds::new(*at, size(REGION_CARD_WIDTH, card_height));
+        !outlined.iter().any(|outline| outline.intersects(&card))
+    };
+    let roomier = if region.top() - stage.top() > stage.bottom() - region.bottom() {
+        above
+    } else {
+        below
+    };
+    Some(
+        fitting
+            .iter()
+            .copied()
+            .find(covers_no_region)
+            .or_else(|| fitting.first().copied())
+            .unwrap_or_else(|| on_stage(roomier)),
+    )
 }
 
 fn cursor_for(lightbox: &Lightbox) -> CursorStyle {
@@ -696,10 +768,13 @@ fn tool_button(lightbox: &Lightbox, tool: LightboxTool, cx: &Context<QueueWindow
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use gpui_kit::px;
     use obelus_protocol::test_support::png_header;
 
     use super::*;
+    use crate::content::MarkdownDoc;
 
     fn opened(width: u32, height: u32, mode: LightboxMode) -> Option<Lightbox> {
         Lightbox::of(
@@ -761,26 +836,82 @@ mod tests {
         assert_eq!(lightbox.tool, LightboxTool::Pan);
     }
 
-    #[test]
-    fn hovering_a_recorded_region_shows_it_until_the_pointer_leaves_that_region() {
-        let mut lightbox = filling_the_stage();
+    fn recorded_on(lightbox: &Lightbox, regions: &[[u32; 4]]) -> Vec<RecordedRegion<'static>> {
+        let doc = MarkdownDoc::parse("# Queue\n\n![the queue](queue.png)\n");
+        regions
+            .iter()
+            .enumerate()
+            .map(|(index, region)| RecordedRegion {
+                index,
+                anchor: DocAnchor::on_image_region(
+                    1,
+                    lightbox.image(),
+                    PixelRegion::try_from(*region).unwrap(),
+                    &doc,
+                    Path::new("/repos/alpha/doc.md"),
+                )
+                .expect("block 1 holds the image"),
+                comment: "",
+            })
+            .collect()
+    }
 
-        assert!(lightbox.hover_recorded(2, true));
-        assert_eq!(lightbox.shown_recorded(), Some(2));
-        assert!(lightbox.hover_recorded(2, false));
-        assert_eq!(lightbox.shown_recorded(), None);
-        assert!(!lightbox.hover_recorded(2, false));
+    fn shown(lightbox: &Lightbox, recorded: &[RecordedRegion]) -> Option<usize> {
+        lightbox.recorded_under_pointer(recorded)
     }
 
     #[test]
-    fn leaving_a_region_inside_another_shows_the_outer_ones_comment_again() {
+    fn a_recorded_region_is_shown_while_the_pointer_is_over_it() {
         let mut lightbox = filling_the_stage();
+        let recorded = recorded_on(&lightbox, &[[300, 150, 300, 150]]);
 
-        lightbox.hover_recorded(2, true);
-        assert!(lightbox.hover_recorded(4, true));
-        assert_eq!(lightbox.shown_recorded(), Some(4));
-        assert!(lightbox.hover_recorded(4, false));
-        assert_eq!(lightbox.shown_recorded(), Some(2));
+        assert_eq!(shown(&lightbox, &recorded), None);
+        lightbox.point_at(Some(point(px(250.), px(125.))));
+        assert_eq!(shown(&lightbox, &recorded), Some(0));
+        lightbox.point_at(Some(point(px(350.), px(125.))));
+        assert_eq!(shown(&lightbox, &recorded), None);
+        lightbox.point_at(Some(point(px(250.), px(125.))));
+        lightbox.point_at(None);
+        assert_eq!(shown(&lightbox, &recorded), None);
+    }
+
+    #[test]
+    fn of_nested_recorded_regions_under_the_pointer_the_innermost_is_shown() {
+        let mut lightbox = filling_the_stage();
+        let recorded = recorded_on(&lightbox, &[[300, 150, 300, 150], [0, 0, 1200, 600]]);
+
+        lightbox.point_at(Some(point(px(250.), px(125.))));
+        assert_eq!(shown(&lightbox, &recorded), Some(0));
+        lightbox.point_at(Some(point(px(350.), px(125.))));
+        assert_eq!(shown(&lightbox, &recorded), Some(1));
+    }
+
+    #[test]
+    fn a_zoom_shows_the_recorded_region_it_brings_under_a_still_pointer() {
+        let mut lightbox = filling_the_stage();
+        let recorded = recorded_on(&lightbox, &[[550, 200, 100, 100], [1000, 400, 150, 150]]);
+        lightbox.choose(LightboxTool::Zoom);
+        lightbox.press(point(px(150.), px(60.)), false);
+        lightbox.point_at(Some(point(px(450.), px(200.))));
+        assert_eq!(shown(&lightbox, &recorded), Some(0));
+
+        lightbox.press(point(px(450.), px(200.)), true);
+
+        assert_eq!(lightbox.view, ZoomedView::default());
+        assert_eq!(shown(&lightbox, &recorded), Some(1));
+    }
+
+    #[test]
+    fn a_drag_carries_the_pointer_off_a_recorded_region() {
+        let mut lightbox = filling_the_stage();
+        let recorded = recorded_on(&lightbox, &[[300, 150, 300, 150]]);
+        lightbox.choose(LightboxTool::Pan);
+
+        lightbox.press(point(px(250.), px(125.)), false);
+        assert_eq!(shown(&lightbox, &recorded), Some(0));
+        lightbox.drag_to(point(px(450.), px(125.)));
+
+        assert_eq!(shown(&lightbox, &recorded), None);
     }
 
     #[test]
@@ -956,6 +1087,27 @@ mod tests {
         assert_eq!(lightbox.release(), Release::Nothing);
     }
 
+    fn region_at(x: f32, y: f32, width: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(50.)))
+    }
+
+    fn card_among(
+        region: Bounds<Pixels>,
+        outlined: &[Bounds<Pixels>],
+        card_height: f32,
+        off_stage: OffStage,
+    ) -> Option<Point<Pixels>> {
+        card_origin(
+            CardPlacement {
+                region,
+                stage: Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(600.))),
+                outlined,
+            },
+            px(card_height),
+            off_stage,
+        )
+    }
+
     fn card_at(
         x: f32,
         y: f32,
@@ -963,12 +1115,36 @@ mod tests {
         card_height: f32,
         off_stage: OffStage,
     ) -> Option<Point<Pixels>> {
-        card_origin(
-            Bounds::new(point(px(x), px(y)), size(px(width), px(50.))),
-            Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(600.))),
-            px(card_height),
-            off_stage,
-        )
+        let region = region_at(x, y, width);
+        card_among(region, &[region], card_height, off_stage)
+    }
+
+    #[test]
+    fn a_comment_card_moves_round_its_region_to_clear_a_neighbouring_region() {
+        let region = region_at(300., 100., 200.);
+        let beside = region_at(600., 150., 100.);
+        let below_left = region_at(0., 200., 100.);
+
+        assert_eq!(
+            card_among(region, &[region, beside], 160., OffStage::Hide),
+            Some(point(px(8.), px(100.)))
+        );
+        assert_eq!(
+            card_among(region, &[region, beside, below_left], 160., OffStage::Hide),
+            Some(point(px(300.), px(162.)))
+        );
+    }
+
+    #[test]
+    fn a_comment_card_with_no_clear_spot_sits_where_it_would_without_neighbours() {
+        let region = region_at(300., 100., 200.);
+        let everywhere = region_at(0., 0., 1000.);
+        let filling = Bounds::new(point(px(0.), px(0.)), size(px(1000.), px(600.)));
+
+        assert_eq!(
+            card_among(region, &[region, everywhere, filling], 160., OffStage::Hide),
+            Some(point(px(512.), px(100.)))
+        );
     }
 
     #[test]
@@ -981,9 +1157,37 @@ mod tests {
             card_at(700., 100., 200., 160., OffStage::Hide),
             Some(point(px(408.), px(100.)))
         );
+    }
+
+    #[test]
+    fn a_comment_card_with_no_room_beside_its_region_sits_below_it_or_else_above_it() {
+        assert_eq!(
+            card_at(50., 100., 900., 160., OffStage::Hide),
+            Some(point(px(50.), px(162.)))
+        );
+        assert_eq!(
+            card_at(50., 500., 900., 160., OffStage::Hide),
+            Some(point(px(50.), px(328.)))
+        );
+    }
+
+    #[test]
+    fn a_comment_card_with_no_room_around_its_region_takes_the_roomier_side_inside_the_stage() {
+        assert_eq!(
+            card_at(0., 280., 1000., 300., OffStage::Hide),
+            Some(point(px(0.), px(0.)))
+        );
+        assert_eq!(
+            card_at(0., 260., 1000., 300., OffStage::Hide),
+            Some(point(px(0.), px(300.)))
+        );
+    }
+
+    #[test]
+    fn a_comment_card_for_a_region_running_off_the_stage_bottom_sits_above_it() {
         assert_eq!(
             card_at(50., 580., 900., 160., OffStage::Hide),
-            Some(point(px(0.), px(440.)))
+            Some(point(px(50.), px(408.)))
         );
     }
 

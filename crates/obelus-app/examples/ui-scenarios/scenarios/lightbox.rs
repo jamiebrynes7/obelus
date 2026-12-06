@@ -29,6 +29,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: lightbox_with_a_saved_region_near_the_bottom,
     },
     Scenario {
+        name: "lightbox-with-a-saved-region-across-the-image",
+        run: lightbox_with_a_saved_region_across_the_image,
+    },
+    Scenario {
         name: "lightbox-zoomed-away-from-a-region",
         run: lightbox_zoomed_away_from_a_region,
     },
@@ -166,6 +170,29 @@ fn lightbox_with_a_saved_region_near_the_bottom(harness: &mut Harness) -> anyhow
                         .bounds();
                     card.bottom() <= stage.bottom() && card.top() >= stage.top()
                 })
+        },
+    )
+}
+
+fn lightbox_with_a_saved_region_across_the_image(harness: &mut Harness) -> anyhow::Result<()> {
+    comment_on_region(
+        harness,
+        (0.02, 0.08),
+        (0.98, 0.3),
+        "The header and the first rows read as one block; separate them.",
+    )?;
+    harness.update_window(|window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("save-annotation", cx)
+    })?;
+    harness.wait_until(
+        "the region's saved comment is shown on the stage",
+        |window, _| {
+            window
+                .within("lightbox")
+                .try_find("saved-comment")
+                .is_some()
         },
     )
 }
