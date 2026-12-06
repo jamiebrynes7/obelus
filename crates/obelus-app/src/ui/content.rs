@@ -91,7 +91,10 @@ pub fn content_pane(
                     scale_factor,
                     cx,
                 ))
-                .children(doc.lightboxed().map(|lightboxed| lightbox(lightboxed, cx))),
+                .children(
+                    doc.lightboxed()
+                        .map(|lightboxed| lightbox(lightboxed, decision, cx)),
+                ),
         ),
         OpenSession::Showing {
             content: ShownContent::Review { description, patch },

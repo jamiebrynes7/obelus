@@ -2,12 +2,13 @@ use std::path::PathBuf;
 
 use jiff::Timestamp;
 use obelus_protocol::{
-    Anchor, Annotation, Decision, DiffLines, FileLines, FileSpan, InvalidColumnRange,
-    InvalidLineRange, LineRange, Ruling, Verdict,
+    Anchor, Annotation, Decision, DiffLines, FileLines, FileSpan, ImageRegion, InvalidColumnRange,
+    InvalidLineRange, InvalidPixelRegion, LineRange, PixelRegion, Ruling, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
-const DECISION_RECORD_FORMAT_VERSION: u32 = 2;
+const DECISION_RECORD_FORMAT_VERSION: u32 = 3;
+const READABLE_DECISION_RECORD_FORMAT_VERSIONS: [u32; 2] = [2, DECISION_RECORD_FORMAT_VERSION];
 
 #[derive(Debug, thiserror::Error)]
 pub enum UnreadableDecisionRecord {
@@ -27,6 +28,10 @@ pub enum InvalidAnchorRecord {
     Lines(#[from] InvalidLineRange),
     #[error(transparent)]
     Columns(#[from] InvalidColumnRange),
+    #[error(transparent)]
+    Region(#[from] InvalidPixelRegion),
+    #[error("an annotation narrows its lines to both columns and an image region")]
+    ColumnsAndImageRegion,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +81,17 @@ struct FileSpanRecord {
     lines: FileLinesRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     columns: Option<[u32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_region: Option<ImageRegionRecord>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct ImageRegionRecord {
+    image: String,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -96,7 +112,7 @@ impl TryFrom<&[u8]> for DecisionRecord {
 
     fn try_from(json: &[u8]) -> Result<Self, Self::Error> {
         let FormatVersion { format_version } = serde_json::from_slice(json)?;
-        if format_version != DECISION_RECORD_FORMAT_VERSION {
+        if !READABLE_DECISION_RECORD_FORMAT_VERSIONS.contains(&format_version) {
             return Err(UnreadableDecisionRecord::UnknownFormatVersion(
                 format_version,
             ));
@@ -169,6 +185,7 @@ impl From<&Anchor> for AnchorRecord {
             Anchor::File(span) => Self::File(FileSpanRecord {
                 lines: span.lines().into(),
                 columns: span.columns().map(<[u32; 2]>::from),
+                image_region: span.image_region().map(ImageRegionRecord::from),
             }),
             Anchor::Diff(DiffLines::Old(old)) => Self::Old(old.into()),
             Anchor::Diff(DiffLines::New(new)) => Self::New(new.into()),
@@ -223,9 +240,35 @@ impl TryFrom<FileSpanRecord> for FileSpan {
 
     fn try_from(record: FileSpanRecord) -> Result<Self, Self::Error> {
         let lines = FileLines::try_from(record.lines)?;
-        Ok(match record.columns {
-            None => Self::from(lines),
-            Some(columns) => Self::narrowed_to_columns(lines, columns)?,
+        Ok(match (record.columns, record.image_region) {
+            (None, None) => Self::from(lines),
+            (Some(columns), None) => Self::narrowed_to_columns(lines, columns)?,
+            (None, Some(region)) => Self::narrowed_to_image_region(lines, region.try_into()?),
+            (Some(_), Some(_)) => return Err(InvalidAnchorRecord::ColumnsAndImageRegion),
+        })
+    }
+}
+
+impl From<&ImageRegion> for ImageRegionRecord {
+    fn from(image_region: &ImageRegion) -> Self {
+        let [x, y, width, height] = <[u32; 4]>::from(image_region.region);
+        Self {
+            image: image_region.image.clone(),
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+impl TryFrom<ImageRegionRecord> for ImageRegion {
+    type Error = InvalidPixelRegion;
+
+    fn try_from(record: ImageRegionRecord) -> Result<Self, Self::Error> {
+        Ok(Self {
+            image: record.image,
+            region: PixelRegion::try_from([record.x, record.y, record.width, record.height])?,
         })
     }
 }
@@ -257,7 +300,7 @@ mod tests {
     use super::*;
 
     const GOLDEN_RECORD: &str = r#"{
-  "format_version": 2,
+  "format_version": 3,
   "verdict": "changes_requested",
   "decided_at": "2026-11-29T12:00:00Z",
   "comment": "close, but not yet",
@@ -335,6 +378,68 @@ mod tests {
     }
 
     #[test]
+    fn an_annotate_anchor_on_an_image_region_keeps_it_on_disk() {
+        let mut on_image = annotate_decision("2026-11-29T12:00:00Z");
+        on_image.ruling.annotations[0].anchor = Anchor::File(FileSpan::narrowed_to_image_region(
+            file_lines("/repo/doc.md", 12, 12),
+            ImageRegion {
+                image: "shots/queue.png".to_owned(),
+                region: PixelRegion::try_from([40, 120, 300, 80]).unwrap(),
+            },
+        ));
+        let encoded = DecisionRecord::from(&on_image).to_json().unwrap();
+
+        let on_disk: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(
+            on_disk["annotations"][0]["anchor"],
+            serde_json::json!({
+                "file": {
+                    "file": "/repo/doc.md", "first_line": 12, "last_line": 12,
+                    "image_region": {"image": "shots/queue.png", "x": 40, "y": 120, "width": 300, "height": 80},
+                }
+            })
+        );
+        let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+        assert_eq!(Decision::try_from(decoded).unwrap(), on_image);
+    }
+
+    #[test]
+    fn a_record_written_before_image_regions_still_reads() {
+        let before = GOLDEN_RECORD.replace("\"format_version\": 3", "\"format_version\": 2");
+
+        let decoded = decode(&before).unwrap();
+
+        assert_eq!(Decision::try_from(decoded).unwrap(), decision());
+    }
+
+    #[test]
+    fn a_record_with_an_empty_image_region_is_not_a_decision() {
+        let record = r#"{
+  "format_version": 3,
+  "verdict": "approved",
+  "decided_at": "2026-11-29T12:00:00Z",
+  "comment": null,
+  "annotations": [
+    {
+      "anchor": {"file": {"file": "/repo/doc.md", "first_line": 9, "last_line": 9,
+        "image_region": {"image": "a.png", "x": 0, "y": 0, "width": 0, "height": 4}}},
+      "quote": "![a](a.png)",
+      "comment": "a nit"
+    }
+  ]
+}"#;
+
+        let error = Decision::try_from(decode(record).unwrap()).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("width and height are at least 1"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_record_with_backwards_columns_on_one_line_is_not_a_decision() {
         let record = r#"{
   "format_version": 2,
@@ -376,10 +481,10 @@ mod tests {
 
     #[test]
     fn rejects_a_format_version_it_does_not_know() {
-        let error = decode(r#"{"format_version": 3, "shape": "entirely different"}"#).unwrap_err();
+        let error = decode(r#"{"format_version": 4, "shape": "entirely different"}"#).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableDecisionRecord::UnknownFormatVersion(3)),
+            matches!(error, UnreadableDecisionRecord::UnknownFormatVersion(4)),
             "{error:?}"
         );
     }

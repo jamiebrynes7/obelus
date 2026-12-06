@@ -16,6 +16,7 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::drawn_image_row;
+use crate::ui::image_regions::OutlinedRegions;
 use crate::ui::navigator::NavigatorColumn;
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::shown_doc::{ShownDoc, SpotContent};
@@ -63,11 +64,24 @@ impl<Card> CommentsByBlock<Card> {
     }
 }
 
-fn drafted_cards(draft: &DecisionDraft) -> impl Iterator<Item = (Option<usize>, &AnnotationDraft)> {
-    draft.annotations().iter().filter_map(|annotation| {
-        let block = annotation.anchor.on_doc()?.block();
-        Some((Some(block), annotation))
+fn drafted_cards<'a>(
+    shown: &ShownDoc,
+    draft: &'a DecisionDraft,
+) -> impl Iterator<Item = (Option<usize>, &'a AnnotationDraft)> {
+    let lightboxed = shown.lightboxed();
+    draft.annotations().iter().filter_map(move |annotation| {
+        let anchor = annotation.anchor.on_doc()?;
+        let shown_in_lightbox =
+            lightboxed.is_some_and(|lightbox| lightbox.region_of(anchor).is_some());
+        (!shown_in_lightbox).then_some((Some(anchor.block()), annotation))
     })
+}
+
+fn outlined_in(draft: &DecisionDraft) -> OutlinedRegions<'_> {
+    OutlinedRegions::of(draft.annotations().iter().filter_map(|annotation| {
+        let anchor = annotation.anchor.on_doc()?;
+        Some((anchor.block(), anchor.image_region()?))
+    }))
 }
 
 pub fn annotate_view(
@@ -78,11 +92,11 @@ pub fn annotate_view(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let doc = &shown.annotated().doc;
-    let (comments, commentable, commenting) = match decision {
+    let (comments, commentable, commenting, outlined) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
             let commenting = spots_with_unsaved_comments(draft);
-            let cards = drafted_cards(draft).map(|(block, annotation)| {
+            let cards = drafted_cards(shown, draft).map(|(block, annotation)| {
                 let card = div()
                     .id(annotation.id.clone())
                     .test_support()
@@ -90,13 +104,28 @@ pub fn annotate_view(
                     .into_any_element();
                 (block, card)
             });
-            (CommentsByBlock::of(doc, cards), editable, commenting)
+            (
+                CommentsByBlock::of(doc, cards),
+                editable,
+                commenting,
+                outlined_in(draft),
+            )
         }
         Some(OpenDecision::Decided(decision)) => {
             let cards = recorded_cards(shown.annotated(), &decision.ruling.annotations, cx);
-            (CommentsByBlock::of(doc, cards), false, Vec::new())
+            (
+                CommentsByBlock::of(doc, cards),
+                false,
+                Vec::new(),
+                OutlinedRegions::default(),
+            )
         }
-        None => (CommentsByBlock::of(doc, []), false, Vec::new()),
+        None => (
+            CommentsByBlock::of(doc, []),
+            false,
+            Vec::new(),
+            OutlinedRegions::default(),
+        ),
     };
     let commented = comments.commented_blocks();
     let contents = table_of_contents(
@@ -131,13 +160,17 @@ pub fn annotate_view(
                 commentable,
                 scale_factor,
             };
-            doc_row(markdown_block(shown, block, &commenting, cx), group).map(|row| {
-                match space_before(previous, doc.blocks()[index].kind) {
+            doc_row(
+                markdown_block(shown, block, &commenting, &outlined, cx),
+                group,
+            )
+            .map(
+                |row| match space_before(previous, doc.blocks()[index].kind) {
                     Spacing::None => row,
                     Spacing::WithinList => row.mt_1(),
                     Spacing::BetweenBlocks => row.mt_3(),
-                }
-            })
+                },
+            )
         });
     let unplaced = (!comments.unplaced.is_empty()).then(|| {
         doc_row(
@@ -312,6 +345,7 @@ fn markdown_block(
     shown: &ShownDoc,
     view: BlockView,
     commenting: &[DocSpot],
+    outlined: &OutlinedRegions,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -359,6 +393,7 @@ fn markdown_block(
                         scale_factor: view.scale_factor,
                     },
                     commenting,
+                    outlined,
                     cx,
                 ))
             } else {
@@ -366,6 +401,7 @@ fn markdown_block(
                     shown,
                     DocSpot::block(index),
                     &block.images,
+                    outlined,
                     CellAlignment::Start,
                     view.scale_factor,
                     cx,
@@ -454,6 +490,7 @@ fn table_grid(
     table: &Table,
     view: TableView,
     commenting: &[DocSpot],
+    outlined: &OutlinedRegions,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let TableView {
@@ -528,6 +565,7 @@ fn table_grid(
                             shown,
                             spot,
                             &cell.images,
+                            outlined,
                             alignment,
                             scale_factor,
                             cx,
@@ -646,6 +684,7 @@ fn spot_content(
     shown: &ShownDoc,
     spot: DocSpot,
     images: &[DocImage],
+    outlined: &OutlinedRegions,
     alignment: CellAlignment,
     scale_factor: f32,
     cx: &Context<QueueWindow>,
@@ -657,7 +696,7 @@ fn spot_content(
                 .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
                 .into_any_element()
         }
-        SpotContent::Images(images) => drawn_image_row(spot, images, scale_factor, cx)
+        SpotContent::Images(images) => drawn_image_row(spot, images, outlined, scale_factor, cx)
             .map(|row| match alignment {
                 CellAlignment::Start => row,
                 CellAlignment::Center => row.justify_center(),

@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::attachment::AttachmentDetails;
+use crate::image_region::{ImageRegion, InvalidPixelRegion, PixelRegion};
 use crate::session::Subject;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +79,13 @@ pub struct InvalidColumnRange {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSpan {
     lines: FileLines,
-    columns: Option<ColumnRange>,
+    narrowing: Option<Narrowing>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Narrowing {
+    Columns(ColumnRange),
+    ImageRegion(ImageRegion),
 }
 
 impl FileSpan {
@@ -92,8 +100,15 @@ impl FileSpan {
         }
         Ok(Self {
             lines,
-            columns: Some(ColumnRange { first, last }),
+            narrowing: Some(Narrowing::Columns(ColumnRange { first, last })),
         })
+    }
+
+    pub fn narrowed_to_image_region(lines: FileLines, region: ImageRegion) -> Self {
+        Self {
+            lines,
+            narrowing: Some(Narrowing::ImageRegion(region)),
+        }
     }
 
     pub fn lines(&self) -> &FileLines {
@@ -101,7 +116,17 @@ impl FileSpan {
     }
 
     pub fn columns(&self) -> Option<ColumnRange> {
-        self.columns
+        match &self.narrowing {
+            Some(Narrowing::Columns(columns)) => Some(*columns),
+            Some(Narrowing::ImageRegion(_)) | None => None,
+        }
+    }
+
+    pub fn image_region(&self) -> Option<&ImageRegion> {
+        match &self.narrowing {
+            Some(Narrowing::ImageRegion(region)) => Some(region),
+            Some(Narrowing::Columns(_)) | None => None,
+        }
     }
 }
 
@@ -109,7 +134,7 @@ impl From<FileLines> for FileSpan {
     fn from(lines: FileLines) -> Self {
         Self {
             lines,
-            columns: None,
+            narrowing: None,
         }
     }
 }
@@ -150,12 +175,31 @@ pub enum MisfittingAnchor {
     ReviewNeedsDiffLines,
     #[error("an annotation on an annotate session must anchor `file` and `lines`")]
     AnnotateNeedsFileLines,
+    #[error("an annotation's `image` is not one of the session's attachments")]
+    UnknownImage,
+    #[error("an annotation's `region` extends past its image")]
+    RegionOutsideImage,
 }
 
 impl Anchor {
-    pub fn fit(&self, subject: &Subject) -> Result<(), MisfittingAnchor> {
+    pub fn fit(
+        &self,
+        subject: &Subject,
+        attachment: impl Fn(&str) -> Option<AttachmentDetails>,
+    ) -> Result<(), MisfittingAnchor> {
         match (self, subject) {
-            (Self::File(_), Subject::Annotate { .. }) | (Self::Diff(_), Subject::Review) => Ok(()),
+            (Self::File(span), Subject::Annotate { .. }) => {
+                let Some(ImageRegion { image, region }) = span.image_region() else {
+                    return Ok(());
+                };
+                let details = attachment(image).ok_or(MisfittingAnchor::UnknownImage)?;
+                if region.fits_within(details) {
+                    Ok(())
+                } else {
+                    Err(MisfittingAnchor::RegionOutsideImage)
+                }
+            }
+            (Self::Diff(_), Subject::Review) => Ok(()),
             (Self::File(_), Subject::Review) => Err(MisfittingAnchor::ReviewNeedsDiffLines),
             (Self::Diff(_), Subject::Annotate { .. }) => {
                 Err(MisfittingAnchor::AnnotateNeedsFileLines)
@@ -173,6 +217,10 @@ struct AnchorFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     columns: Option<[u32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    region: Option<[u32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     old: Option<FileLines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     new: Option<FileLines>,
@@ -186,19 +234,39 @@ pub enum InvalidAnchor {
     Missing,
     #[error(transparent)]
     Columns(#[from] InvalidColumnRange),
+    #[error("an annotation's `image` and `region` come together or not at all")]
+    HalfAnImageRegion,
+    #[error("an annotation narrows its lines to `columns` or to an image `region`, not both")]
+    ColumnsAndImageRegion,
+    #[error(transparent)]
+    Region(#[from] InvalidPixelRegion),
 }
 
 impl TryFrom<AnchorFields> for Anchor {
     type Error = InvalidAnchor;
 
     fn try_from(fields: AnchorFields) -> Result<Self, Self::Error> {
-        let file_span = match (fields.file, fields.lines, fields.columns) {
-            (Some(file), Some(lines), None) => Some(FileSpan::from(FileLines { file, lines })),
-            (Some(file), Some(lines), Some(columns)) => Some(FileSpan::narrowed_to_columns(
+        let image_region = match (fields.image, fields.region) {
+            (Some(image), Some(region)) => Some(ImageRegion {
+                image,
+                region: PixelRegion::try_from(region)?,
+            }),
+            (None, None) => None,
+            _ => return Err(InvalidAnchor::HalfAnImageRegion),
+        };
+        let file_span = match (fields.file, fields.lines, fields.columns, image_region) {
+            (_, _, Some(_), Some(_)) => return Err(InvalidAnchor::ColumnsAndImageRegion),
+            (Some(file), Some(lines), None, None) => {
+                Some(FileSpan::from(FileLines { file, lines }))
+            }
+            (Some(file), Some(lines), Some(columns), None) => Some(FileSpan::narrowed_to_columns(
                 FileLines { file, lines },
                 columns,
             )?),
-            (None, None, None) => None,
+            (Some(file), Some(lines), None, Some(region)) => Some(
+                FileSpan::narrowed_to_image_region(FileLines { file, lines }, region),
+            ),
+            (None, None, None, None) => None,
             _ => return Err(InvalidAnchor::Missing),
         };
         match (file_span, fields.old, fields.new) {
@@ -218,19 +286,34 @@ impl From<Anchor> for AnchorFields {
             file: None,
             lines: None,
             columns: None,
+            image: None,
+            region: None,
             old: None,
             new: None,
         };
         match anchor {
             Anchor::File(FileSpan {
                 lines: FileLines { file, lines },
-                columns,
-            }) => Self {
-                file: Some(file),
-                lines: Some(lines),
-                columns: columns.map(<[u32; 2]>::from),
-                ..none
-            },
+                narrowing,
+            }) => {
+                let file_lines = Self {
+                    file: Some(file),
+                    lines: Some(lines),
+                    ..none
+                };
+                match narrowing {
+                    None => file_lines,
+                    Some(Narrowing::Columns(columns)) => Self {
+                        columns: Some(columns.into()),
+                        ..file_lines
+                    },
+                    Some(Narrowing::ImageRegion(ImageRegion { image, region })) => Self {
+                        image: Some(image),
+                        region: Some(region.into()),
+                        ..file_lines
+                    },
+                }
+            }
             Anchor::Diff(DiffLines::Old(old)) => Self {
                 old: Some(old),
                 ..none
@@ -280,6 +363,101 @@ mod tests {
     use super::*;
     use crate::test_support::{annotate_decision, file_lines, review_decision};
 
+    fn no_attachments(_: &str) -> Option<AttachmentDetails> {
+        None
+    }
+
+    fn region_anchor(image: &str, region: [u32; 4]) -> Anchor {
+        Anchor::File(FileSpan::narrowed_to_image_region(
+            file_lines("/repo/doc.md", 12, 12),
+            ImageRegion {
+                image: image.to_owned(),
+                region: PixelRegion::try_from(region).unwrap(),
+            },
+        ))
+    }
+
+    #[test]
+    fn an_annotate_anchor_may_narrow_its_lines_to_a_region_of_an_image() {
+        let json = json!({
+            "file": "/repo/doc.md",
+            "lines": [12, 12],
+            "image": "shots/queue.png",
+            "region": [40, 120, 300, 80],
+        });
+        let anchor = region_anchor("shots/queue.png", [40, 120, 300, 80]);
+
+        assert_eq!(serde_json::to_value(&anchor).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Anchor>(json).unwrap(), anchor);
+    }
+
+    #[test]
+    fn an_image_region_needs_both_halves_file_lines_no_columns_and_area() {
+        for (anchor, rejection) in [
+            (
+                json!({"file": "/repo/doc.md", "lines": [1, 1], "image": "a.png"}),
+                InvalidAnchor::HalfAnImageRegion.to_string(),
+            ),
+            (
+                json!({"file": "/repo/doc.md", "lines": [1, 1], "region": [0, 0, 1, 1]}),
+                InvalidAnchor::HalfAnImageRegion.to_string(),
+            ),
+            (
+                json!({"image": "a.png", "region": [0, 0, 1, 1]}),
+                InvalidAnchor::Missing.to_string(),
+            ),
+            (
+                json!({"file": "/repo/doc.md", "image": "a.png", "region": [0, 0, 1, 1]}),
+                InvalidAnchor::Missing.to_string(),
+            ),
+            (
+                json!({
+                    "file": "/repo/doc.md", "lines": [1, 1], "columns": [1, 2],
+                    "image": "a.png", "region": [0, 0, 1, 1],
+                }),
+                InvalidAnchor::ColumnsAndImageRegion.to_string(),
+            ),
+            (
+                json!({"file": "/repo/doc.md", "lines": [1, 1], "image": "a.png", "region": [0, 0, 0, 4]}),
+                "width and height are at least 1".to_owned(),
+            ),
+        ] {
+            let error = serde_json::from_value::<Anchor>(anchor.clone()).unwrap_err();
+
+            assert!(error.to_string().contains(&rejection), "{anchor}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_image_region_fits_only_an_attached_image_it_stays_within() {
+        let annotate = Subject::Annotate {
+            path: PathBuf::from("/repo/doc.md"),
+        };
+        let attached = |name: &str| {
+            (name == "shots/queue.png").then_some(AttachmentDetails::Image {
+                width: 640,
+                height: 480,
+            })
+        };
+
+        assert_eq!(
+            region_anchor("shots/queue.png", [600, 0, 40, 480]).fit(&annotate, attached),
+            Ok(())
+        );
+        assert_eq!(
+            region_anchor("shots/other.png", [0, 0, 1, 1]).fit(&annotate, attached),
+            Err(MisfittingAnchor::UnknownImage)
+        );
+        assert_eq!(
+            region_anchor("shots/queue.png", [600, 0, 41, 1]).fit(&annotate, attached),
+            Err(MisfittingAnchor::RegionOutsideImage)
+        );
+        assert_eq!(
+            region_anchor("shots/queue.png", [0, 0, 1, 1]).fit(&Subject::Review, attached),
+            Err(MisfittingAnchor::ReviewNeedsDiffLines)
+        );
+    }
+
     #[test]
     fn a_file_anchor_fits_only_an_annotate_session_and_a_diff_anchor_only_a_review() {
         let file = Anchor::File(file_lines("/repo/doc.md", 3, 3).into());
@@ -290,10 +468,10 @@ mod tests {
 
         assert_eq!(
             [
-                file.fit(&annotate),
-                diff.fit(&Subject::Review),
-                file.fit(&Subject::Review),
-                diff.fit(&annotate),
+                file.fit(&annotate, no_attachments),
+                diff.fit(&Subject::Review, no_attachments),
+                file.fit(&Subject::Review, no_attachments),
+                diff.fit(&annotate, no_attachments),
             ],
             [
                 Ok(()),

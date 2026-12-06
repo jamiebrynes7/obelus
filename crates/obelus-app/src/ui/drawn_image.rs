@@ -6,11 +6,14 @@ use gpui_kit::{
     ParentElement, Pixels, Role, SharedString, Styled, StyledImage, TestSupportExt, div, img,
     prelude::*, px,
 };
-use obelus_protocol::{AttachmentData, AttachmentDetails, AttachmentKind, ImageEncoding};
+use obelus_protocol::{
+    AttachmentData, AttachmentDetails, AttachmentKind, ImageEncoding, PixelRegion,
+};
 
 use crate::content::DocImage;
 use crate::ui::QueueWindow;
 use crate::ui::annotation::DocSpot;
+use crate::ui::image_regions::{OutlinedRegions, fractions_of, region_outline};
 
 const UNDECODABLE: &str = "the image could not be decoded";
 
@@ -58,24 +61,30 @@ pub struct DrawnImage<'a> {
 pub fn drawn_image_row<'a>(
     spot: DocSpot,
     images: impl IntoIterator<Item = DrawnImage<'a>>,
+    outlined: &OutlinedRegions,
     scale_factor: f32,
     cx: &Context<QueueWindow>,
 ) -> Div {
-    div().w_full().flex().flex_wrap().gap_2().children(
-        images
-            .into_iter()
-            .enumerate()
-            .map(|(index, drawn)| drawn_image(spot, index, drawn, scale_factor, cx)),
-    )
+    div()
+        .w_full()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .children(images.into_iter().enumerate().map(|(index, drawn)| {
+            let regions = outlined.on(spot.block, &drawn.image.name).collect();
+            drawn_image(spot, index, drawn, regions, scale_factor, cx)
+        }))
 }
 
 fn drawn_image(
     spot: DocSpot,
     index: usize,
     drawn: DrawnImage<'_>,
+    regions: Vec<PixelRegion>,
     scale_factor: f32,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
+    let drawn_details = drawn.details;
     let AttachmentDetails::Image { width, height } = drawn.details;
     let theme = cx.theme();
     let placeholder = theme.muted;
@@ -111,7 +120,7 @@ fn drawn_image(
             let frame = frame.cursor_pointer().on_click(cx.listener(
                 move |queue_window, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    queue_window.open_lightbox(spot, opened.clone(), window, cx)
+                    queue_window.open_lightbox(spot.block, opened.clone(), window, cx)
                 },
             ));
             let drawn = img(ImageSource::Image(Arc::clone(image)))
@@ -126,6 +135,7 @@ fn drawn_image(
                 })
                 .with_fallback(move || unavailable(&fallback_alt, UNDECODABLE, placeholder, quiet));
             frame
+                .relative()
                 .child(
                     div()
                         .id("image-shown")
@@ -133,6 +143,11 @@ fn drawn_image(
                         .size_full()
                         .child(drawn),
                 )
+                .children(regions.into_iter().enumerate().map(|(index, region)| {
+                    region_outline(fractions_of(region, drawn_details), cx)
+                        .id(("image-region", index))
+                        .test_support()
+                }))
                 .into_any_element()
         }
     }

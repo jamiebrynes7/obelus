@@ -419,10 +419,15 @@ impl Store {
             return Err(StoreError::AlreadyDecided(id.clone()));
         }
         let subject = &indexed.metadata.filing.subject;
+        let attachments = &indexed.attachments;
         ruling
             .annotations
             .iter()
-            .try_for_each(|annotation| annotation.anchor.fit(subject))
+            .try_for_each(|annotation| {
+                annotation.anchor.fit(subject, |name| {
+                    attachments.get(name).map(|stored| stored.details)
+                })
+            })
             .map_err(|misfit| StoreError::MisfittingAnchor(id.clone(), misfit))?;
         let decision = Decision { ruling, decided_at };
         let record_json = DecisionRecord::from(&decision)

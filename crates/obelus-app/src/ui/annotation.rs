@@ -4,9 +4,12 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, ElementId, Entity, SharedString};
-use obelus_protocol::{Anchor, Annotation, ColumnRange, DiffLines, FileLines, FileSpan, LineRange};
+use obelus_protocol::{
+    Anchor, Annotation, ColumnRange, DiffLines, FileLines, FileSpan, ImageRegion, LineRange,
+    PixelRegion,
+};
 
-use crate::content::{Block, Cell, MarkdownDoc};
+use crate::content::{Block, Cell, DocImage, MarkdownDoc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineAnchor {
@@ -219,6 +222,30 @@ impl DocAnchor {
         })
     }
 
+    pub fn on_image_region(
+        block: usize,
+        image: &DocImage,
+        region: PixelRegion,
+        doc: &MarkdownDoc,
+        file: &Path,
+    ) -> Option<Self> {
+        let lines = commentable_lines(doc.blocks().get(block)?)?;
+        Some(Self {
+            spot: DocSpot::block(block),
+            span: FileSpan::narrowed_to_image_region(
+                FileLines {
+                    file: file.to_owned(),
+                    lines,
+                },
+                ImageRegion {
+                    image: image.name.to_string(),
+                    region,
+                },
+            ),
+            quote: image.source.to_string(),
+        })
+    }
+
     pub fn of_recorded(annotation: &Annotation, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
         let Anchor::File(recorded) = &annotation.anchor else {
             return None;
@@ -247,6 +274,10 @@ impl DocAnchor {
 
     pub fn spot(&self) -> DocSpot {
         self.spot
+    }
+
+    pub fn image_region(&self) -> Option<&ImageRegion> {
+        self.span.image_region()
     }
 
     fn annotated(&self, comment: String) -> Annotation {
@@ -334,20 +365,19 @@ impl DraftAnchor {
 
 pub fn recorded_location(annotation: &Annotation) -> SharedString {
     match &annotation.anchor {
-        Anchor::File(span) => match span.columns() {
-            None => format!(
+        Anchor::File(span) => {
+            let lines = format!(
                 "{} · {}",
                 span.lines().file.display(),
                 line_numbers(span.lines().lines)
-            ),
-            Some(columns) => format!(
-                "{} · {}, {}",
-                span.lines().file.display(),
-                line_numbers(span.lines().lines),
-                column_numbers(columns)
-            ),
+            );
+            match (span.columns(), span.image_region()) {
+                (Some(columns), _) => format!("{lines}, {}", column_numbers(columns)),
+                (None, Some(region)) => format!("{lines}, {}", image_region(region)),
+                (None, None) => lines,
+            }
+            .into()
         }
-        .into(),
         Anchor::Diff(lines) => diff_location(lines),
     }
 }
@@ -386,6 +416,11 @@ fn column_numbers(columns: ColumnRange) -> String {
         [first, last] if first == last => format!("column {first}"),
         [first, last] => format!("columns {first}–{last}"),
     }
+}
+
+fn image_region(region: &ImageRegion) -> String {
+    let [x, y, width, height] = <[u32; 4]>::from(region.region);
+    format!("{} {width}×{height} at ({x}, {y})", region.image)
 }
 
 fn without_final_line_ending(text: &str) -> &str {
@@ -911,6 +946,83 @@ mod tests {
         assert_eq!(
             recorded_location(&annotation),
             "/repo/doc.md · line 14, columns 10–12"
+        );
+    }
+
+    const IMAGES: &str = "# Shots\n\n![the queue](shots/queue.png)\n\n| Before | After |\n| --- | --- |\n| ![old](shots/old.png) | ![new][n] |\n\n[n]: shots/new.png\n";
+
+    fn region(region: [u32; 4]) -> PixelRegion {
+        PixelRegion::try_from(region).unwrap()
+    }
+
+    fn image_in(doc: &MarkdownDoc, spot: DocSpot) -> DocImage {
+        let block = &doc.blocks()[spot.block];
+        match spot.cell {
+            None => block.images[0].clone(),
+            Some(CellAt { row, position }) => block
+                .table
+                .as_ref()
+                .unwrap()
+                .cell(row, position)
+                .unwrap()
+                .images[0]
+                .clone(),
+        }
+    }
+
+    #[test]
+    fn a_region_of_an_image_anchors_the_lines_of_the_block_holding_it_and_quotes_the_image() {
+        let doc = MarkdownDoc::parse(IMAGES);
+        let file = Path::new("/repos/alpha/shots.md");
+        let on_region = |spot: DocSpot| {
+            let image = image_in(&doc, spot);
+            DocAnchor::on_image_region(spot.block, &image, region([40, 120, 300, 80]), &doc, file)
+                .unwrap()
+        };
+
+        let standalone = on_region(DocSpot::block(1));
+        let in_a_cell = on_region(DocSpot::cell(2, 1, 1));
+
+        let expected = |lines: [u32; 2], image: &str, quote: &str| Annotation {
+            anchor: Anchor::File(FileSpan::narrowed_to_image_region(
+                FileLines {
+                    file: file.to_owned(),
+                    lines: LineRange::try_from(lines).unwrap(),
+                },
+                ImageRegion {
+                    image: image.to_owned(),
+                    region: region([40, 120, 300, 80]),
+                },
+            )),
+            quote: quote.to_owned(),
+            comment: "why".to_owned(),
+        };
+        assert_eq!(
+            standalone.annotated("why".to_owned()),
+            expected([3, 3], "shots/queue.png", "![the queue](shots/queue.png)")
+        );
+        assert_eq!(standalone.spot(), DocSpot::block(1));
+        assert_eq!(
+            in_a_cell.annotated("why".to_owned()),
+            expected([5, 7], "shots/new.png", "![new][n]")
+        );
+        assert_eq!(in_a_cell.spot(), DocSpot::block(2));
+    }
+
+    #[test]
+    fn a_recorded_annotation_on_an_image_region_anchors_the_block_holding_the_image() {
+        let doc = MarkdownDoc::parse(IMAGES);
+        let file = Path::new("/repos/alpha/shots.md");
+        let image = image_in(&doc, DocSpot::block(1));
+        let anchor =
+            DocAnchor::on_image_region(1, &image, region([0, 0, 1, 1]), &doc, file).unwrap();
+
+        let recorded = anchor.annotated("why".to_owned());
+
+        assert_eq!(DocAnchor::of_recorded(&recorded, &doc, file), Some(anchor));
+        assert_eq!(
+            recorded_location(&recorded),
+            "/repos/alpha/shots.md · line 3, shots/queue.png 1×1 at (0, 0)"
         );
     }
 
