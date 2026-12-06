@@ -31,7 +31,7 @@ use loading::{
 use records::SessionRecord;
 use staging::{
     StagedDirectory, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
-    write_new_file_atomically,
+    write_new_file_atomically, write_staged_file,
 };
 
 const SESSIONS_DIR_NAME: &str = "sessions";
@@ -86,6 +86,63 @@ struct StagedSession {
     diff_stat: Option<DiffStat>,
     declared: BTreeMap<String, DeclaredAttachment>,
     attached: BTreeMap<String, StoredAttachment>,
+}
+
+pub struct PreparedAttachment<'a> {
+    id: SessionId,
+    name: String,
+    path: PathBuf,
+    stored: StoredAttachment,
+    data: &'a AttachmentData,
+}
+
+impl PreparedAttachment<'_> {
+    pub fn write(self) -> Result<WrittenAttachment, StoreError> {
+        match write_staged_file(&self.path, self.data.as_bytes()) {
+            Ok(()) => Ok(WrittenAttachment {
+                id: self.id,
+                name: self.name,
+                stored: self.stored,
+            }),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(
+                StoreError::Attachment(self.id, AttachmentError::AlreadyAttached(self.name)),
+            ),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+pub struct WrittenAttachment {
+    id: SessionId,
+    name: String,
+    stored: StoredAttachment,
+}
+
+pub struct CommittedAttachment {
+    id: SessionId,
+    kind: AttachmentKind,
+    session_dir: PathBuf,
+    path: PathBuf,
+}
+
+impl CommittedAttachment {
+    pub fn read(self) -> Result<(AttachmentKind, AttachmentData), StoreError> {
+        match fs::read(&self.path) {
+            Ok(bytes) => Ok((self.kind, AttachmentData::new(bytes))),
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && !self.session_dir.try_exists().unwrap_or(true) =>
+            {
+                Err(StoreError::UnknownSession(self.id))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
 }
 
 struct DeclaredAttachment {
@@ -284,15 +341,15 @@ impl Store {
         }
     }
 
-    pub fn attach(
-        &mut self,
+    pub fn prepare_attachment<'a>(
+        &self,
         id: &SessionId,
         name: String,
-        data: &AttachmentData,
-    ) -> Result<(), StoreError> {
+        data: &'a AttachmentData,
+    ) -> Result<PreparedAttachment<'a>, StoreError> {
         let staged = self
             .staged
-            .get_mut(id)
+            .get(id)
             .ok_or_else(|| StoreError::UnknownSession(id.clone()))?;
         let refuse = |error| StoreError::Attachment(id.clone(), error);
         let Some(&DeclaredAttachment { kind, file }) = staged.declared.get(&name) else {
@@ -307,12 +364,20 @@ impl Store {
                 return Err(refuse(AttachmentError::Unusable { kind, name, source }));
             }
         };
-        staged
-            .directory
-            .write_file(&attachment_file(file), data.as_bytes())?;
-        staged
-            .attached
-            .insert(name, StoredAttachment { details, file });
+        Ok(PreparedAttachment {
+            id: id.clone(),
+            name,
+            path: staged.directory.path_of(&attachment_file(file)),
+            stored: StoredAttachment { details, file },
+            data,
+        })
+    }
+
+    pub fn record_attachment(&mut self, written: WrittenAttachment) -> Result<(), StoreError> {
+        let Some(staged) = self.staged.get_mut(&written.id) else {
+            return Err(StoreError::UnknownSession(written.id));
+        };
+        staged.attached.insert(written.name, written.stored);
         Ok(())
     }
 
@@ -369,11 +434,11 @@ impl Store {
         }
     }
 
-    pub fn attachment(
+    pub fn committed_attachment(
         &self,
         id: &SessionId,
         name: &str,
-    ) -> Result<(AttachmentKind, AttachmentData), StoreError> {
+    ) -> Result<CommittedAttachment, StoreError> {
         let indexed = self.indexed(id)?;
         let Some(stored) = indexed.attachments.get(name) else {
             return Err(StoreError::Attachment(
@@ -381,8 +446,13 @@ impl Store {
                 AttachmentError::Unknown(name.to_owned()),
             ));
         };
-        let bytes = fs::read(self.session_dir(id).join(stored.relative_path()))?;
-        Ok((stored.details.kind(), AttachmentData::new(bytes)))
+        let session_dir = self.session_dir(id);
+        Ok(CommittedAttachment {
+            id: id.clone(),
+            kind: stored.details.kind(),
+            path: session_dir.join(stored.relative_path()),
+            session_dir,
+        })
     }
 
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
