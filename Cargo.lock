@@ -4788,10 +4788,14 @@ dependencies = [
 name = "obelusd"
 version = "0.1.0"
 dependencies = [
+ "block2 0.6.2",
  "getrandom 0.4.3",
  "jiff",
  "obelus-protocol",
  "obelusd",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "serde",
  "serde_json",
  "tempfile",

@@ -7,8 +7,12 @@ edition.workspace = true
 test-support = ["dep:tempfile"]
 
 [dependencies]
+block2.workspace = true
 getrandom.workspace = true
 jiff.workspace = true
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSBundle", "NSError"] }
+objc2-user-notifications.workspace = true
 obelus-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
