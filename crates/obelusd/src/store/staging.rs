@@ -36,13 +36,11 @@ impl StagedDirectory {
     }
 
     pub fn write_file(&self, name: &Path, contents: &[u8]) -> io::Result<()> {
-        let path = self.staging.join(name);
-        let mut handle = File::create_new(&path)?;
-        let written = handle.write_all(contents).and_then(|()| handle.sync_all());
-        if written.is_err() {
-            discard_staged_file(&path);
-        }
-        written
+        write_staged_file(&self.path_of(name), contents)
+    }
+
+    pub fn path_of(&self, name: &Path) -> PathBuf {
+        self.staging.join(name)
     }
 
     pub fn commit(self) -> io::Result<()> {
@@ -72,6 +70,15 @@ impl StagedDirectory {
         sync_parent_after_commit(&self.target);
         Ok(())
     }
+}
+
+pub fn write_staged_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut handle = File::create_new(path)?;
+    let written = handle.write_all(contents).and_then(|()| handle.sync_all());
+    if written.is_err() {
+        discard_staged_file(path);
+    }
+    written
 }
 
 pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<()> {

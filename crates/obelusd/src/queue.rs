@@ -42,7 +42,9 @@ impl Queue {
         name: String,
         data: &AttachmentData,
     ) -> Result<(), StoreError> {
-        self.lock().attach(id, name, data)
+        let prepared = self.lock().prepare_attachment(id, name, data)?;
+        let written = prepared.write()?;
+        self.lock().record_attachment(written)
     }
 
     pub fn commit(&self, id: &SessionId) -> Result<(), StoreError> {
@@ -65,7 +67,8 @@ impl Queue {
         id: &SessionId,
         name: &str,
     ) -> Result<(AttachmentKind, AttachmentData), StoreError> {
-        self.lock().attachment(id, name)
+        let committed = self.lock().committed_attachment(id, name)?;
+        committed.read()
     }
 
     fn announce_created(&self, session: SessionSummary) {
@@ -120,13 +123,20 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+    use std::sync::mpsc;
+
     use jiff::{SignedDuration, Timestamp};
     use obelus_protocol::Home;
-    use obelus_protocol::test_support::{annotate_decision, annotate_session};
+    use obelus_protocol::test_support::{annotate_decision, annotate_session, png_header};
+    use obelus_protocol::{AttachmentDeclaration, AttachmentDetails};
     use tokio::sync::broadcast::error::TryRecvError;
 
     use super::*;
     use crate::instance::Instance;
+    use crate::store::AttachmentError;
     use crate::test_support::TestClock;
 
     const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -138,7 +148,7 @@ mod tests {
         }
     }
 
-    fn queue_on(root: &std::path::Path, clock: Arc<TestClock>) -> Queue {
+    fn queue_on(root: &Path, clock: Arc<TestClock>) -> Queue {
         let store = Store::open(Arc::new(Instance::claim(&Home::new(root)).unwrap())).unwrap();
         Queue::new(store, clock)
     }
@@ -173,5 +183,130 @@ mod tests {
         let mut kept = vec![pending, recent];
         kept.sort();
         assert_eq!(listed, kept);
+    }
+
+    fn staged_with_a_declared_image(queue: &Queue) -> SessionId {
+        let mut session = annotate_session("Shots", "/repo");
+        session.attachments = vec![AttachmentDeclaration {
+            name: "queue.png".to_owned(),
+            kind: AttachmentKind::Image,
+        }];
+        let Created::Staged(id) = queue.create(session).unwrap() else {
+            panic!("a session declaring attachments is staged");
+        };
+        id
+    }
+
+    fn committed_with_an_image(queue: &Queue, image: &[u8]) -> SessionId {
+        let id = staged_with_a_declared_image(queue);
+        queue
+            .attach(
+                &id,
+                "queue.png".to_owned(),
+                &AttachmentData::new(image.to_vec()),
+            )
+            .unwrap();
+        queue.commit(&id).unwrap();
+        id
+    }
+
+    fn stored_image_of(queue: &Queue, id: &SessionId) -> PathBuf {
+        queue
+            .lock()
+            .committed_attachment(id, "queue.png")
+            .unwrap()
+            .path()
+            .to_owned()
+    }
+
+    fn fifo_at(path: &Path) {
+        fs::remove_file(path).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo failed: {made}");
+    }
+
+    fn opened_for_writing_once_read(fifo: &Path) -> fs::File {
+        let (opened_tx, opened_rx) = mpsc::channel();
+        let fifo = fifo.to_owned();
+        std::thread::spawn(move || opened_tx.send(fs::OpenOptions::new().write(true).open(fifo)));
+        opened_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the attachment was never opened for reading")
+            .unwrap()
+    }
+
+    #[test]
+    fn the_queue_answers_while_an_attachment_is_being_read() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let image = png_header(4, 3);
+        let id = committed_with_an_image(&queue, &image);
+        let stored = stored_image_of(&queue, &id);
+        fifo_at(&stored);
+
+        let (listed_tx, listed_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(|| queue.attachment(&id, "queue.png"));
+            let mut feed = opened_for_writing_once_read(&stored);
+            scope.spawn(|| listed_tx.send(queue.list().len()).unwrap());
+            let listed = listed_rx.recv_timeout(Duration::from_secs(5));
+            feed.write_all(&image).unwrap();
+            drop(feed);
+
+            assert_eq!(listed, Ok(1), "list waited behind the attachment read");
+            let (kind, data) = reading.join().unwrap().unwrap();
+            assert_eq!(kind, AttachmentKind::Image);
+            assert_eq!(data.as_bytes(), image.as_slice());
+            assert_eq!(
+                AttachmentDetails::inspect(kind, data.as_bytes()).unwrap(),
+                AttachmentDetails::Image {
+                    width: 4,
+                    height: 3
+                }
+            );
+        });
+    }
+
+    #[test]
+    fn an_attachment_whose_session_went_before_it_was_read_is_of_an_unknown_session() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let id = committed_with_an_image(&queue, &png_header(4, 3));
+        let committed = queue.lock().committed_attachment(&id, "queue.png").unwrap();
+        let session_dir = committed.path().parent().unwrap().parent().unwrap();
+        fs::remove_dir_all(session_dir).unwrap();
+
+        assert!(matches!(
+            committed.read(),
+            Err(StoreError::UnknownSession(gone)) if gone == id
+        ));
+    }
+
+    #[test]
+    fn the_second_of_two_racing_attaches_to_one_name_is_already_attached() {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue_on(root.path(), Arc::new(TestClock::new()));
+        let id = staged_with_a_declared_image(&queue);
+        let data = AttachmentData::new(png_header(4, 3));
+        let first = queue
+            .lock()
+            .prepare_attachment(&id, "queue.png".to_owned(), &data)
+            .unwrap();
+        let second = queue
+            .lock()
+            .prepare_attachment(&id, "queue.png".to_owned(), &data)
+            .unwrap();
+
+        let written = first.write().unwrap();
+
+        assert!(matches!(
+            second.write(),
+            Err(StoreError::Attachment(_, AttachmentError::AlreadyAttached(name))) if name == "queue.png"
+        ));
+        queue.lock().record_attachment(written).unwrap();
+        queue.commit(&id).unwrap();
     }
 }
