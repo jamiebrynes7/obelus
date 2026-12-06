@@ -20,7 +20,9 @@ use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
-use crate::ui::lightbox::{CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press, Release};
+use crate::ui::lightbox::{
+    CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press, Release, recorded_in,
+};
 use crate::ui::matches::{FindDirection, Findable};
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
@@ -277,27 +279,37 @@ impl QueueWindow {
         }
     }
 
-    pub fn hover_recorded_region_in_lightbox(
+    pub fn point_in_lightbox(&mut self, pointer: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        self.move_lightbox_pointer(cx, |lightbox| {
+            lightbox.point_at(pointer);
+            false
+        });
+    }
+
+    pub fn drag_in_lightbox(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.move_lightbox_pointer(cx, |lightbox| lightbox.drag_to(position));
+    }
+
+    fn move_lightbox_pointer(
         &mut self,
-        index: usize,
-        hovered: bool,
         cx: &mut Context<Self>,
+        moved: impl FnOnce(&mut Lightbox) -> bool,
     ) {
-        if self
-            .shown_lightbox_mut()
-            .is_some_and(|lightbox| lightbox.hover_recorded(index, hovered))
-        {
+        let shown = self.recorded_under_lightbox_pointer(cx);
+        let Some(lightbox) = self.shown_lightbox_mut() else {
+            return;
+        };
+        if moved(lightbox) || self.recorded_under_lightbox_pointer(cx) != shown {
             cx.notify();
         }
     }
 
-    pub fn drag_in_lightbox(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        if self
-            .shown_lightbox_mut()
-            .is_some_and(|lightbox| lightbox.drag_to(position))
-        {
-            cx.notify();
-        }
+    fn recorded_under_lightbox_pointer(&self, cx: &App) -> Option<usize> {
+        let doc = self.shown_doc()?;
+        let lightbox = doc.lightboxed()?;
+        let decidable = self.decidable_session(cx);
+        let decision = self.open_decision(decidable.as_ref(), cx);
+        lightbox.recorded_under_pointer(&recorded_in(decision.as_ref(), doc.annotated()))
     }
 
     pub fn release_in_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
