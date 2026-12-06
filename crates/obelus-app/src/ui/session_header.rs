@@ -10,14 +10,14 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
     Styled, TestSupportExt, div, prelude::*,
 };
-use obelus_protocol::{SessionSummary, Verdict};
+use obelus_protocol::{SessionSummary, Verdict, display_path};
 
 use crate::ui::QueueWindow;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Submission};
 use crate::ui::diff;
 use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
-use crate::ui::session_labels::{display_path, kind_label};
+use crate::ui::session_labels::kind_label;
 use crate::ui::title_bar::{CONTENT_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::{
     solid_verdict_button_divider, verdict_action, verdict_button_is_filled, verdict_button_variant,
