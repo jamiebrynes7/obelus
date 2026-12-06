@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{AnnotatedDoc, BlockKind, CellAlignment, DocImage, MarkdownDoc, Table};
+use crate::content::{BlockKind, CellAlignment, DocImage, MarkdownDoc, Table};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocSpot, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
@@ -16,7 +16,7 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::drawn_image_row;
-use crate::ui::image_regions::OutlinedRegions;
+use crate::ui::image_regions::{OutlinedRegions, RecordedRegion, recorded_regions};
 use crate::ui::navigator::NavigatorColumn;
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::shown_doc::{ShownDoc, SpotContent};
@@ -92,6 +92,12 @@ pub fn annotate_view(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let doc = &shown.annotated().doc;
+    let recorded = match decision {
+        Some(OpenDecision::Decided(decision)) => {
+            recorded_regions(shown.annotated(), &decision.ruling.annotations)
+        }
+        Some(OpenDecision::Drafting(_)) | None => Vec::new(),
+    };
     let (comments, commentable, commenting, outlined) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
@@ -112,13 +118,9 @@ pub fn annotate_view(
             )
         }
         Some(OpenDecision::Decided(decision)) => {
-            let cards = recorded_cards(shown.annotated(), &decision.ruling.annotations, cx);
-            (
-                CommentsByBlock::of(doc, cards),
-                false,
-                Vec::new(),
-                OutlinedRegions::default(),
-            )
+            let cards = recorded_cards(shown, &decision.ruling.annotations, cx);
+            let outlined = OutlinedRegions::of(recorded.iter().map(RecordedRegion::outlined));
+            (CommentsByBlock::of(doc, cards), false, Vec::new(), outlined)
         }
         None => (
             CommentsByBlock::of(doc, []),
@@ -319,16 +321,24 @@ struct BlockView {
 }
 
 fn recorded_cards(
-    annotated: &AnnotatedDoc,
+    shown: &ShownDoc,
     recorded: &[Annotation],
     cx: &App,
 ) -> Vec<(Option<usize>, AnyElement)> {
+    let annotated = shown.annotated();
+    let lightboxed = shown.lightboxed();
     recorded
         .iter()
         .enumerate()
-        .map(|(index, annotation)| {
-            let block = DocAnchor::of_recorded(annotation, &annotated.doc, &annotated.path)
-                .map(|anchor| anchor.block());
+        .filter_map(|(index, annotation)| {
+            let anchor = DocAnchor::of_recorded(annotation, &annotated.doc, &annotated.path);
+            let shown_in_lightbox = anchor.as_ref().is_some_and(|anchor| {
+                lightboxed.is_some_and(|lightbox| lightbox.region_of(anchor).is_some())
+            });
+            if shown_in_lightbox {
+                return None;
+            }
+            let block = anchor.map(|anchor| anchor.block());
             let location = block.is_none().then(|| recorded_location(annotation));
             let card = recorded_annotation(
                 ("recorded-annotation", index),
@@ -336,7 +346,7 @@ fn recorded_cards(
                 &annotation.comment,
                 cx,
             );
-            (block, card)
+            Some((block, card))
         })
         .collect()
 }

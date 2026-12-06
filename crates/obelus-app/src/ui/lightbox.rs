@@ -14,13 +14,16 @@ use gpui_kit::{
 };
 use obelus_protocol::{AttachmentDetails, PixelRegion};
 
-use crate::content::DocImage;
+use crate::content::{AnnotatedDoc, DocImage};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::content::OpenDecision;
-use crate::ui::image_regions::{fractions_of, pixel_region_of, region_on, region_outline};
+use crate::ui::image_regions::{
+    RecordedRegion, fractions_of, pixel_region_of, recorded_regions, region_on, region_outline,
+};
 use crate::ui::image_zoom::ZoomedView;
+use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
 actions!(lightbox, [CloseLightbox, LeaveRegionComment]);
@@ -107,6 +110,7 @@ pub struct Lightbox {
     measured_card_heights: Rc<RefCell<HashMap<ElementId, Pixels>>>,
     panning_from: Option<Point<Pixels>>,
     drawing: Option<RegionDrag>,
+    hovered_recorded: Vec<usize>,
 }
 
 impl Lightbox {
@@ -134,6 +138,7 @@ impl Lightbox {
             measured_card_heights: Rc::default(),
             panning_from: None,
             drawing: None,
+            hovered_recorded: Vec::new(),
         })
     }
 
@@ -165,6 +170,19 @@ impl Lightbox {
 
     pub fn returns_focus_to(&self) -> Option<&FocusHandle> {
         self.returns_focus_to.as_ref()
+    }
+
+    pub fn hover_recorded(&mut self, index: usize, hovered: bool) -> bool {
+        let shown = self.shown_recorded();
+        self.hovered_recorded.retain(|entered| *entered != index);
+        if hovered {
+            self.hovered_recorded.push(index);
+        }
+        self.shown_recorded() != shown
+    }
+
+    fn shown_recorded(&self) -> Option<usize> {
+        self.hovered_recorded.last().copied()
     }
 
     pub fn choose(&mut self, tool: LightboxTool) {
@@ -294,46 +312,76 @@ fn image_fraction_at(image: Bounds<Pixels>, position: Point<Pixels>) -> Point<f3
     point(at.x.clamp(0., 1.), at.y.clamp(0., 1.))
 }
 
-struct DraftedRegion<'a> {
-    annotation: &'a AnnotationDraft,
+enum RegionComment<'a> {
+    Drafted(&'a AnnotationDraft),
+    Recorded(RecordedRegion<'a>),
+}
+
+struct ShownRegion<'a> {
+    comment: RegionComment<'a>,
     region: PixelRegion,
 }
 
-fn drafted_regions<'a>(
+fn shown_regions<'a>(
     lightbox: &Lightbox,
     decision: Option<&OpenDecision<'a>>,
-) -> Vec<DraftedRegion<'a>> {
-    let Some(OpenDecision::Drafting(draft)) = decision else {
-        return Vec::new();
-    };
-    draft
-        .annotations()
-        .iter()
-        .filter_map(|annotation| {
-            let region = lightbox.region_of(annotation.anchor.on_doc()?)?;
-            Some(DraftedRegion { annotation, region })
-        })
-        .collect()
+    annotated: &AnnotatedDoc,
+) -> Vec<ShownRegion<'a>> {
+    match decision {
+        Some(OpenDecision::Drafting(draft)) => draft
+            .annotations()
+            .iter()
+            .filter_map(|annotation| {
+                Some(ShownRegion {
+                    comment: RegionComment::Drafted(annotation),
+                    region: lightbox.region_of(annotation.anchor.on_doc()?)?,
+                })
+            })
+            .collect(),
+        Some(OpenDecision::Decided(decision)) => {
+            recorded_regions(annotated, &decision.ruling.annotations)
+                .into_iter()
+                .filter_map(|recorded| {
+                    Some(ShownRegion {
+                        region: lightbox.region_of(&recorded.anchor)?,
+                        comment: RegionComment::Recorded(recorded),
+                    })
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    }
 }
 
 pub fn lightbox(
     lightbox: &Lightbox,
     decision: Option<&OpenDecision>,
+    annotated: &AnnotatedDoc,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let theme = cx.theme();
     let alt = SharedString::from(lightbox.image.alt.clone());
     let stage_bounds = Rc::clone(&lightbox.stage);
-    let regions = drafted_regions(lightbox, decision);
+    let regions = shown_regions(lightbox, decision, annotated);
     let editable = matches!(decision, Some(OpenDecision::Drafting(draft)) if draft.is_editable());
     let outlines = regions
         .iter()
         .enumerate()
-        .map(|(index, drafted)| {
-            region_outline(lightbox.fractions_of(drafted.region), cx)
-                .id(("image-region", index))
-                .test_support()
-                .into_any_element()
+        .map(|(position, shown)| {
+            let outline = region_outline(lightbox.fractions_of(shown.region), cx)
+                .id(("image-region", position))
+                .test_support();
+            match &shown.comment {
+                RegionComment::Drafted(_) => outline.into_any_element(),
+                RegionComment::Recorded(recorded) => {
+                    let index = recorded.index;
+                    outline
+                        .on_hover(cx.listener(move |queue_window, hovered: &bool, _, cx| {
+                            queue_window.hover_recorded_region_in_lightbox(index, *hovered, cx)
+                        }))
+                        .into_any_element()
+                }
+            }
         })
         .chain(lightbox.drawing_fractions().map(|drawing| {
             region_outline(drawing, cx)
@@ -360,68 +408,35 @@ pub fn lightbox(
         let image_bounds = lightbox.image_bounds(stage);
         regions
             .iter()
-            .filter_map(|drafted| {
-                let id = drafted.annotation.id.clone();
-                let region = within(image_bounds, lightbox.fractions_of(drafted.region));
-                let height = lightbox
-                    .measured_card_heights
-                    .borrow()
-                    .get(&id)
-                    .copied()
-                    .unwrap_or(REGION_CARD_UNMEASURED_HEIGHT);
-                let off_stage = if drafted.annotation.is_saved() {
-                    OffStage::Hide
-                } else {
-                    OffStage::KeepOnStage
+            .filter_map(|shown| {
+                let region = within(image_bounds, lightbox.fractions_of(shown.region));
+                let card = match &shown.comment {
+                    RegionComment::Drafted(annotation) => RegionCard {
+                        id: annotation.id.clone(),
+                        off_stage: if annotation.is_saved() {
+                            OffStage::Hide
+                        } else {
+                            OffStage::KeepOnStage
+                        },
+                        content: AnnotationCard::of(annotation, None, cx).render(editable, cx),
+                    },
+                    RegionComment::Recorded(recorded) => {
+                        if lightbox.shown_recorded() != Some(recorded.index) {
+                            return None;
+                        }
+                        RegionCard {
+                            id: ("recorded-region", recorded.index).into(),
+                            off_stage: OffStage::Hide,
+                            content: recorded_annotation(
+                                ("recorded-annotation", recorded.index),
+                                None,
+                                recorded.comment,
+                                cx,
+                            ),
+                        }
+                    }
                 };
-                let at = card_origin(region, stage, height, off_stage)?;
-                let measured_card_heights = Rc::clone(&lightbox.measured_card_heights);
-                let measured = id.clone();
-                Some(
-                    div()
-                        .id(id)
-                        .test_support()
-                        .key_context(REGION_CARD_CONTEXT)
-                        .on_action(cx.listener(
-                            |queue_window, _: &LeaveRegionComment, window, cx| {
-                                queue_window.focus_window(window, cx)
-                            },
-                        ))
-                        .absolute()
-                        .left(at.x - stage.origin.x)
-                        .top(at.y - stage.origin.y)
-                        .w(REGION_CARD_WIDTH)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .rounded_md()
-                                .bg(theme.background)
-                                .shadow_md()
-                                .when(off_stage == OffStage::KeepOnStage, |unsaved| {
-                                    unsaved.p_3().border_1().border_color(theme.info)
-                                })
-                                .child(
-                                    AnnotationCard::of(drafted.annotation, None, cx)
-                                        .render(editable, cx),
-                                ),
-                        )
-                        .child(
-                            canvas(
-                                move |bounds, window, _| {
-                                    let height = bounds.size.height;
-                                    if measured_card_heights.borrow_mut().insert(measured, height)
-                                        != Some(height)
-                                    {
-                                        window.refresh();
-                                    }
-                                },
-                                |_, _, _, _| {},
-                            )
-                            .absolute()
-                            .size_full(),
-                        )
-                        .into_any_element(),
-                )
+                region_card(lightbox, card, region, stage, cx)
             })
             .collect::<Vec<_>>()
     });
@@ -494,6 +509,78 @@ pub fn lightbox(
         .child(top_bar(lightbox, alt, cx))
         .child(viewport)
         .into_any_element()
+}
+
+struct RegionCard {
+    id: ElementId,
+    off_stage: OffStage,
+    content: AnyElement,
+}
+
+fn region_card(
+    lightbox: &Lightbox,
+    card: RegionCard,
+    region: Bounds<Pixels>,
+    stage: Bounds<Pixels>,
+    cx: &Context<QueueWindow>,
+) -> Option<AnyElement> {
+    let theme = cx.theme();
+    let RegionCard {
+        id,
+        off_stage,
+        content,
+    } = card;
+    let height = lightbox
+        .measured_card_heights
+        .borrow()
+        .get(&id)
+        .copied()
+        .unwrap_or(REGION_CARD_UNMEASURED_HEIGHT);
+    let at = card_origin(region, stage, height, off_stage)?;
+    let measured_card_heights = Rc::clone(&lightbox.measured_card_heights);
+    let measured = id.clone();
+    Some(
+        div()
+            .id(id)
+            .test_support()
+            .key_context(REGION_CARD_CONTEXT)
+            .on_action(
+                cx.listener(|queue_window, _: &LeaveRegionComment, window, cx| {
+                    queue_window.focus_window(window, cx)
+                }),
+            )
+            .absolute()
+            .left(at.x - stage.origin.x)
+            .top(at.y - stage.origin.y)
+            .w(REGION_CARD_WIDTH)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .rounded_md()
+                    .bg(theme.background)
+                    .shadow_md()
+                    .when(off_stage == OffStage::KeepOnStage, |unsaved| {
+                        unsaved.p_3().border_1().border_color(theme.info)
+                    })
+                    .child(content),
+            )
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let height = bounds.size.height;
+                        if measured_card_heights.borrow_mut().insert(measured, height)
+                            != Some(height)
+                        {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .into_any_element(),
+    )
 }
 
 fn within(image: Bounds<Pixels>, fractions: Bounds<f32>) -> Bounds<Pixels> {
@@ -672,6 +759,28 @@ mod tests {
         );
         lightbox.choose(LightboxTool::Region);
         assert_eq!(lightbox.tool, LightboxTool::Pan);
+    }
+
+    #[test]
+    fn hovering_a_recorded_region_shows_it_until_the_pointer_leaves_that_region() {
+        let mut lightbox = filling_the_stage();
+
+        assert!(lightbox.hover_recorded(2, true));
+        assert_eq!(lightbox.shown_recorded(), Some(2));
+        assert!(lightbox.hover_recorded(2, false));
+        assert_eq!(lightbox.shown_recorded(), None);
+        assert!(!lightbox.hover_recorded(2, false));
+    }
+
+    #[test]
+    fn leaving_a_region_inside_another_shows_the_outer_ones_comment_again() {
+        let mut lightbox = filling_the_stage();
+
+        lightbox.hover_recorded(2, true);
+        assert!(lightbox.hover_recorded(4, true));
+        assert_eq!(lightbox.shown_recorded(), Some(4));
+        assert!(lightbox.hover_recorded(4, false));
+        assert_eq!(lightbox.shown_recorded(), Some(2));
     }
 
     #[test]

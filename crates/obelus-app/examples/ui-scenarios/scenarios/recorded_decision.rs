@@ -2,10 +2,14 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role};
 use obelus_app::test_support::listed_titles;
 use obelus_protocol::test_support::{annotate_filing, file_lines, review_filing};
-use obelus_protocol::{Anchor, Annotation, DiffLines, NewSession, Ruling, SessionId, Verdict};
+use obelus_protocol::{
+    Anchor, Annotation, DiffLines, FileSpan, ImageRegion, NewSession, PixelRegion, Ruling,
+    SessionId, Verdict,
+};
 
 use crate::harness::Harness;
 use crate::scenarios::Scenario;
+use crate::scenarios::drawn_image::{DOC_WITH_A_SCREENSHOT, QUEUE_MOCK, wait_for_shown_images};
 
 const SOCKET_PATCH: &str = include_str!("../../../tests/fixtures/socket.patch");
 const WIDE_CONTEXT_PATCH: &str = include_str!("../../../tests/fixtures/wide-context.patch");
@@ -31,6 +35,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "decided-annotate-session",
         run: decided_annotate_session,
+    },
+    Scenario {
+        name: "decided-annotate-session-with-image-regions",
+        run: decided_annotate_session_with_image_regions,
+    },
+    Scenario {
+        name: "decided-lightbox-hovering-an-image-region",
+        run: decided_lightbox_hovering_an_image_region,
     },
 ];
 
@@ -180,6 +192,76 @@ pub fn decided_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     harness.wait_until("the doc is shown with its decision", |window, _| {
         window.try_find("recorded-decision").is_some()
             && window.find_all_by_role(Role::Note).len() == 1
+    })
+}
+
+fn image_region_annotation(region: [u32; 4], comment: &str) -> Annotation {
+    annotation(
+        Anchor::File(FileSpan::narrowed_to_image_region(
+            file_lines("/repos/alpha/doc.md", 5, 5),
+            ImageRegion {
+                image: "shots/queue.png".to_owned(),
+                region: PixelRegion::try_from(region).expect("a region with area"),
+            },
+        )),
+        comment,
+    )
+}
+
+fn open_decided_doc_with_image_regions(harness: &mut Harness) -> anyhow::Result<()> {
+    let id = harness.file_doc_with_images(
+        annotate_filing("Redesign the queue", "/repos/alpha"),
+        DOC_WITH_A_SCREENSHOT,
+        &[("shots/queue.png", QUEUE_MOCK)],
+    )?;
+    harness.decide(
+        &id,
+        Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: None,
+            annotations: vec![
+                image_region_annotation(
+                    [20, 60, 340, 330],
+                    "Collapse the repository groups without pending sessions.",
+                ),
+                image_region_annotation(
+                    [480, 80, 600, 60],
+                    "The highlight reads as a progress bar; use a row tint.",
+                ),
+            ],
+        },
+    )?;
+    open_from_done(harness, &id)?;
+    wait_for_shown_images(harness)?;
+    harness.wait_until("the doc is shown with its decision", |window, _| {
+        window.try_find("recorded-decision").is_some()
+            && window.find_all_by_role(Role::Note).len() == 2
+    })
+}
+
+fn decided_annotate_session_with_image_regions(harness: &mut Harness) -> anyhow::Result<()> {
+    open_decided_doc_with_image_regions(harness)?;
+    harness.wait_until("the image's regions are outlined", |window, _| {
+        window.find_all(("image-region", 1usize)).len() == 1
+    })
+}
+
+fn decided_lightbox_hovering_an_image_region(harness: &mut Harness) -> anyhow::Result<()> {
+    open_decided_doc_with_image_regions(harness)?;
+    harness.update_window(|window, cx| window.click(("drawn-image", 0usize), cx))?;
+    harness.wait_until("the lightbox shows the image", |window, _| {
+        window.try_find("lightbox-zoomed").is_some()
+    })?;
+    harness.update_window(|window, cx| {
+        window
+            .within("lightbox")
+            .hover(("image-region", 0usize), cx)
+    })?;
+    harness.wait_until("the hovered region's comment is shown", |window, _| {
+        window
+            .within("lightbox")
+            .try_find(("recorded-annotation", 0usize))
+            .is_some()
     })
 }
 

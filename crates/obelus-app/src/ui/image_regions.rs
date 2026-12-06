@@ -1,6 +1,9 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{App, Bounds, Div, Point, Styled, div, point, relative, size};
-use obelus_protocol::{AttachmentDetails, ImageRegion, PixelRegion};
+use obelus_protocol::{Annotation, AttachmentDetails, ImageRegion, PixelRegion};
+
+use crate::content::AnnotatedDoc;
+use crate::ui::annotation::DocAnchor;
 
 #[derive(Debug, Default)]
 pub struct OutlinedRegions<'a> {
@@ -23,6 +26,43 @@ impl<'a> OutlinedRegions<'a> {
             .iter()
             .filter_map(move |(holding, region)| region_on(*holding, region, block, image))
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedRegion<'a> {
+    pub index: usize,
+    pub anchor: DocAnchor,
+    pub comment: &'a str,
+}
+
+impl RecordedRegion<'_> {
+    pub fn outlined(&self) -> (usize, &ImageRegion) {
+        (
+            self.anchor.block(),
+            self.anchor
+                .image_region()
+                .expect("a recorded region is anchored on an image region"),
+        )
+    }
+}
+
+pub fn recorded_regions<'a>(
+    annotated: &AnnotatedDoc,
+    recorded: &'a [Annotation],
+) -> Vec<RecordedRegion<'a>> {
+    recorded
+        .iter()
+        .enumerate()
+        .filter_map(|(index, annotation)| {
+            let anchor = DocAnchor::of_recorded(annotation, &annotated.doc, &annotated.path)?;
+            anchor.image_region()?;
+            Some(RecordedRegion {
+                index,
+                anchor,
+                comment: &annotation.comment,
+            })
+        })
+        .collect()
 }
 
 pub fn region_on(
@@ -78,7 +118,56 @@ pub fn region_outline(fractions: Bounds<f32>, cx: &App) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    use obelus_protocol::test_support::file_lines;
+    use obelus_protocol::{Anchor, FileSpan};
+
     use super::*;
+    use crate::content::MarkdownDoc;
+
+    fn recorded(anchor: Anchor, comment: &str) -> Annotation {
+        Annotation {
+            anchor,
+            quote: String::new(),
+            comment: comment.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_decisions_image_regions_are_found_on_the_blocks_holding_their_images() {
+        let annotated = AnnotatedDoc {
+            path: PathBuf::from("/repos/alpha/doc.md"),
+            doc: MarkdownDoc::parse("# Queue\n\n![the queue](queue.png)\n\nShip it.\n"),
+            attachments: HashMap::new(),
+        };
+        let sidebar = image_region("queue.png", [0, 0, 10, 10]);
+        let on_region = |lines: (u32, u32), region: &ImageRegion| {
+            Anchor::File(FileSpan::narrowed_to_image_region(
+                file_lines("/repos/alpha/doc.md", lines.0, lines.1),
+                region.clone(),
+            ))
+        };
+        let decision = [
+            recorded(
+                Anchor::File(file_lines("/repos/alpha/doc.md", 5, 5).into()),
+                "a line",
+            ),
+            recorded(on_region((3, 3), &sidebar), "the sidebar"),
+            recorded(on_region((4, 4), &sidebar), "matches no block"),
+        ];
+
+        let found = recorded_regions(&annotated, &decision);
+
+        assert_eq!(
+            found
+                .iter()
+                .map(|region| (region.index, region.outlined(), region.comment))
+                .collect::<Vec<_>>(),
+            [(1, (1, &sidebar), "the sidebar")]
+        );
+    }
 
     fn image_region(image: &str, region: [u32; 4]) -> ImageRegion {
         ImageRegion {
