@@ -5,6 +5,7 @@ mod home;
 mod image_references;
 mod image_region;
 mod messages;
+mod path_display;
 mod session;
 #[cfg(feature = "test-support")]
 pub mod test_support;
@@ -25,6 +26,7 @@ pub use messages::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
     Response, VersionMismatch,
 };
+pub use path_display::display_path;
 pub use session::{
     Filing, InvalidSessionId, InvalidTitle, NewSession, Session, SessionId, SessionMetadata,
     SessionSummary, Subject, Title,
