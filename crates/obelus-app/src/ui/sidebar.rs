@@ -10,7 +10,7 @@ use gpui_kit::{
     prelude::*, px,
 };
 use jiff::Timestamp;
-use obelus_protocol::{SessionId, SessionSummary};
+use obelus_protocol::{SessionId, SessionSummary, display_path, group_name};
 
 use crate::daemon::Connection;
 use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
@@ -60,10 +60,16 @@ pub enum SidebarView {
     Done,
 }
 
+#[derive(Clone, Copy)]
+pub struct SidebarSessions<'a> {
+    pub queue: &'a SessionQueue,
+    pub open_id: Option<&'a SessionId>,
+}
+
 pub fn sidebar(
     connection: &Connection,
-    queue: &SessionQueue,
-    open_id: Option<&SessionId>,
+    sessions: SidebarSessions<'_>,
+    user_home: Option<&Path>,
     view: SidebarView,
     width: SidebarWidth,
     traffic_lights: TrafficLights,
@@ -97,12 +103,12 @@ pub fn sidebar(
         (Connection::Connected, SidebarView::Pending) => frame
             .child(scrolling(
                 "pending-scroll",
-                pending_sessions(queue, open_id, cx),
+                pending_sessions(sessions, user_home, cx),
             ))
-            .children(show_done(queue, cx)),
+            .children(show_done(sessions.queue, cx)),
         (Connection::Connected, SidebarView::Done) => frame
             .child(done_header(cx))
-            .child(scrolling("done-scroll", done_sessions(queue, open_id, cx))),
+            .child(scrolling("done-scroll", done_sessions(sessions, cx))),
     };
     framed.child(
         resize_handle("sidebar-edge", Axis::Horizontal)
@@ -136,10 +142,11 @@ fn scrolling(id: &'static str, contents: AnyElement) -> impl IntoElement {
 }
 
 fn pending_sessions(
-    queue: &SessionQueue,
-    open_id: Option<&SessionId>,
+    sessions: SidebarSessions<'_>,
+    user_home: Option<&Path>,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
+    let SidebarSessions { queue, open_id } = sessions;
     if !queue.has_pending() {
         return notice::notice("empty-queue", "No sessions waiting", cx);
     }
@@ -153,7 +160,7 @@ fn pending_sessions(
             queue
                 .pending_groups()
                 .into_iter()
-                .map(|group| session_group(&group, open_id, now, cx)),
+                .map(|group| session_group(&group, open_id, user_home, now, cx)),
         )
         .into_any_element()
 }
@@ -161,15 +168,18 @@ fn pending_sessions(
 fn session_group(
     group: &SessionGroup<'_>,
     open_id: Option<&SessionId>,
+    user_home: Option<&Path>,
     now: Timestamp,
     cx: &Context<QueueWindow>,
 ) -> impl IntoElement + use<> {
-    let path = SharedString::from(group.group.display().to_string());
     div()
-        .id(SharedString::from(format!("{GROUP_ID_PREFIX}{path}")))
+        .id(SharedString::from(format!(
+            "{GROUP_ID_PREFIX}{}",
+            group.group.display()
+        )))
         .role(Role::List)
         .test_support()
-        .aria_label(path.clone())
+        .aria_label(display_path(group.group, user_home))
         .flex()
         .flex_col()
         .gap_1()
@@ -261,11 +271,8 @@ fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
         )
 }
 
-fn done_sessions(
-    queue: &SessionQueue,
-    open_id: Option<&SessionId>,
-    cx: &Context<QueueWindow>,
-) -> AnyElement {
+fn done_sessions(sessions: SidebarSessions<'_>, cx: &Context<QueueWindow>) -> AnyElement {
+    let SidebarSessions { queue, open_id } = sessions;
     let decided = queue.decided_newest_first();
     if decided.is_empty() {
         return notice::notice("nothing-done", "No decided sessions", cx);
@@ -366,15 +373,6 @@ fn session_row(
                 .children(beside_title),
         )
         .child(detail)
-}
-
-fn group_name(group: &Path) -> SharedString {
-    group
-        .file_name()
-        .unwrap_or(group.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-        .into()
 }
 
 #[cfg(test)]

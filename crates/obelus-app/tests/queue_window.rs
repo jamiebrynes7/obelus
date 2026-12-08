@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,10 +26,18 @@ fn file(daemon: &TestDaemon, group: &str, title: &str) {
 }
 
 fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
+    start_app_for_user(home, None, cx)
+}
+
+fn start_app_for_user(
+    home: Home,
+    user_home: Option<PathBuf>,
+    cx: &mut TestAppContext,
+) -> AnyWindowHandle {
     cx.executor().allow_parking();
     let config = Config {
         home,
-        user_home: None,
+        user_home,
         reconnect_interval: RECONNECT_INTERVAL,
         appearance: Appearance::Fixed(ThemeMode::Light),
     };
@@ -97,6 +106,18 @@ fn lists_pending_sessions_by_group_newest_first_and_adds_new_ones_live(cx: &mut 
                 group("/repos/beta", &["Beta second", "Beta first"]),
                 group("/repos/alpha", &["Alpha second", "Alpha first"]),
             ]
+    });
+}
+
+#[gpui_kit::test]
+fn a_group_under_the_user_home_is_labelled_from_the_tilde(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, "/Users/jo/repos/alpha", "Plan");
+
+    let window = start_app_for_user(daemon.home(), Some("/Users/jo".into()), cx);
+
+    wait_until(cx, window, "the group is listed", |window, _| {
+        listed_pending_groups(window) == [group("~/repos/alpha", &["Plan"])]
     });
 }
 

@@ -14,9 +14,28 @@ pub fn display_path(path: &Path, user_home: Option<&Path>) -> String {
     }
 }
 
+pub fn group_name(group: &Path) -> String {
+    group
+        .file_name()
+        .unwrap_or(group.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_is_named_by_its_last_component() {
+        for (group, expected) in [
+            ("/Users/jo/repos/alpha", "alpha"),
+            ("/repos/alpha/", "alpha"),
+            ("/", "/"),
+        ] {
+            assert_eq!(group_name(Path::new(group)), expected, "{group}");
+        }
+    }
 
     #[test]
     fn a_path_under_home_reads_from_the_tilde() {

@@ -30,7 +30,7 @@ use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
-use crate::ui::sidebar::{SidebarView, SidebarWidth};
+use crate::ui::sidebar::{SidebarSessions, SidebarView, SidebarWidth};
 use crate::ui::title_bar::{TitleBarPress, TitleBarRows};
 use crate::ui::{content, sidebar};
 
@@ -960,8 +960,11 @@ impl Render for QueueWindow {
         let sidebar = (!sidebar_hidden).then(|| {
             sidebar::sidebar(
                 self.link.read(cx).connection(),
-                self.queue.read(cx),
-                self.open_session.open_id(),
+                SidebarSessions {
+                    queue: self.queue.read(cx),
+                    open_id: self.open_session.open_id(),
+                },
+                self.user_home.as_deref(),
                 self.sidebar_view,
                 self.sidebar_width,
                 title_bar_rows.sidebar,
