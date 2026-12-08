@@ -14,6 +14,7 @@ use obelus_protocol::{
 use obelusd::test_support::TestDaemon;
 
 const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
+const LONG_FILE_PATCH: &str = include_str!("fixtures/long-file.patch");
 const WIDE_CONTEXT_PATCH: &str = include_str!("fixtures/wide-context.patch");
 const PLAN: &str = "# Plan\n\nShip the queue first.\n\n- then the diff\n";
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -335,14 +336,11 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_decided_diff_taller_than_its_viewport_opens_at_its_first_file_header(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    let added_lines: String = (1..=80).map(|line| format!("+line {line}\n")).collect();
     let decided = file(
         &daemon,
         NewSession {
             filing: review_filing("Long file", "/repos/beta"),
-            snapshot: format!(
-                "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}"
-            ),
+            snapshot: LONG_FILE_PATCH.to_owned(),
             description: None,
             attachments: Vec::new(),
         },
