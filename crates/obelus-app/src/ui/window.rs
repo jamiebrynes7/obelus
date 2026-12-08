@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use gpui_kit::base::TextSelection;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
 use gpui_kit::{
@@ -19,7 +20,7 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
-use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar};
+use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar, query_from_selection};
 use crate::ui::lightbox::{
     CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press, Release, recorded_in,
 };
@@ -671,12 +672,17 @@ impl QueueWindow {
         if self.open_session.open_id().is_none() {
             return;
         }
+        let selected_text = TextSelection::selected_text(window, cx);
+        let prefill = query_from_selection(&selected_text);
+        if prefill.is_some() {
+            TextSelection::clear(window, cx);
+        }
         self.dismiss_lightbox(window, cx);
         let bar = match &mut self.find_bar {
             Some(bar) => bar,
             None => self.find_bar.insert(FindBar::new(window, cx)),
         };
-        bar.open(window, cx);
+        bar.open(prefill, window, cx);
         self.find_again(cx);
     }
 

@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use crate::ui::QueueWindow;
 use crate::ui::find_query::{FindQuery, MatchCase};
+use crate::ui::line_ending::without_final_line_ending;
 use crate::ui::matches::{FindDirection, MatchCount};
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
@@ -64,9 +65,12 @@ impl FindBar {
         self.is_open
     }
 
-    pub fn open(&mut self, window: &mut Window, cx: &mut App) {
+    pub fn open(&mut self, prefill: Option<&str>, window: &mut Window, cx: &mut App) {
         self.is_open = true;
         self.input.update(cx, |input, cx| {
+            if let Some(prefill) = prefill {
+                input.replace_all(prefill.to_owned(), window, cx);
+            }
             input.focus(window, cx);
             input.select_all(window, cx);
         });
@@ -90,6 +94,12 @@ impl FindBar {
     pub fn query(&self, cx: &App) -> FindQuery {
         FindQuery::new(&self.input.read(cx).value(), self.case)
     }
+}
+
+pub fn query_from_selection(selected_text: &str) -> Option<&str> {
+    let line = without_final_line_ending(selected_text);
+    let is_one_line = !line.contains(['\n', '\r']);
+    (is_one_line && !line.trim().is_empty()).then_some(line)
 }
 
 pub fn find_bar(
@@ -173,4 +183,32 @@ fn find_bar_button(id: &'static str, icon: IconName, action: &'static str) -> Bu
         .icon(Icon::new(icon))
         .tooltip(action)
         .accessibility_label(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::query_from_selection;
+
+    #[test]
+    fn a_selection_within_a_line_is_the_query_as_selected() {
+        assert_eq!(query_from_selection(" fn main"), Some(" fn main"));
+    }
+
+    #[test]
+    fn a_whole_selected_line_is_the_query_without_its_line_ending() {
+        assert_eq!(query_from_selection("new\n"), Some("new"));
+        assert_eq!(query_from_selection("new\r\n"), Some("new"));
+    }
+
+    #[test]
+    fn a_selection_across_lines_is_no_query() {
+        assert_eq!(query_from_selection("old\nnew"), None);
+        assert_eq!(query_from_selection("old\nnew\n"), None);
+    }
+
+    #[test]
+    fn a_blank_selection_is_no_query() {
+        assert_eq!(query_from_selection(""), None);
+        assert_eq!(query_from_selection("  \n"), None);
+    }
 }

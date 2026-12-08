@@ -10,6 +10,7 @@ use obelus_protocol::{
 };
 
 use crate::content::{Block, Cell, DocImage, MarkdownDoc};
+use crate::ui::line_ending::without_final_line_ending;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineAnchor {
@@ -421,11 +422,6 @@ fn column_numbers(columns: ColumnRange) -> String {
 fn image_region(region: &ImageRegion) -> String {
     let [x, y, width, height] = <[u32; 4]>::from(region.region);
     format!("{} {width}×{height} at ({x}, {y})", region.image)
-}
-
-fn without_final_line_ending(text: &str) -> &str {
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    text.strip_suffix('\r').unwrap_or(text)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
