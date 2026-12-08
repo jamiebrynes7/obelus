@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{Escape, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, ParentElement,
@@ -15,6 +15,7 @@ use crate::ui::recorded_decision::finished_annotation;
 const COMMENT_LABEL: &str = "Comment";
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type EscapeHandler = Rc<dyn Fn(&Escape, &mut Window, &mut App)>;
 
 pub struct AnnotationCard {
     location: Option<SharedString>,
@@ -24,6 +25,7 @@ pub struct AnnotationCard {
     save: ClickHandler,
     edit: ClickHandler,
     cancel: ClickHandler,
+    discard_if_fresh_and_blank: EscapeHandler,
     remove: ClickHandler,
 }
 
@@ -45,6 +47,12 @@ impl AnnotationCard {
             ),
             edit: annotation_listener(annotation.id.clone(), QueueWindow::edit_annotation, cx),
             cancel: annotation_listener(annotation.id.clone(), QueueWindow::cancel_annotation, cx),
+            discard_if_fresh_and_blank: {
+                let id = annotation.id.clone();
+                Rc::new(cx.listener(move |queue_window, _: &Escape, window, cx| {
+                    queue_window.discard_fresh_blank_annotation(&id, window, cx)
+                }))
+            },
             remove: annotation_listener(
                 annotation.id.clone(),
                 |queue_window, id, _, cx| queue_window.remove_annotation(id, cx),
@@ -64,6 +72,7 @@ impl AnnotationCard {
     fn unsaved(&self, editable: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (save, cancel) = (self.save.clone(), self.cancel.clone());
+        let discard_if_fresh_and_blank = self.discard_if_fresh_and_blank.clone();
         div()
             .flex()
             .flex_col()
@@ -92,11 +101,17 @@ impl AnnotationCard {
                     ),
             )
             .child(
-                div().id("annotation-comment").test_support().child(
-                    Textarea::new(&self.comment)
-                        .aria_label(self.location.clone().unwrap_or(COMMENT_LABEL.into()))
-                        .disabled(!editable),
-                ),
+                div()
+                    .id("annotation-comment")
+                    .test_support()
+                    .on_action(move |escape: &Escape, window, cx| {
+                        discard_if_fresh_and_blank(escape, window, cx)
+                    })
+                    .child(
+                        Textarea::new(&self.comment)
+                            .aria_label(self.location.clone().unwrap_or(COMMENT_LABEL.into()))
+                            .disabled(!editable),
+                    ),
             )
             .child(
                 div()

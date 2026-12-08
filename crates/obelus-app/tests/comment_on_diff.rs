@@ -1011,6 +1011,79 @@ fn cancelling_a_new_comment_discards_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_in_a_new_blank_comment_discards_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "  ");
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the comment is gone", |window, _| {
+        !has_comment_box(window, 0)
+    });
+    request_changes(cx, window);
+
+    assert_eq!(decision_json(&daemon, &id)["annotations"], json!([]));
+}
+
+#[gpui_kit::test]
+fn escape_in_a_comment_with_text_keeps_it_open(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "return the error");
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    assert_ne!(save_disabled(cx, window, 0), Some(true));
+
+    act(cx, window, |window, _| {
+        assert!(has_comment_box(window, 0));
+        assert_eq!(
+            window
+                .within(("annotation", 0usize))
+                .find("unsaved-comment")
+                .label(),
+            Some("Unsaved")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn escape_in_a_reopened_comment_cleared_of_text_keeps_it_open(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    comment_on(
+        cx,
+        window,
+        line(Gutter::New, 5),
+        line(Gutter::New, 5),
+        0,
+        "return the error",
+    );
+    click_in_comment(cx, window, 0, "edit-annotation");
+    act(cx, window, |window, cx| {
+        let mut comment = window.within(("annotation", 0usize));
+        comment.press("secondary-a", cx);
+        comment.press("backspace", cx);
+    });
+    assert_eq!(save_disabled(cx, window, 0), Some(true));
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+
+    act(cx, window, |window, _| {
+        assert!(has_comment_box(window, 0));
+        assert_eq!(
+            window
+                .within(("annotation", 0usize))
+                .find("unsaved-comment")
+                .label(),
+            Some("Unsaved")
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn choosing_a_verdict_with_an_unsaved_comment_takes_the_reviewer_to_it_instead(
     cx: &mut TestAppContext,
 ) {
