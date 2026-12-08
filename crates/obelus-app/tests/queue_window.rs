@@ -9,19 +9,19 @@ use gpui_kit::{AnyWindowHandle, App, AppContext, Pixels, TestAppContext, Window,
 use obelus_app::test_support::{listed_pending_groups, listed_row, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
-use obelus_protocol::Home;
 use obelus_protocol::test_support::annotate_session;
+use obelus_protocol::{Home, SessionId, SessionUrl};
 use obelusd::test_support::TestDaemon;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
 
-fn file(daemon: &TestDaemon, group: &str, title: &str) {
+fn file(daemon: &TestDaemon, group: &str, title: &str) -> SessionId {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .create(annotate_session(title, group))
-        .unwrap();
+        .unwrap()
 }
 
 fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
@@ -348,5 +348,68 @@ fn showing_the_queue_window_before_the_app_starts_is_an_error(cx: &mut TestAppCo
     let shown = cx.update(obelus_app::show_queue_window);
 
     assert!(shown.is_err());
+    assert!(cx.windows().is_empty());
+}
+
+fn open_url_of(cx: &mut TestAppContext, id: SessionId) {
+    let url = SessionUrl::of(id).to_string();
+    cx.update(|cx| obelus_app::open_session_url(&url, cx))
+        .unwrap();
+}
+
+fn open_session_title(window: &Window) -> Option<String> {
+    window
+        .try_find("session-title")
+        .and_then(|title| title.label().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+fn a_session_url_opens_that_session(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let spec = file(&daemon, "/repos/alpha", "Spec");
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home(), cx);
+
+    open_url_of(cx, spec);
+
+    wait_until(cx, window, "the url's session is open", |window, _| {
+        open_session_title(window).as_deref() == Some("Spec")
+    });
+    assert_eq!(cx.windows(), [window]);
+}
+
+#[gpui_kit::test]
+fn a_session_url_reopens_a_closed_window_on_that_session(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the app is connected", |window, _| {
+        shown(window, "empty-queue")
+    });
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let filed = file(&daemon, "/repos/alpha", "Filed while closed");
+
+    open_url_of(cx, filed);
+
+    let [reopened] = cx.windows()[..] else {
+        panic!("expected one reopened window, got {:?}", cx.windows());
+    };
+    wait_until(cx, reopened, "the url's session is open", |window, _| {
+        open_session_title(window).as_deref() == Some("Filed while closed")
+    });
+}
+
+#[gpui_kit::test]
+fn a_url_that_names_no_session_is_refused_without_showing_a_window(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    let opened = cx.update(|cx| obelus_app::open_session_url("obelus://settings", cx));
+
+    assert!(opened.is_err());
     assert!(cx.windows().is_empty());
 }
