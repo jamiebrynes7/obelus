@@ -13,11 +13,12 @@ use crate::scenarios::Scenario;
 const ACROSS_FOLDERS_PATCH: &str = include_str!("../../../tests/fixtures/across-folders.patch");
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const PAST_TICK_ANIMATION: Duration = Duration::from_secs(1);
-const MIGRATION_NAME: &str = "rename_session_snapshot_columns_to_patch.rs";
+const MIGRATION_ROW: &str = "rename_session_snapshot_columns_to_patch.rs, modified";
 const MIGRATION_PATH: &str = "crates/obelus-daemon/src/session_store/persistence/migrations/rename_session_snapshot_columns_to_patch.rs";
 const EVERY_FILE_CHANGE_PATCH: &str =
     include_str!("../../../tests/fixtures/every-file-change.patch");
 const RENAMED_PATHS: &str = "crates/cli/src/client.rs → crates/cli/src/connect.rs";
+const RENAMED_ROW: &str = "connect.rs, renamed from crates/cli/src/client.rs";
 const LONG_NAMES_PATCH: &str = include_str!("../../../tests/fixtures/long-names.patch");
 
 pub const SCENARIOS: &[Scenario] = &[
@@ -136,7 +137,7 @@ fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
         let readme = window
             .find_all_by_role(Role::TreeItem)
             .into_iter()
-            .find(|row| row.label() == Some("README.md"))
+            .find(|row| row.label() == Some("README.md, modified"))
             .expect("README.md is in the file tree")
             .bounds()
             .center();
@@ -198,7 +199,7 @@ fn review_file_tree_overflowing_name(harness: &mut Harness) -> anyhow::Result<()
         window
             .find_all_by_role(Role::TreeItem)
             .iter()
-            .any(|row| row.label() == Some(MIGRATION_NAME))
+            .any(|row| row.label() == Some(MIGRATION_ROW))
     })
 }
 
@@ -208,7 +209,7 @@ fn review_file_tree_full_path_on_hover(harness: &mut Harness) -> anyhow::Result<
         let migration = window
             .find_all_by_role(Role::TreeItem)
             .into_iter()
-            .find(|row| row.label() == Some(MIGRATION_NAME))
+            .find(|row| row.label() == Some(MIGRATION_ROW))
             .expect("the migration is in the file tree")
             .bounds()
             .center();
@@ -246,7 +247,7 @@ fn review_file_tree_renamed_file_on_hover(harness: &mut Harness) -> anyhow::Resu
         let renamed = window
             .find_all_by_role(Role::TreeItem)
             .into_iter()
-            .find(|row| row.label() == Some("connect.rs"))
+            .find(|row| row.label() == Some(RENAMED_ROW))
             .expect("connect.rs is in the file tree")
             .bounds()
             .center();

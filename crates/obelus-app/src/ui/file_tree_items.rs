@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 
+use crate::ui::file_change::FileChanges;
+
 #[derive(Default)]
 struct Folder<'a> {
     folders: BTreeMap<&'a str, Folder<'a>>,
@@ -12,10 +14,7 @@ struct Folder<'a> {
 impl<'a> Folder<'a> {
     fn insert(&mut self, path: &'a SharedString) {
         let mut folder = self;
-        let mut components = path
-            .split('/')
-            .filter(|component| !component.is_empty())
-            .peekable();
+        let mut components = path_components(path).peekable();
         while let Some(component) = components.next() {
             if components.peek().is_none() {
                 folder.files.insert(component, path);
@@ -25,32 +24,51 @@ impl<'a> Folder<'a> {
         }
     }
 
-    fn into_items(self, prefix: &str) -> Vec<TreeItem> {
+    fn into_items(self, prefix: &str, changes: &FileChanges) -> Vec<TreeItem> {
         let folders = self.folders.into_iter().map(|(name, folder)| {
             let id = format!("{prefix}{name}/");
-            let children = folder.into_items(&id);
+            let children = folder.into_items(&id, changes);
             TreeItem::new(id, name.to_owned())
                 .expanded(true)
                 .children(children)
         });
-        let files = self
-            .files
-            .into_iter()
-            .map(|(name, path)| TreeItem::new(path.clone(), name.to_owned()));
+        let files = self.files.into_iter().map(|(name, path)| {
+            TreeItem::new(path.clone(), file_accessible_name(name, path, changes))
+        });
         folders.chain(files).collect()
     }
 }
 
-pub fn file_tree_items<'a>(paths: impl IntoIterator<Item = &'a SharedString>) -> Vec<TreeItem> {
+fn path_components(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').filter(|component| !component.is_empty())
+}
+
+fn file_accessible_name(name: &str, path: &str, changes: &FileChanges) -> String {
+    match changes.get(path) {
+        Some(change) => change.accessible_name_of(name),
+        None => name.to_owned(),
+    }
+}
+
+pub fn item_name(id: &str) -> &str {
+    path_components(id).last().unwrap_or_default()
+}
+
+pub fn file_tree_items<'a>(
+    paths: impl IntoIterator<Item = &'a SharedString>,
+    changes: &FileChanges,
+) -> Vec<TreeItem> {
     let mut root = Folder::default();
     for path in paths {
         root.insert(path);
     }
-    root.into_items("")
+    root.into_items("", changes)
 }
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::diff::DiffFile;
+
     use super::*;
 
     #[derive(Debug, PartialEq)]
@@ -78,7 +96,7 @@ mod tests {
 
     fn tree_of(paths: &[&str]) -> Vec<TreeItem> {
         let paths: Vec<SharedString> = paths.iter().map(|path| (*path).into()).collect();
-        file_tree_items(&paths)
+        file_tree_items(&paths, &FileChanges::default())
     }
 
     #[test]
@@ -138,5 +156,48 @@ mod tests {
         let items = tree_of(&["src/app.rs"]);
 
         assert!(items[0].is_expanded());
+    }
+
+    #[test]
+    fn a_changed_file_is_labelled_with_its_name_and_how_the_patch_changed_it() {
+        let rename = "diff --git a/src/old.rs b/src/new.rs\nsimilarity index 100%\nrename from src/old.rs\nrename to src/new.rs\n";
+        let files = DiffFile::parse(rename).unwrap();
+        let paths: Vec<SharedString> = files.iter().map(DiffFile::path).cloned().collect();
+
+        let items = file_tree_items(&paths, &FileChanges::of(&files));
+
+        assert_eq!(
+            items.iter().map(shape).collect::<Vec<_>>(),
+            [folder("src", vec![file("new.rs, renamed from src/old.rs")])]
+        );
+    }
+
+    #[test]
+    fn an_item_is_named_by_the_last_component_of_its_id() {
+        assert_eq!(
+            ["src/ui/window.rs", "src/ui/", "README.md"].map(item_name),
+            ["window.rs", "ui", "README.md"]
+        );
+    }
+
+    fn every_item(items: &[TreeItem]) -> Vec<&TreeItem> {
+        items
+            .iter()
+            .flat_map(|item| [item].into_iter().chain(every_item(&item.children)))
+            .collect()
+    }
+
+    #[test]
+    fn an_unchanged_item_is_named_by_its_id_as_it_is_labelled() {
+        let items = tree_of(&[
+            "src/ui/window.rs",
+            "README.md",
+            "/srv/app.rs",
+            "src//lib.rs",
+        ]);
+
+        for item in every_item(&items) {
+            assert_eq!(item_name(&item.id), item.label.as_ref());
+        }
     }
 }

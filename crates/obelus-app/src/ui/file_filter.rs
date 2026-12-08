@@ -4,6 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tree::{TreeItem, TreeState};
 use gpui_kit::{App, AppContext, Entity, SharedString, Subscription, Window};
 
+use crate::ui::file_change::FileChanges;
 use crate::ui::file_tree_items::file_tree_items;
 
 struct FileFilter {
@@ -22,12 +23,16 @@ impl FileFilter {
     }
 }
 
-pub fn every_file_tree_item(paths: &[SharedString]) -> Vec<TreeItem> {
-    file_tree_items_matching(paths, &FileFilter::new(""))
+pub fn every_file_tree_item(paths: &[SharedString], changes: &FileChanges) -> Vec<TreeItem> {
+    file_tree_items_matching(paths, changes, &FileFilter::new(""))
 }
 
-fn file_tree_items_matching(paths: &[SharedString], filter: &FileFilter) -> Vec<TreeItem> {
-    file_tree_items(paths.iter().filter(|path| filter.matches(path)))
+fn file_tree_items_matching(
+    paths: &[SharedString],
+    changes: &FileChanges,
+    filter: &FileFilter,
+) -> Vec<TreeItem> {
+    file_tree_items(paths.iter().filter(|path| filter.matches(path)), changes)
 }
 
 pub struct FileFilterField {
@@ -39,6 +44,7 @@ impl FileFilterField {
     pub fn new(
         file_tree: &Entity<TreeState>,
         paths: Rc<[SharedString]>,
+        changes: Rc<FileChanges>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -47,7 +53,7 @@ impl FileFilterField {
         let narrows_the_tree = cx.subscribe(&input, move |input, event, cx| {
             if let InputEvent::Change = event {
                 let filter = FileFilter::new(&input.read(cx).value());
-                show_files_matching(&file_tree, &paths, &filter, cx);
+                show_files_matching(&file_tree, &paths, &changes, &filter, cx);
             }
         });
         Self {
@@ -64,10 +70,11 @@ impl FileFilterField {
 fn show_files_matching(
     file_tree: &Entity<TreeState>,
     paths: &[SharedString],
+    changes: &FileChanges,
     filter: &FileFilter,
     cx: &mut App,
 ) {
-    let items = file_tree_items_matching(paths, filter);
+    let items = file_tree_items_matching(paths, changes, filter);
     file_tree.update(cx, |tree, cx| {
         let selected = tree.selected_item().map(|item| item.id.clone());
         tree.set_items(items, cx);

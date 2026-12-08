@@ -317,7 +317,7 @@ fn a_session_reopened_with_a_later_file_reviewed_opens_at_its_first_file_header(
         let row = window
             .find_all_by_role(Role::TreeItem)
             .into_iter()
-            .find(|row| row.label() == Some("notes.txt"))
+            .find(|row| row.label() == Some("notes.txt, added"))
             .expect("notes.txt is listed in the file tree");
         let at = row.bounds().center();
         window.pointer_down(at, MouseButton::Left, cx);

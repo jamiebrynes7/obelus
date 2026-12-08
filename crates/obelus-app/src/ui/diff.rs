@@ -79,8 +79,9 @@ impl ReviewDiff {
         cx: &mut App,
     ) -> Self {
         let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
-        let file_tree = cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths)));
         let file_changes = Rc::new(FileChanges::of(&files));
+        let file_tree =
+            cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths, &file_changes)));
         let first_file = file_paths.first().cloned();
         let state = cx.new(|cx| {
             let state = DiffState::new(files, cx).with_mode(mode);
@@ -122,7 +123,13 @@ impl ReviewDiff {
 
     pub fn prepare_file_filter(&mut self, window: &mut Window, cx: &mut App) {
         if self.file_filter.is_none() {
-            let field = FileFilterField::new(&self.file_tree, self.file_paths.clone(), window, cx);
+            let field = FileFilterField::new(
+                &self.file_tree,
+                self.file_paths.clone(),
+                self.file_changes.clone(),
+                window,
+                cx,
+            );
             self.file_filter = Some(field);
         }
     }
