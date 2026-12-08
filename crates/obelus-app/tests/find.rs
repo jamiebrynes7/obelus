@@ -2,8 +2,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ThemeMode;
-use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window, point, px};
 use obelus_app::test_support::listed_titles;
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
@@ -147,6 +147,23 @@ fn open_wide_context_review(cx: &mut TestAppContext) -> (TestDaemon, AnyWindowHa
     (daemon, window)
 }
 
+fn select_source_line(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    act(cx, window, |window, cx| {
+        let line = window
+            .find_all("source")
+            .into_iter()
+            .find(|line| line.value() == Some(text))
+            .unwrap_or_else(|| panic!("no source line reads {text:?}"))
+            .bounds();
+        let across = line.center().y;
+        window.drag(
+            point(line.left() + px(1.), across),
+            point(line.right(), across),
+            cx,
+        );
+    });
+}
+
 fn find_bar_shown(window: &Window) -> bool {
     window.try_find("find-bar").is_some()
 }
@@ -246,6 +263,44 @@ fn escape_closes_the_find_bar_and_cmd_f_reopens_it_with_the_same_text(cx: &mut T
 
     press(cx, window, "cmd-f");
     wait_until(cx, window, "the find bar finds again", |window, _| {
+        counts(window, "1 of 2")
+    });
+}
+
+#[gpui_kit::test]
+fn cmd_f_finds_the_selected_line(cx: &mut TestAppContext) {
+    let (_daemon, window) = open_wide_context_review(cx);
+    select_source_line(cx, window, "    pub const DEFAULT_RETRIES: u32 = 5;");
+
+    press(cx, window, "cmd-f");
+
+    wait_until(
+        cx,
+        window,
+        "only the selected new line matches",
+        |window, _| counts(window, "1 of 1"),
+    );
+    act(cx, window, |window, _| {
+        assert_eq!(
+            window.find_by_label("Find").value(),
+            Some("    pub const DEFAULT_RETRIES: u32 = 5;")
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn cmd_f_reopens_with_the_typed_text_once_a_selection_has_been_found(cx: &mut TestAppContext) {
+    let (_daemon, window) = open_wide_context_review(cx);
+    select_source_line(cx, window, "    pub const DEFAULT_RETRIES: u32 = 5;");
+    find(cx, window, "timeout");
+    wait_until(cx, window, "the typed text is found", |window, _| {
+        counts(window, "1 of 2")
+    });
+
+    press(cx, window, "escape");
+    press(cx, window, "cmd-f");
+
+    wait_until(cx, window, "the typed text is found again", |window, _| {
         counts(window, "1 of 2")
     });
 }

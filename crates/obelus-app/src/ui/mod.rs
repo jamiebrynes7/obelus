@@ -18,6 +18,7 @@ mod image_regions;
 mod image_zoom;
 mod lightbox;
 mod line_counts;
+mod line_ending;
 mod line_number_selection;
 mod markdown;
 mod marker_selection;
