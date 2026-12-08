@@ -5,6 +5,7 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Window,
     WindowBounds, WindowOptions, px, size,
 };
+use obelus_protocol::SessionUrl;
 
 use crate::appearance::AppearanceSource;
 use crate::config::Config;
@@ -18,12 +19,18 @@ struct ObelusApp {
     link: Entity<Link>,
     queue: Entity<SessionQueue>,
     user_home: Option<PathBuf>,
-    window: Option<AnyWindowHandle>,
+    window: Option<ShownQueueWindow>,
     appearance: AppearanceSource,
     dock_follows_pending_count: Option<Subscription>,
 }
 
 impl Global for ObelusApp {}
+
+#[derive(Clone)]
+struct ShownQueueWindow {
+    handle: AnyWindowHandle,
+    view: Entity<QueueWindow>,
+}
 
 pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
@@ -67,14 +74,32 @@ fn match_theme_to_appearance(_: &mut Window, cx: &mut App) {
 }
 
 pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
+    Ok(show_window(cx)?.handle)
+}
+
+pub fn open_session_url(url: &str, cx: &mut App) -> Result<()> {
+    let url: SessionUrl = url.parse()?;
+    let shown = show_window(cx)?;
+    shown
+        .view
+        .update(cx, |view, cx| view.open(url.session().clone(), cx));
+    Ok(())
+}
+
+fn show_window(cx: &mut App) -> Result<ShownQueueWindow> {
     let app = cx
         .try_global::<ObelusApp>()
         .ok_or_else(|| anyhow!("the queue window was requested before the app started"))?;
     let link = app.link.clone();
     let queue = app.queue.clone();
     let user_home = app.user_home.clone();
-    if let Some(open) = app.window.filter(|window| cx.windows().contains(window)) {
-        open.update(cx, |_, window, _| window.activate_window())?;
+    if let Some(open) = app
+        .window
+        .clone()
+        .filter(|shown| cx.windows().contains(&shown.handle))
+    {
+        open.handle
+            .update(cx, |_, window, _| window.activate_window())?;
         return Ok(open);
     }
     let options = WindowOptions {
@@ -87,13 +112,14 @@ pub fn show_queue_window(cx: &mut App) -> Result<AnyWindowHandle> {
         app_owns_titlebar_drag: true,
         ..WindowOptions::default()
     };
-    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
+    let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
         match_theme_to_appearance(window, cx);
         window
             .observe_window_appearance(match_theme_to_appearance)
             .detach();
         cx.new(|cx| QueueWindow::new(link, queue, user_home, window, cx))
     })?;
-    cx.global_mut::<ObelusApp>().window = Some(window);
-    Ok(window)
+    let shown = ShownQueueWindow { handle, view };
+    cx.global_mut::<ObelusApp>().window = Some(shown.clone());
+    Ok(shown)
 }
