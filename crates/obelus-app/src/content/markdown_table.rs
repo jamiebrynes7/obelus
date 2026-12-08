@@ -7,10 +7,18 @@ use markdown::{ParseOptions, to_mdast};
 use crate::content::doc_image::{SpotImages, spot_images};
 use crate::content::markdown::{Definitions, plain_text, position_of, rendered_for_display};
 
+const HEADER_ROW: usize = 0;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
     pub rows: Vec<Vec<Cell>>,
     pub alignments: Vec<CellAlignment>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowPlace {
+    Header,
+    Body { number: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +66,20 @@ impl Table {
 
     pub fn cell(&self, row: usize, position: usize) -> Option<&Cell> {
         self.rows.get(row)?.get(position)
+    }
+
+    pub fn row_place(&self, row: usize) -> RowPlace {
+        match row.checked_sub(HEADER_ROW + 1) {
+            None => RowPlace::Header,
+            Some(below_header) => RowPlace::Body {
+                number: below_header + 1,
+            },
+        }
+    }
+
+    pub fn column_name(&self, position: usize) -> Option<&str> {
+        let name = self.cell(HEADER_ROW, position)?.accessible_name.trim();
+        (!name.is_empty()).then_some(name)
     }
 }
 
