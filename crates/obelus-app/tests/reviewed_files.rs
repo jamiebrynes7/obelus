@@ -15,6 +15,7 @@ use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
 
+const LONG_FILE_PATCH: &str = include_str!("fixtures/long-file.patch");
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
@@ -275,12 +276,11 @@ fn client_sees_decision(daemon: &TestDaemon, id: &SessionId) -> bool {
 }
 
 fn long_file_then_notes(daemon: &TestDaemon, title: &str) -> SessionId {
-    let added_lines: String = (1..=80).map(|line| format!("+line {line}\n")).collect();
     client(daemon)
         .create(NewSession {
             filing: review_filing(title, "/repos/alpha"),
             snapshot: format!(
-                "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}{}",
+                "{LONG_FILE_PATCH}{}",
                 TWO_FILES
                     .split_once("diff --git a/notes.txt")
                     .map(|(_, notes)| format!("diff --git a/notes.txt{notes}"))

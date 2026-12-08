@@ -6,7 +6,7 @@ use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestEventExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point,
-    TestAppContext, Window,
+    ScrollDelta, TestAppContext, Window, point, px,
 };
 use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
@@ -17,6 +17,7 @@ use obelusd::test_support::TestDaemon;
 use serde_json::json;
 
 const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
+const LONG_FILE_PATCH: &str = include_str!("fixtures/long-file.patch");
 const TWO_HUNKS_PATCH: &str = include_str!("fixtures/two-hunks.patch");
 const TWO_HUNKS_SHOWN_ROWS: usize = 10;
 const TWO_HUNKS_SECOND_HUNK_STARTS_AT: usize = 20;
@@ -91,6 +92,18 @@ fn start_reviewing_patch(
     patch: &str,
     shown_rows: usize,
 ) -> (AnyWindowHandle, SessionId) {
+    let (window, id) = open_review(daemon, cx, patch);
+    wait_until(cx, window, "the diff's lines are shown", |window, _| {
+        window.find_all("source").len() == shown_rows
+    });
+    (window, id)
+}
+
+fn open_review(
+    daemon: &TestDaemon,
+    cx: &mut TestAppContext,
+    patch: &str,
+) -> (AnyWindowHandle, SessionId) {
     let id = Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
         .unwrap()
         .create(NewSession {
@@ -115,9 +128,6 @@ fn start_reviewing_patch(
     });
     act(cx, window, |window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
-    });
-    wait_until(cx, window, "the diff's lines are shown", |window, _| {
-        window.find_all("source").len() == shown_rows
     });
     (window, id)
 }
@@ -183,6 +193,47 @@ fn start_comment_button(window: &mut Window, line: Line) -> Point<Pixels> {
         .find("start-comment")
         .bounds()
         .center()
+}
+
+fn scroll_diff(cx: &mut TestAppContext, window: AnyWindowHandle, by: f32) {
+    act(cx, window, |window, cx| {
+        window.scroll("diff-body", ScrollDelta::Pixels(point(px(0.), px(by))), cx);
+    });
+}
+
+fn row_id(line: Line) -> ElementId {
+    let (row_side, row) = line.row;
+    ElementId::from((row_side.row(), row))
+}
+
+fn is_shown(window: &Window, line: Line) -> bool {
+    let row = row_id(line);
+    window
+        .find_all("source")
+        .iter()
+        .any(|source| source.path().contains(&row))
+}
+
+fn whole_comment_in_view(window: &Window, annotation: usize) -> bool {
+    let scope = ElementId::from(("annotation", annotation));
+    let within_scope = |id: &'static str, scope: &ElementId| {
+        window
+            .find_all(id)
+            .into_iter()
+            .find(|found| found.path().contains(scope))
+            .map(|found| found.bounds())
+    };
+    let diff = window.find("diff-body").bounds();
+    let uncovered_top = within_scope(
+        "file-header",
+        &ElementId::from(("diff-pinned-header", 0usize)),
+    )
+    .map_or(diff.top(), |pinned| pinned.bottom());
+    within_scope("unsaved-comment", &scope)
+        .zip(within_scope("save-annotation", &scope))
+        .is_some_and(|(card_top, card_bottom)| {
+            uncovered_top <= card_top.top() && card_bottom.bottom() <= diff.bottom()
+        })
 }
 
 fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, line: Line) {
@@ -378,8 +429,7 @@ fn show_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: DiffMode) {
 
 fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: DiffMode) {
     let first = first_old_line(mode);
-    let (row_side, row) = first.row;
-    let row = ElementId::from((row_side.row(), row));
+    let row = row_id(first);
     let gutter = ElementId::from(first.side.gutter());
     wait_until(
         cx,
@@ -1168,6 +1218,51 @@ fn choosing_a_verdict_with_an_unsaved_comment_takes_the_reviewer_to_it_instead(
             .map(|annotation| annotation["comment"].clone())
             .collect::<Vec<_>>(),
         [json!("saved"), json!("drop the braces, please")]
+    );
+}
+
+#[gpui_kit::test]
+fn choosing_a_verdict_with_an_unsaved_comment_scrolled_away_scrolls_back_to_it(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = open_review(&daemon, cx, LONG_FILE_PATCH);
+    wait_until(cx, window, "the diff is shown", |window, _| {
+        is_shown(window, line(Gutter::New, 1))
+    });
+    let commented = line(Gutter::New, 40);
+    while !cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            is_shown(window, commented)
+        })
+        .unwrap()
+    {
+        scroll_diff(cx, window, -200.);
+    }
+    select(cx, window, commented, commented, 0);
+    type_comment(cx, window, 0, "rename");
+    scroll_diff(cx, window, 10_000.);
+    wait_until(cx, window, "the comment is scrolled away", |window, _| {
+        !whole_comment_in_view(window, 0)
+    });
+
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the comment is scrolled back into view",
+        |window, _| whole_comment_in_view(window, 0),
+    );
+    act(cx, window, |window, cx| window.input(" the line", cx));
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("rename the line")
     );
 }
 
