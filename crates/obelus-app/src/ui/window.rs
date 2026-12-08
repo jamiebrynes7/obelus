@@ -834,7 +834,7 @@ impl QueueWindow {
         }
     }
 
-    pub fn discard_fresh_blank_annotation(
+    pub fn leave_annotation_comment(
         &mut self,
         annotation: &ElementId,
         window: &mut Window,
@@ -843,11 +843,11 @@ impl QueueWindow {
         let is_fresh_and_blank = self
             .editable_annotation(annotation, cx)
             .is_some_and(|annotation_draft| annotation_draft.is_fresh_and_blank(cx));
-        if !is_fresh_and_blank {
-            cx.propagate();
-            return;
+        if is_fresh_and_blank {
+            self.cancel_annotation(annotation, window, cx);
+        } else {
+            self.focus_window(window, cx);
         }
-        self.cancel_annotation(annotation, window, cx);
     }
 
     fn editable_annotation(

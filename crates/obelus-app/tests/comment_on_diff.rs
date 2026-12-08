@@ -1069,13 +1069,18 @@ fn escape_in_a_new_blank_comment_discards_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn escape_in_a_comment_with_text_keeps_it_open(cx: &mut TestAppContext) {
+fn escape_in_a_comment_with_text_leaves_it_unsaved_and_takes_no_more_typing(
+    cx: &mut TestAppContext,
+) {
     let daemon = TestDaemon::start();
-    let (window, _) = start_reviewing(&daemon, cx);
+    let (window, id) = start_reviewing(&daemon, cx);
     select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
     type_comment(cx, window, 0, "return the error");
 
-    act(cx, window, |window, cx| window.press("escape", cx));
+    act(cx, window, |window, cx| {
+        window.press("escape", cx);
+        window.input(" now", cx);
+    });
     assert_ne!(save_disabled(cx, window, 0), Some(true));
 
     act(cx, window, |window, _| {
@@ -1088,10 +1093,19 @@ fn escape_in_a_comment_with_text_keeps_it_open(cx: &mut TestAppContext) {
             Some("Unsaved")
         );
     });
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("return the error")
+    );
 }
 
 #[gpui_kit::test]
-fn escape_in_a_reopened_comment_cleared_of_text_keeps_it_open(cx: &mut TestAppContext) {
+fn escape_in_a_reopened_comment_cleared_of_text_leaves_it_unsaved_and_takes_no_more_typing(
+    cx: &mut TestAppContext,
+) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
     comment_on(
@@ -1110,8 +1124,11 @@ fn escape_in_a_reopened_comment_cleared_of_text_keeps_it_open(cx: &mut TestAppCo
     });
     assert_eq!(save_disabled(cx, window, 0), Some(true));
 
-    act(cx, window, |window, cx| window.press("escape", cx));
-    cx.run_until_parked();
+    act(cx, window, |window, cx| {
+        window.press("escape", cx);
+        window.input("more", cx);
+    });
+    assert_eq!(save_disabled(cx, window, 0), Some(true));
 
     act(cx, window, |window, _| {
         assert!(has_comment_box(window, 0));
