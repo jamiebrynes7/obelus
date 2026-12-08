@@ -580,6 +580,22 @@ fn a_blank_comment_box_moves_to_the_next_block_clicked(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn escape_in_a_new_blank_block_comment_discards_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    open_comment_on(cx, window, PARAGRAPH, 0);
+    type_comment(cx, window, 0, "");
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the comment is gone", |window, _| {
+        !has_comment_box(window, 0)
+    });
+    request_changes(cx, window);
+
+    assert_eq!(decision_json(&daemon, &id)["annotations"], json!([]));
+}
+
+#[gpui_kit::test]
 fn a_horizontal_rule_takes_no_comment(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, "Before.\n\n---\n\nAfter.\n", cx);

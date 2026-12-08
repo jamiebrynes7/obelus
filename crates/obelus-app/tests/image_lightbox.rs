@@ -455,6 +455,30 @@ fn clicking_a_region_edits_its_comment_and_removing_it_in_the_margin_clears_its_
 }
 
 #[gpui_kit::test]
+fn escape_in_a_blank_region_comment_discards_the_region_and_keeps_the_lightbox_open(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = open_lightbox(&daemon, cx);
+    draw_region(cx, window, (0.25, 0.25), (0.5, 0.5));
+    type_region_comment(cx, window, "");
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the region is discarded", |window, _| {
+        !lightbox_has(window, "annotation-comment")
+    });
+    act(cx, window, |window, cx| {
+        assert!(is_open(window, cx));
+        assert!(!lightbox_has(window, ("image-region", 0usize)));
+    });
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+}
+
+#[gpui_kit::test]
 fn escape_in_a_region_comment_leaves_it_unsaved_and_a_second_escape_closes_the_lightbox(
     cx: &mut TestAppContext,
 ) {

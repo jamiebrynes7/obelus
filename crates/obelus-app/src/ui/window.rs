@@ -809,7 +809,10 @@ impl QueueWindow {
         };
         match annotation_draft.cancel() {
             Cancelled::Nothing => {}
-            Cancelled::Discard => self.remove_annotation(annotation, cx),
+            Cancelled::Discard => {
+                self.remove_annotation(annotation, cx);
+                self.focus_window(window, cx);
+            }
             Cancelled::Restore(saved) => {
                 annotation_draft
                     .comment
@@ -818,6 +821,22 @@ impl QueueWindow {
                 cx.notify();
             }
         }
+    }
+
+    pub fn discard_fresh_blank_annotation(
+        &mut self,
+        annotation: &ElementId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_fresh_and_blank = self
+            .editable_annotation(annotation, cx)
+            .is_some_and(|annotation_draft| annotation_draft.is_fresh_and_blank(cx));
+        if !is_fresh_and_blank {
+            cx.propagate();
+            return;
+        }
+        self.cancel_annotation(annotation, window, cx);
     }
 
     fn editable_annotation(
