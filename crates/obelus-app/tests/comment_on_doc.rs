@@ -348,6 +348,44 @@ fn a_table_cell_shows_as_being_commented_on_while_its_comment_is_unsaved(cx: &mu
     });
 }
 
+fn location_of(window: &Window, annotation: usize) -> Option<String> {
+    let scope = ElementId::from(("annotation", annotation));
+    window
+        .find_all("annotation-location")
+        .into_iter()
+        .find(|location| location.path().contains(&scope))
+        .map(|location| location.label().unwrap().to_owned())
+}
+
+#[gpui_kit::test]
+fn a_comment_on_a_table_cell_says_which_cell_it_is_on_until_and_once_saved(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+
+    act(cx, window, click_cell(TABLE, 1, 1));
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+    act(cx, window, |window, _| {
+        assert_eq!(location_of(window, 0), Some("Owner · row 1".to_owned()));
+    });
+    type_comment(cx, window, 0, "Ada is away");
+    click_in_comment(cx, window, 0, "save-annotation");
+    comment_on_clicked(cx, window, click_whole_table(TABLE), 1, "add a when column");
+
+    act(cx, window, |window, _| {
+        assert_eq!(location_of(window, 0), Some("Owner · row 1".to_owned()));
+        assert!(
+            window
+                .within(("annotation", 1usize))
+                .try_find("annotation-location")
+                .is_none()
+        );
+    });
+}
+
 const NESTED_LIST: &str = "- parent\n  - first child\n    - grandchild\n  - second child\n";
 
 #[gpui_kit::test]

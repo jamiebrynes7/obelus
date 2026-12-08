@@ -57,6 +57,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: doc_table_cell_commented,
     },
     Scenario {
+        name: "doc-table-cell-and-whole-table-commented",
+        run: doc_table_cell_and_whole_table_commented,
+    },
+    Scenario {
         name: "doc-contents-hidden",
         run: doc_contents_hidden,
     },
@@ -140,6 +144,21 @@ fn doc_table_cell_commented(harness: &mut Harness) -> anyhow::Result<()> {
         },
         0,
         "Grace is out that week.",
+    )
+}
+
+fn doc_table_cell_and_whole_table_commented(harness: &mut Harness) -> anyhow::Result<()> {
+    doc_table_cell_commented(harness)?;
+    save(harness, 0)?;
+    comment_on_clicked(
+        harness,
+        |window, cx| {
+            window
+                .within(("block", STEPS_TABLE))
+                .click("comment-on-whole-table", cx)
+        },
+        1,
+        "Add a rollback row.",
     )
 }
 

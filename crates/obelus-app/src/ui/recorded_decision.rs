@@ -10,6 +10,8 @@ use obelus_protocol::Decision;
 use crate::ui::session_labels::relative_day;
 use crate::ui::verdict::{verdict_color, verdict_label};
 
+pub const LOCATION_ID: &str = "annotation-location";
+
 pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
     let verdict = decision.ruling.verdict;
     let decided_at = relative_day(decision.decided_at, Timestamp::now(), &TimeZone::system());
@@ -94,7 +96,13 @@ pub fn finished_annotation(
                             .min_w_0()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .children(location),
+                            .children(location.map(|location| {
+                                div()
+                                    .id(LOCATION_ID)
+                                    .test_support()
+                                    .aria_label(location.clone())
+                                    .child(location)
+                            })),
                     )
                     .children(actions),
             )

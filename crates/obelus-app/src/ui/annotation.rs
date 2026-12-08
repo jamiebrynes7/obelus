@@ -9,7 +9,7 @@ use obelus_protocol::{
     PixelRegion,
 };
 
-use crate::content::{Block, Cell, DocImage, MarkdownDoc};
+use crate::content::{Block, Cell, DocImage, MarkdownDoc, RowPlace, Table};
 use crate::ui::line_ending::without_final_line_ending;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -281,6 +281,12 @@ impl DocAnchor {
         self.span.image_region()
     }
 
+    pub fn location(&self, doc: &MarkdownDoc) -> Option<SharedString> {
+        let cell = self.spot.cell?;
+        let table = doc.blocks().get(self.spot.block)?.table.as_ref()?;
+        Some(cell_location(table, cell))
+    }
+
     fn annotated(&self, comment: String) -> Annotation {
         Annotation {
             anchor: Anchor::File(self.span.clone()),
@@ -322,6 +328,17 @@ fn cell_span(cell: &Cell, file: &Path) -> Option<FileSpan> {
         lines: LineRange::try_from([line, line]).ok()?,
     };
     FileSpan::narrowed_to_columns(lines, columns).ok()
+}
+
+fn cell_location(table: &Table, CellAt { row, position }: CellAt) -> SharedString {
+    let column = table
+        .column_name(position)
+        .map_or_else(|| format!("column {}", position + 1), str::to_owned);
+    let row = match table.row_place(row) {
+        RowPlace::Header => "header".to_owned(),
+        RowPlace::Body { number } => format!("row {number}"),
+    };
+    format!("{column} · {row}").into()
 }
 
 fn commentable_lines(block: &Block) -> Option<LineRange> {
@@ -943,6 +960,36 @@ mod tests {
             recorded_location(&annotation),
             "/repo/doc.md · line 14, columns 10–12"
         );
+    }
+
+    #[test]
+    fn a_cell_is_located_by_its_column_header_and_its_row_below_the_header() {
+        let doc = MarkdownDoc::parse(EVERY_BLOCK);
+        let file = Path::new("/repos/alpha/plan.md");
+        let location = |spot| DocAnchor::of(spot, &doc, file).unwrap().location(&doc);
+
+        assert_eq!(
+            [
+                location(DocSpot::cell(TABLE, 0, 1)),
+                location(DocSpot::cell(TABLE, 1, 0)),
+                location(DocSpot::cell(TABLE, 1, 1)),
+                location(DocSpot::block(TABLE)),
+            ],
+            [
+                Some("Owner · header".into()),
+                Some("Step · row 1".into()),
+                Some("Owner · row 1".into()),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cell_under_a_blank_header_is_located_by_its_column_number() {
+        let doc = MarkdownDoc::parse("| Step |   |\n| --- | --- |\n| Cut | Ada |\n");
+        let anchor = DocAnchor::of(DocSpot::cell(0, 1, 1), &doc, Path::new("doc.md")).unwrap();
+
+        assert_eq!(anchor.location(&doc), Some("column 2 · row 1".into()));
     }
 
     const IMAGES: &str = "# Shots\n\n![the queue](shots/queue.png)\n\n| Before | After |\n| --- | --- |\n| ![old](shots/old.png) | ![new][n] |\n\n[n]: shots/new.png\n";

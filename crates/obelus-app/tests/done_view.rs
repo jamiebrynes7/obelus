@@ -9,7 +9,7 @@ use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
 use obelus_protocol::{
-    Anchor, Annotation, DiffLines, Home, NewSession, Ruling, SessionId, Verdict,
+    Anchor, Annotation, DiffLines, FileSpan, Home, NewSession, Ruling, SessionId, Verdict,
 };
 use obelusd::test_support::TestDaemon;
 
@@ -190,6 +190,65 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
         assert!(annotated.right() < note.left());
         assert!(annotated.top() <= note.top() && note.top() < annotated.bottom());
     });
+}
+
+const STEPS: &str = "| Step | Owner |\n| ---- | ----- |\n| Cut  | Ada   |\n";
+
+#[gpui_kit::test]
+fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_where_an_unplaced_one_was(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let decided = file(
+        &daemon,
+        NewSession {
+            filing: annotate_filing("Steps", "/repos/alpha"),
+            snapshot: STEPS.to_owned(),
+            description: None,
+            attachments: Vec::new(),
+        },
+    );
+    let on_ada =
+        FileSpan::narrowed_to_columns(file_lines("/repos/alpha/doc.md", 3, 3), [10, 12]).unwrap();
+    let on_no_cell =
+        FileSpan::narrowed_to_columns(file_lines("/repos/alpha/doc.md", 3, 3), [1, 2]).unwrap();
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::ChangesRequested,
+            comment: None,
+            annotations: vec![
+                annotation(Anchor::File(on_ada), "Ada is away"),
+                annotation(Anchor::File(on_no_cell), "Lost its cell"),
+            ],
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the decided session is offered", |window, _| {
+        shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "the decided session is listed", |window, _| {
+        listed_titles(window) == ["Steps"]
+    });
+    click_row(cx, window, &decided);
+
+    wait_until(
+        cx,
+        window,
+        "each annotation says where it is",
+        |window, _| {
+            let mut locations: Vec<String> = window
+                .find_all("annotation-location")
+                .into_iter()
+                .map(|location| location.label().unwrap().to_owned())
+                .collect();
+            locations.sort();
+            notes(window).len() == 2
+                && locations == ["/repos/alpha/doc.md · line 3, columns 1–2", "Owner · row 1"]
+        },
+    );
 }
 
 #[gpui_kit::test]

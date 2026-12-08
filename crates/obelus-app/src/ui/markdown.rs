@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{BlockKind, CellAlignment, MarkdownDoc, SpotImages, Table};
+use crate::content::{BlockKind, CellAlignment, MarkdownDoc, RowPlace, SpotImages, Table};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocSpot, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
@@ -103,10 +103,14 @@ pub fn annotate_view(
             let editable = draft.is_editable();
             let commenting = spots_with_unsaved_comments(draft);
             let cards = drafted_cards(shown, draft).map(|(block, annotation)| {
+                let location = annotation
+                    .anchor
+                    .on_doc()
+                    .and_then(|anchor| anchor.location(doc));
                 let card = div()
                     .id(annotation.id.clone())
                     .test_support()
-                    .child(AnnotationCard::of(annotation, None, cx).render(editable, cx))
+                    .child(AnnotationCard::of(annotation, location, cx).render(editable, cx))
                     .into_any_element();
                 (block, card)
             });
@@ -338,8 +342,10 @@ fn recorded_cards(
             if shown_in_lightbox {
                 return None;
             }
-            let block = anchor.map(|anchor| anchor.block());
-            let location = block.is_none().then(|| recorded_location(annotation));
+            let (block, location) = match anchor {
+                Some(anchor) => (Some(anchor.block()), anchor.location(&annotated.doc)),
+                None => (None, Some(recorded_location(annotation))),
+            };
             let card = recorded_annotation(
                 ("recorded-annotation", index),
                 location,
@@ -517,17 +523,20 @@ fn table_grid(
         .border_1()
         .border_color(theme.border)
         .children(table.rows.iter().enumerate().map(|(row, cells)| {
+            let is_header = table.row_place(row) == RowPlace::Header;
             div()
                 .id(("table-row", row))
                 .role(Role::Row)
                 .test_support()
                 .w_full()
                 .flex()
-                .when(row == 0, |head| {
+                .when(is_header, |head| {
                     head.bg(theme.table_head)
                         .text_color(theme.table_head_foreground)
                 })
-                .when(row > 0, |body| body.border_t_1().border_color(theme.border))
+                .when(!is_header, |body| {
+                    body.border_t_1().border_color(theme.border)
+                })
                 .children((0..table.width().max(cells.len())).map(|position| {
                     let alignment = table
                         .alignments
@@ -555,7 +564,7 @@ fn table_grid(
                     let spot = DocSpot::cell(index, row, position);
                     let state = spot_state(commentable, commenting, spot);
                     cell_box
-                        .role(if row == 0 {
+                        .role(if is_header {
                             Role::ColumnHeader
                         } else {
                             Role::Cell

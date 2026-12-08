@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::AnnotationDraft;
-use crate::ui::recorded_decision::finished_annotation;
+use crate::ui::recorded_decision::{LOCATION_ID, finished_annotation};
 
 const COMMENT_LABEL: &str = "Comment";
 
@@ -83,11 +83,16 @@ impl AnnotationCard {
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .children(
-                        self.location.clone().map(|location| {
-                            div().text_color(theme.muted_foreground).child(location)
-                        }),
-                    )
+                    .children(self.location.clone().map(|location| {
+                        div()
+                            .id(LOCATION_ID)
+                            .test_support()
+                            .aria_label(location.clone())
+                            .min_w_0()
+                            .truncate()
+                            .text_color(theme.muted_foreground)
+                            .child(location)
+                    }))
                     .child(
                         div()
                             .id("unsaved-comment")
