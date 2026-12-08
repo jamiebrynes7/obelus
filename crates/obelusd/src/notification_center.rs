@@ -1,37 +1,131 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
 
-use block2::RcBlock;
-use obelus_protocol::{SessionSummary, display_path};
+use block2::{DynBlock, RcBlock};
+use obelus_protocol::{SessionSummary, SessionUrl, display_path};
 use objc2::rc::Retained;
-use objc2::runtime::Bool;
-use objc2_foundation::{NSBundle, NSError, NSString};
+use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
-    UNNotificationRequest, UNNotificationSettings, UNUserNotificationCenter,
+    UNNotificationContent, UNNotificationDefaultActionIdentifier, UNNotificationRequest,
+    UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter,
+    UNUserNotificationCenterDelegate,
 };
 
 use crate::notifier::Notifier;
+use crate::session_opener::SessionOpener;
+
+const SESSION_URL_KEY: &str = "url";
 
 const PROMPT_PATIENCE: Duration = Duration::from_secs(10 * 60);
 const CENTER_PATIENCE: Duration = Duration::from_secs(10);
 
-pub struct NotificationCenterNotifier {
+pub struct NotificationCenter {
     user_home: Option<PathBuf>,
 }
 
-impl NotificationCenterNotifier {
+impl NotificationCenter {
     pub fn for_main_bundle(user_home: Option<PathBuf>) -> Option<Self> {
         NSBundle::mainBundle()
             .bundleIdentifier()
             .map(|_| Self { user_home })
     }
+
+    pub fn remove_delivered(&self) {
+        UNUserNotificationCenter::currentNotificationCenter().removeAllDeliveredNotifications();
+    }
+
+    pub fn route_clicks_to(&self, opener: Arc<dyn SessionOpener>) -> ClickRouting {
+        let router = ClickRouter::new(opener);
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setDelegate(Some(ProtocolObject::from_ref(&*router)));
+        ClickRouting {
+            _router_the_center_holds_weakly: router,
+        }
+    }
 }
 
-impl Notifier for NotificationCenterNotifier {
+#[must_use = "clicks are routed only while the routing is held"]
+pub struct ClickRouting {
+    _router_the_center_holds_weakly: Retained<ClickRouter>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[ivars = Arc<dyn SessionOpener>]
+    struct ClickRouter;
+
+    unsafe impl NSObjectProtocol for ClickRouter {}
+
+    unsafe impl UNUserNotificationCenterDelegate for ClickRouter {
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive_response(
+            &self,
+            _center: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            done: &DynBlock<dyn Fn()>,
+        ) {
+            let request = response.notification().request();
+            route_click(
+                &response.actionIdentifier(),
+                &request.content(),
+                &**self.ivars(),
+            );
+            done.call(());
+        }
+    }
+);
+
+impl ClickRouter {
+    fn new(opener: Arc<dyn SessionOpener>) -> Retained<Self> {
+        let router = Self::alloc().set_ivars(opener);
+        unsafe { msg_send![super(router), init] }
+    }
+}
+
+fn route_click(action: &NSString, content: &UNNotificationContent, opener: &dyn SessionOpener) {
+    if action != unsafe { UNNotificationDefaultActionIdentifier } {
+        tracing::debug!(%action, "ignoring a notification action that is not a click");
+        return;
+    }
+    match session_url_of(content) {
+        Ok(url) => opener.open(&url),
+        Err(unroutable) => tracing::warn!(%unroutable, "cannot route a notification click"),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum UnroutableClick {
+    #[error("the notification carries no session url")]
+    NoUrl,
+    #[error(transparent)]
+    InvalidUrl(#[from] obelus_protocol::InvalidSessionUrl),
+}
+
+fn carry_session_url(content: &UNMutableNotificationContent, url: &str) {
+    let user_info = NSDictionary::<NSString, NSString>::from_slices(
+        &[&*NSString::from_str(SESSION_URL_KEY)],
+        &[&*NSString::from_str(url)],
+    );
+    unsafe { content.setUserInfo(user_info.cast_unchecked()) };
+}
+
+fn session_url_of(content: &UNNotificationContent) -> Result<SessionUrl, UnroutableClick> {
+    let url = content
+        .userInfo()
+        .objectForKey(&NSString::from_str(SESSION_URL_KEY))
+        .and_then(|url| url.downcast::<NSString>().ok())
+        .ok_or(UnroutableClick::NoUrl)?;
+    Ok(url.to_string().parse()?)
+}
+
+impl Notifier for NotificationCenter {
     fn session_created(&self, session: &SessionSummary) {
         let id = &session.metadata.id;
         let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -56,6 +150,7 @@ struct Banner {
     title: String,
     body: String,
     thread: String,
+    url: SessionUrl,
 }
 
 impl Banner {
@@ -66,6 +161,7 @@ impl Banner {
             title: filing.title.as_str().to_owned(),
             body: display_path(&filing.group, user_home),
             thread: filing.group.display().to_string(),
+            url: SessionUrl::of(session.metadata.id.clone()),
         }
     }
 
@@ -74,6 +170,7 @@ impl Banner {
         content.setTitle(&NSString::from_str(&self.title));
         content.setBody(&NSString::from_str(&self.body));
         content.setThreadIdentifier(&NSString::from_str(&self.thread));
+        carry_session_url(&content, &self.url.to_string());
         UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(&self.identifier),
             &content,
@@ -181,9 +278,86 @@ impl fmt::Display for AuthorizationStatus {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use objc2::{ClassType, ProtocolType};
+
     use obelus_protocol::test_support::{annotate_filing, summary};
 
     use super::*;
+
+    #[derive(Default)]
+    struct RecordingOpener {
+        opened: Mutex<Vec<SessionUrl>>,
+    }
+
+    impl SessionOpener for RecordingOpener {
+        fn open(&self, url: &SessionUrl) {
+            self.opened.lock().unwrap().push(url.clone());
+        }
+    }
+
+    fn respond(action: &NSString, content: &UNNotificationContent) -> Vec<SessionUrl> {
+        let opener = RecordingOpener::default();
+        route_click(action, content, &opener);
+        opener.opened.into_inner().unwrap()
+    }
+
+    fn click(content: &UNNotificationContent) -> Vec<SessionUrl> {
+        respond(unsafe { UNNotificationDefaultActionIdentifier }, content)
+    }
+
+    fn content_carrying(url: &str) -> Retained<UNMutableNotificationContent> {
+        let content = UNMutableNotificationContent::new();
+        carry_session_url(&content, url);
+        content
+    }
+
+    #[test]
+    fn clicking_a_session_banner_opens_that_sessions_url() {
+        let session = summary(
+            "ob-abc123",
+            "2026-12-06T10:00:00Z",
+            annotate_filing("Spec for review", "/Users/me/src/obelus"),
+        );
+        let request = Banner::for_session(&session, None).request();
+
+        assert_eq!(
+            click(&request.content()),
+            ["obelus://session/ob-abc123".parse().unwrap()]
+        );
+    }
+
+    #[test]
+    fn clicking_a_notification_without_a_session_url_opens_nothing() {
+        assert_eq!(click(&UNMutableNotificationContent::new()), []);
+        assert_eq!(click(&content_carrying("https://example.com")), []);
+    }
+
+    #[test]
+    fn a_response_other_than_a_click_opens_nothing() {
+        let dismissed = NSString::from_str("com.apple.UNNotificationDismissActionIdentifier");
+
+        assert_eq!(
+            respond(&dismissed, &content_carrying("obelus://session/ob-abc123")),
+            []
+        );
+    }
+
+    #[test]
+    fn the_click_router_answers_the_centers_response_callback() {
+        let router = ClickRouter::new(Arc::new(RecordingOpener::default()));
+
+        assert!(router.respondsToSelector(objc2::sel!(
+            userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:
+        )));
+        assert!(
+            ClickRouter::class().conforms_to(
+                <dyn UNUserNotificationCenterDelegate>::protocol()
+                    .expect("the delegate protocol is registered")
+            )
+        );
+    }
 
     #[test]
     fn a_banner_shows_the_session_title_over_its_group_as_the_header_does_and_threads_by_group() {
@@ -200,13 +374,14 @@ mod tests {
                 title: "Spec for review".into(),
                 body: "~/src/obelus".into(),
                 thread: "/Users/me/src/obelus".into(),
+                url: "obelus://session/ob-abc123".parse().unwrap(),
             }
         );
     }
 
     #[test]
     fn a_main_bundle_without_an_identifier_has_no_notifier() {
-        assert!(NotificationCenterNotifier::for_main_bundle(None).is_none());
+        assert!(NotificationCenter::for_main_bundle(None).is_none());
     }
 
     #[test]

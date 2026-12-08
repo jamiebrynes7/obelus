@@ -5,6 +5,17 @@ readonly label="sh.jb7.obelus.notifications-smoke"
 readonly lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 readonly startup_patience_seconds=30
 readonly prompt_patience_seconds=600
+readonly click_patience_seconds=600
+
+click=false
+case "${1:-}" in
+  "") ;;
+  --click) click=true ;;
+  *)
+    echo "usage: $0 [--click]" >&2
+    exit 2
+    ;;
+esac
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d /tmp/obelus-smoke.XXXXXX)"
@@ -13,8 +24,20 @@ home="$work/home"
 log="$work/obelusd.log"
 app=""
 
+launchd_obelus_home="$(launchctl getenv OBELUS_HOME || true)"
+
+restore_launchd_obelus_home() {
+  $click || return 0
+  if [[ -n "$launchd_obelus_home" ]]; then
+    launchctl setenv OBELUS_HOME "$launchd_obelus_home"
+  else
+    launchctl unsetenv OBELUS_HOME
+  fi
+}
+
 clean_up() {
   launchctl bootout "$domain/$label" 2>/dev/null || true
+  restore_launchd_obelus_home
   [[ -z "$app" ]] || "$lsregister" -u "$app" || true
 }
 trap clean_up EXIT
@@ -82,3 +105,11 @@ logged "posted a notification session=$session authorization=authorized" ||
   fail "obelusd did not post for $session with notifications authorized"
 
 echo "PASS: obelusd posted the notification for $session with notifications authorized"
+
+$click || exit 0
+launchctl setenv OBELUS_HOME "$home"
+echo "click the notification for $session; Obelus should open on that session"
+wait_for "obelusd to open the url for $session" "$click_patience_seconds" \
+  logged "opened a session url session=$session url=obelus://session/$session"
+echo "PASS: obelusd opened obelus://session/$session; check Obelus shows that session, then press return"
+read -r
