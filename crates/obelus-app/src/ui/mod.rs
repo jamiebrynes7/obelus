@@ -45,6 +45,7 @@ pub use title_bar::unified_title_bar;
 pub use window::QueueWindow;
 
 pub fn bind_keys(cx: &mut gpui_kit::App) {
+    annotation_card::bind_keys(cx);
     find_bar::bind_keys(cx);
     lightbox::bind_keys(cx);
 }
