@@ -7,6 +7,7 @@ mod image_region;
 mod messages;
 mod path_display;
 mod session;
+mod session_url;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
@@ -31,3 +32,4 @@ pub use session::{
     Filing, InvalidSessionId, InvalidTitle, NewSession, Session, SessionId, SessionMetadata,
     SessionSummary, Subject, Title,
 };
+pub use session_url::{InvalidSessionUrl, SessionUrl};
