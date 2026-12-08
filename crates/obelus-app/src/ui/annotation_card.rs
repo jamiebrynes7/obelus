@@ -1,34 +1,40 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Enter, Escape, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, KeyBinding,
-    ParentElement, SharedString, Styled, TestSupportExt, Window, div, prelude::*,
+    ParentElement, SharedString, Styled, TestSupportExt, Window, actions, div, prelude::*,
 };
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::AnnotationDraft;
 use crate::ui::recorded_decision::{LOCATION_ID, finished_annotation};
 
+actions!(annotation_card, [LeaveAnnotationComment]);
+
 const COMMENT_LABEL: &str = "Comment";
 const COMMENT_BOX_CONTEXT: &str = "AnnotationComment";
+const UNSAVED_CARD_CONTEXT: &str = "UnsavedAnnotationCard";
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        "ctrl-enter",
-        Enter {
-            secondary: true,
-            shift: false,
-        },
-        Some(&format!("{COMMENT_BOX_CONTEXT} > Input")),
-    )]);
+    cx.bind_keys([
+        KeyBinding::new(
+            "ctrl-enter",
+            Enter {
+                secondary: true,
+                shift: false,
+            },
+            Some(&format!("{COMMENT_BOX_CONTEXT} > Input")),
+        ),
+        KeyBinding::new("escape", LeaveAnnotationComment, Some(UNSAVED_CARD_CONTEXT)),
+    ]);
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type EnterHandler = Rc<dyn Fn(&Enter, &mut Window, &mut App)>;
-type EscapeHandler = Rc<dyn Fn(&Escape, &mut Window, &mut App)>;
+type LeaveHandler = Rc<dyn Fn(&LeaveAnnotationComment, &mut Window, &mut App)>;
 
 pub struct AnnotationCard {
     location: Option<SharedString>,
@@ -39,7 +45,7 @@ pub struct AnnotationCard {
     save_on_secondary_enter: EnterHandler,
     edit: ClickHandler,
     cancel: ClickHandler,
-    discard_if_fresh_and_blank: EscapeHandler,
+    leave: LeaveHandler,
     remove: ClickHandler,
 }
 
@@ -67,11 +73,13 @@ impl AnnotationCard {
             },
             edit: annotation_listener(annotation.id.clone(), QueueWindow::edit_annotation, cx),
             cancel: annotation_listener(annotation.id.clone(), QueueWindow::cancel_annotation, cx),
-            discard_if_fresh_and_blank: {
+            leave: {
                 let id = annotation.id.clone();
-                Rc::new(cx.listener(move |queue_window, _: &Escape, window, cx| {
-                    queue_window.discard_fresh_blank_annotation(&id, window, cx)
-                }))
+                Rc::new(cx.listener(
+                    move |queue_window, _: &LeaveAnnotationComment, window, cx| {
+                        queue_window.leave_annotation_comment(&id, window, cx)
+                    },
+                ))
             },
             remove: annotation_listener(
                 annotation.id.clone(),
@@ -93,8 +101,10 @@ impl AnnotationCard {
         let theme = cx.theme();
         let (save, cancel) = (self.save.clone(), self.cancel.clone());
         let save_on_secondary_enter = self.save_on_secondary_enter.clone();
-        let discard_if_fresh_and_blank = self.discard_if_fresh_and_blank.clone();
+        let leave = self.leave.clone();
         div()
+            .key_context(UNSAVED_CARD_CONTEXT)
+            .on_action(move |action: &LeaveAnnotationComment, window, cx| leave(action, window, cx))
             .flex()
             .flex_col()
             .gap_2()
@@ -133,9 +143,6 @@ impl AnnotationCard {
                     .key_context(COMMENT_BOX_CONTEXT)
                     .on_action(move |enter: &Enter, window, cx| {
                         save_on_secondary_enter(enter, window, cx)
-                    })
-                    .on_action(move |escape: &Escape, window, cx| {
-                        discard_if_fresh_and_blank(escape, window, cx)
                     })
                     .child(
                         Textarea::new(&self.comment)

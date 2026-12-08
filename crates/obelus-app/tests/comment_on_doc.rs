@@ -653,6 +653,32 @@ fn escape_in_a_new_blank_block_comment_discards_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_in_a_block_comment_with_text_leaves_it_unsaved_and_takes_no_more_typing(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    open_comment_on(cx, window, PARAGRAPH, 0);
+    type_comment(cx, window, 0, "tighten this");
+
+    act(cx, window, |window, cx| {
+        window.press("escape", cx);
+        window.input(" up", cx);
+    });
+    act(cx, window, |window, _| {
+        assert!(has_comment_box(window, 0));
+        assert!(window.try_find("unsaved-comment").is_some());
+    });
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("tighten this")
+    );
+}
+
+#[gpui_kit::test]
 fn a_horizontal_rule_takes_no_comment(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, "Before.\n\n---\n\nAfter.\n", cx);

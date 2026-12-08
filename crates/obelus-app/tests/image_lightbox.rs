@@ -488,7 +488,10 @@ fn escape_in_a_region_comment_leaves_it_unsaved_and_a_second_escape_closes_the_l
     draw_region(cx, window, (0.25, 0.25), (0.5, 0.5));
     type_region_comment(cx, window, "crop the sidebar");
 
-    act(cx, window, |window, cx| window.press("escape", cx));
+    act(cx, window, |window, cx| {
+        window.press("escape", cx);
+        window.input(" and header", cx);
+    });
     act(cx, window, |window, cx| {
         assert!(is_open(window, cx));
         assert!(lightbox_has(window, "unsaved-comment"));

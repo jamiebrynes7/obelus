@@ -26,9 +26,7 @@ use crate::ui::image_zoom::ZoomedView;
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
-actions!(lightbox, [CloseLightbox, LeaveRegionComment]);
-
-const REGION_CARD_CONTEXT: &str = "LightboxRegionCard";
+actions!(lightbox, [CloseLightbox]);
 
 const ZOOM_STEP: f32 = 2.;
 const CLICK_SLOP: Pixels = px(4.);
@@ -37,10 +35,11 @@ const REGION_CARD_GAP: Pixels = px(12.);
 const REGION_CARD_UNMEASURED_HEIGHT: Pixels = px(160.);
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", CloseLightbox, Some(QUEUE_WINDOW_CONTEXT)),
-        KeyBinding::new("escape", LeaveRegionComment, Some(REGION_CARD_CONTEXT)),
-    ]);
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        CloseLightbox,
+        Some(QUEUE_WINDOW_CONTEXT),
+    )]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -604,12 +603,6 @@ fn region_card(
         div()
             .id(id)
             .test_support()
-            .key_context(REGION_CARD_CONTEXT)
-            .on_action(
-                cx.listener(|queue_window, _: &LeaveRegionComment, window, cx| {
-                    queue_window.focus_window(window, cx)
-                }),
-            )
             .absolute()
             .left(at.x - stage.origin.x)
             .top(at.y - stage.origin.y)
