@@ -29,13 +29,13 @@ impl FileChange {
         }
     }
 
-    pub fn accessible_name(&self) -> SharedString {
+    pub fn accessible_name_of(&self, name: &str) -> String {
         match self {
-            Self::Added => "Added".into(),
-            Self::Modified => "Modified".into(),
-            Self::Deleted => "Deleted".into(),
-            Self::Renamed { from } => format!("Renamed from {from}").into(),
-            Self::Copied { from } => format!("Copied from {from}").into(),
+            Self::Added => format!("{name}, added"),
+            Self::Modified => format!("{name}, modified"),
+            Self::Deleted => format!("{name}, deleted"),
+            Self::Renamed { from } => format!("{name}, renamed from {from}"),
+            Self::Copied { from } => format!("{name}, copied from {from}"),
         }
     }
 
@@ -168,12 +168,24 @@ mod tests {
         };
 
         assert_eq!(
-            renamed.accessible_name().as_ref(),
-            "Renamed from src/old.rs"
+            renamed.accessible_name_of("new.rs"),
+            "new.rs, renamed from src/old.rs"
         );
         assert_eq!(
             renamed.shown_path(&"src/new.rs".into()).as_ref(),
             "src/old.rs → src/new.rs"
+        );
+    }
+
+    #[test]
+    fn a_copied_file_is_named_with_its_source() {
+        let copied = FileChange::Copied {
+            from: "src/a.rs".into(),
+        };
+
+        assert_eq!(
+            copied.accessible_name_of("b.rs"),
+            "b.rs, copied from src/a.rs"
         );
     }
 

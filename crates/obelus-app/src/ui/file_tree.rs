@@ -16,6 +16,7 @@ use crate::ui::QueueWindow;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_change::{FileChange, FileChanges};
 use crate::ui::file_filter::FileFilterField;
+use crate::ui::file_tree_items::item_name;
 use crate::ui::navigator::{Navigator, NavigatorColumn, NavigatorToggle};
 use crate::ui::reviewed_files::ReviewedFiles;
 
@@ -152,7 +153,11 @@ fn file_tree_row(
                         .gap_1p5()
                         .min_w_0()
                         .child(Icon::new(icon).xsmall())
-                        .child(div().truncate().child(item.label.clone())),
+                        .child(
+                            div()
+                                .truncate()
+                                .child(SharedString::from(item_name(&item.id))),
+                        ),
                 )
                 .child(
                     div()
@@ -198,7 +203,6 @@ fn file_change_mark(change: &FileChange, cx: &App) -> AnyElement {
     div()
         .id("file-change")
         .test_support()
-        .aria_label(change.accessible_name())
         .flex_shrink_0()
         .size_2p5()
         .rounded_full()

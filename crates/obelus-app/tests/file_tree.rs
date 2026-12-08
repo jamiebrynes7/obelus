@@ -21,12 +21,12 @@ const EVERY_ACROSS_FOLDERS_ROW: [&str; 9] = [
     "crates",
     "cli",
     "src",
-    "connect.rs",
+    "connect.rs, modified",
     "daemon",
     "src",
-    "main.rs",
-    "socket.rs",
-    "README.md",
+    "main.rs, modified",
+    "socket.rs, modified",
+    "README.md, modified",
 ];
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -176,7 +176,7 @@ fn opening_a_diff_lists_its_files_in_a_tree_of_their_folders(cx: &mut TestAppCon
     open(cx, window, &id, "Two files");
 
     wait_until(cx, window, "the file tree lists the files", |window, _| {
-        tree_rows(window) == ["src", "queue.rs", "notes.txt"]
+        tree_rows(window) == ["src", "queue.rs, modified", "notes.txt, added"]
     });
 }
 
@@ -208,7 +208,7 @@ fn selecting_a_file_in_the_tree_scrolls_the_diff_to_it(cx: &mut TestAppContext) 
             && window.try_find_by_label("Collapse short.txt").is_none()
     });
 
-    click_tree_row(cx, window, "short.txt");
+    click_tree_row(cx, window, "short.txt, added");
 
     wait_until(
         cx,
@@ -232,10 +232,11 @@ fn moving_the_tree_selection_with_the_keyboard_scrolls_the_diff_to_the_file(
         window,
         "the file tree and the start of long.txt are shown",
         |window, _| {
-            tree_rows(window) == ["long.txt", "short.txt"] && shows_second_line_of_long_txt(window)
+            tree_rows(window) == ["long.txt, added", "short.txt, added"]
+                && shows_second_line_of_long_txt(window)
         },
     );
-    click_tree_row(cx, window, "short.txt");
+    click_tree_row(cx, window, "short.txt, added");
     wait_until(
         cx,
         window,
@@ -296,7 +297,8 @@ fn the_file_tree_hides_to_a_strip_and_comes_back_for_every_diff(cx: &mut TestApp
 
     click(cx, window, "show-file-tree");
     wait_until(cx, window, "the file tree is back", |window, _| {
-        tree_rows(window) == ["src", "queue.rs", "notes.txt"] && file_tree_width(window) == px(320.)
+        tree_rows(window) == ["src", "queue.rs, modified", "notes.txt, added"]
+            && file_tree_width(window) == px(320.)
     });
 }
 
@@ -339,7 +341,7 @@ fn hovering_a_file_row_shows_its_full_path(cx: &mut TestAppContext) {
         !tree_rows(window).is_empty()
     });
 
-    hover_tree_row(cx, window, "queue.rs");
+    hover_tree_row(cx, window, "queue.rs, modified");
     cx.executor().advance_clock(PAST_TOOLTIP_SHOW_DELAY);
 
     wait_until(
@@ -368,29 +370,27 @@ fn hovering_a_folder_row_shows_its_path_with_a_trailing_slash(cx: &mut TestAppCo
     });
 }
 
-fn file_change_marks(window: &Window) -> Vec<String> {
-    window
-        .find_all("file-change")
-        .iter()
-        .map(|mark| mark.label().unwrap().to_owned())
-        .collect()
-}
-
 #[gpui_kit::test]
-fn each_file_row_is_marked_with_how_the_patch_changed_it(cx: &mut TestAppContext) {
+fn each_file_row_is_marked_and_labelled_with_how_the_patch_changed_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Every change", EVERY_FILE_CHANGE);
     let window = start_app(&daemon, cx);
     open(cx, window, &id, "Every change");
 
     wait_until(cx, window, "every file is marked", |window, _| {
-        file_change_marks(window)
-            == [
-                "Renamed from crates/cli/src/client.rs",
-                "Deleted",
-                "Modified",
-                "Added",
-            ]
+        window.find_all("file-change").len() == 4
+            && tree_rows(window)
+                == [
+                    "crates",
+                    "cli",
+                    "src",
+                    "connect.rs, renamed from crates/cli/src/client.rs",
+                    "daemon",
+                    "src",
+                    "legacy.rs, deleted",
+                    "main.rs, modified",
+                    "socket.rs, added",
+                ]
     });
 }
 
@@ -404,7 +404,11 @@ fn hovering_a_renamed_file_row_shows_its_old_and_new_paths(cx: &mut TestAppConte
         !tree_rows(window).is_empty()
     });
 
-    hover_tree_row(cx, window, "connect.rs");
+    hover_tree_row(
+        cx,
+        window,
+        "connect.rs, renamed from crates/cli/src/client.rs",
+    );
     cx.executor().advance_clock(PAST_TOOLTIP_SHOW_DELAY);
 
     wait_until(
@@ -453,7 +457,7 @@ fn filtering_narrows_the_tree_to_matching_files_and_their_folders(cx: &mut TestA
     filter_files(cx, window, "SOCK");
 
     wait_until(cx, window, "only socket.rs is left", |window, _| {
-        tree_rows(window) == ["crates", "daemon", "src", "socket.rs"]
+        tree_rows(window) == ["crates", "daemon", "src", "socket.rs, modified"]
     });
 }
 
@@ -465,7 +469,14 @@ fn the_filter_matches_folders_in_the_path_as_well_as_names(cx: &mut TestAppConte
     filter_files(cx, window, "daemon/");
 
     wait_until(cx, window, "the daemon's files are left", |window, _| {
-        tree_rows(window) == ["crates", "daemon", "src", "main.rs", "socket.rs"]
+        tree_rows(window)
+            == [
+                "crates",
+                "daemon",
+                "src",
+                "main.rs, modified",
+                "socket.rs, modified",
+            ]
     });
 }
 
@@ -475,13 +486,15 @@ fn filtering_opens_a_collapsed_folder_to_show_its_matches(cx: &mut TestAppContex
     let window = open_across_folders(cx, &daemon);
     click_tree_row(cx, window, "daemon");
     wait_until(cx, window, "the daemon folder is collapsed", |window, _| {
-        !tree_rows(window).iter().any(|row| row == "socket.rs")
+        !tree_rows(window)
+            .iter()
+            .any(|row| row == "socket.rs, modified")
     });
 
     filter_files(cx, window, "sock");
 
     wait_until(cx, window, "socket.rs shows again", |window, _| {
-        tree_rows(window) == ["crates", "daemon", "src", "socket.rs"]
+        tree_rows(window) == ["crates", "daemon", "src", "socket.rs, modified"]
     });
 }
 
@@ -498,9 +511,9 @@ fn selected_rows(window: &Window) -> Vec<String> {
 fn the_selected_file_stays_selected_while_it_still_matches(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let window = open_across_folders(cx, &daemon);
-    click_tree_row(cx, window, "socket.rs");
+    click_tree_row(cx, window, "socket.rs, modified");
     wait_until(cx, window, "socket.rs is selected", |window, _| {
-        selected_rows(window) == ["socket.rs"]
+        selected_rows(window) == ["socket.rs, modified"]
     });
 
     filter_files(cx, window, "sock");
@@ -510,8 +523,8 @@ fn the_selected_file_stays_selected_while_it_still_matches(cx: &mut TestAppConte
         window,
         "socket.rs is still selected in the narrowed tree",
         |window, _| {
-            tree_rows(window) == ["crates", "daemon", "src", "socket.rs"]
-                && selected_rows(window) == ["socket.rs"]
+            tree_rows(window) == ["crates", "daemon", "src", "socket.rs, modified"]
+                && selected_rows(window) == ["socket.rs, modified"]
         },
     );
 }
@@ -522,7 +535,7 @@ fn clearing_the_filter_restores_the_whole_tree(cx: &mut TestAppContext) {
     let window = open_across_folders(cx, &daemon);
     filter_files(cx, window, "readme");
     wait_until(cx, window, "only README.md is left", |window, _| {
-        tree_rows(window) == ["README.md"]
+        tree_rows(window) == ["README.md, modified"]
     });
 
     clear_file_filter(cx, window);
@@ -556,7 +569,7 @@ fn the_filter_leaves_every_file_in_the_diff(cx: &mut TestAppContext) {
         window,
         "the tree is filtered but the diff is not",
         |window, _| {
-            tree_rows(window) == ["README.md"]
+            tree_rows(window) == ["README.md, modified"]
                 && window
                     .try_find_by_label("Collapse crates/daemon/src/socket.rs")
                     .is_some()
@@ -572,14 +585,14 @@ fn selecting_a_filtered_file_scrolls_the_diff_to_it(cx: &mut TestAppContext) {
     let window = start_app(&daemon, cx);
     open(cx, window, &id, "Long diff");
     wait_until(cx, window, "the file tree is shown", |window, _| {
-        tree_rows(window) == ["long.txt", "short.txt"]
+        tree_rows(window) == ["long.txt, added", "short.txt, added"]
     });
     filter_files(cx, window, "short");
     wait_until(cx, window, "only short.txt is left", |window, _| {
-        tree_rows(window) == ["short.txt"]
+        tree_rows(window) == ["short.txt, added"]
     });
 
-    click_tree_row(cx, window, "short.txt");
+    click_tree_row(cx, window, "short.txt, added");
 
     wait_until(
         cx,
@@ -601,13 +614,13 @@ fn the_filter_starts_empty_for_every_diff(cx: &mut TestAppContext) {
     });
     filter_files(cx, window, "notes");
     wait_until(cx, window, "only notes.txt is left", |window, _| {
-        tree_rows(window) == ["notes.txt"]
+        tree_rows(window) == ["notes.txt, added"]
     });
 
     open(cx, window, &second, "Second");
 
     wait_until(cx, window, "the next diff shows every file", |window, _| {
         window.try_find_by_label("Collapse notes.txt").is_some()
-            && tree_rows(window) == ["src", "queue.rs", "notes.txt"]
+            && tree_rows(window) == ["src", "queue.rs, modified", "notes.txt, added"]
     });
 }
