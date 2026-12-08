@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Escape, Textarea, TextareaState};
+use gpui_kit::component::input::{Enter, Escape, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, ParentElement,
-    SharedString, Styled, TestSupportExt, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, KeyBinding,
+    ParentElement, SharedString, Styled, TestSupportExt, Window, div, prelude::*,
 };
 
 use crate::ui::QueueWindow;
@@ -13,8 +13,21 @@ use crate::ui::annotation::AnnotationDraft;
 use crate::ui::recorded_decision::finished_annotation;
 
 const COMMENT_LABEL: &str = "Comment";
+const COMMENT_BOX_CONTEXT: &str = "AnnotationComment";
+
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "ctrl-enter",
+        Enter {
+            secondary: true,
+            shift: false,
+        },
+        Some(&format!("{COMMENT_BOX_CONTEXT} > Input")),
+    )]);
+}
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type EnterHandler = Rc<dyn Fn(&Enter, &mut Window, &mut App)>;
 type EscapeHandler = Rc<dyn Fn(&Escape, &mut Window, &mut App)>;
 
 pub struct AnnotationCard {
@@ -23,6 +36,7 @@ pub struct AnnotationCard {
     is_saved: bool,
     can_save: bool,
     save: ClickHandler,
+    save_on_secondary_enter: EnterHandler,
     edit: ClickHandler,
     cancel: ClickHandler,
     discard_if_fresh_and_blank: EscapeHandler,
@@ -40,11 +54,17 @@ impl AnnotationCard {
             comment: annotation.comment.clone(),
             is_saved: annotation.is_saved(),
             can_save: annotation.can_save(cx),
-            save: annotation_listener(
-                annotation.id.clone(),
-                |queue_window, id, _, cx| queue_window.save_annotation(id, cx),
-                cx,
-            ),
+            save: annotation_listener(annotation.id.clone(), QueueWindow::save_annotation, cx),
+            save_on_secondary_enter: {
+                let id = annotation.id.clone();
+                Rc::new(cx.listener(move |queue_window, enter: &Enter, window, cx| {
+                    if enter.secondary {
+                        queue_window.save_annotation(&id, window, cx)
+                    } else {
+                        cx.propagate()
+                    }
+                }))
+            },
             edit: annotation_listener(annotation.id.clone(), QueueWindow::edit_annotation, cx),
             cancel: annotation_listener(annotation.id.clone(), QueueWindow::cancel_annotation, cx),
             discard_if_fresh_and_blank: {
@@ -72,6 +92,7 @@ impl AnnotationCard {
     fn unsaved(&self, editable: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (save, cancel) = (self.save.clone(), self.cancel.clone());
+        let save_on_secondary_enter = self.save_on_secondary_enter.clone();
         let discard_if_fresh_and_blank = self.discard_if_fresh_and_blank.clone();
         div()
             .flex()
@@ -104,6 +125,10 @@ impl AnnotationCard {
                 div()
                     .id("annotation-comment")
                     .test_support()
+                    .key_context(COMMENT_BOX_CONTEXT)
+                    .on_action(move |enter: &Enter, window, cx| {
+                        save_on_secondary_enter(enter, window, cx)
+                    })
                     .on_action(move |escape: &Escape, window, cx| {
                         discard_if_fresh_and_blank(escape, window, cx)
                     })

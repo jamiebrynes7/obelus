@@ -780,11 +780,16 @@ impl QueueWindow {
         cx.notify();
     }
 
-    pub fn save_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
+    pub fn save_annotation(
+        &mut self,
+        annotation: &ElementId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(annotation_draft) = self.editable_annotation(annotation, cx)
             && annotation_draft.save(cx)
         {
-            cx.notify();
+            self.focus_window(window, cx);
         }
     }
 

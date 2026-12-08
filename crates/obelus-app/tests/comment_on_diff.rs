@@ -1011,6 +1011,48 @@ fn cancelling_a_new_comment_discards_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cmd_enter_in_a_comment_saves_it(cx: &mut TestAppContext) {
+    assert_enter_chord_saves_the_comment("cmd-enter", cx);
+}
+
+#[gpui_kit::test]
+fn ctrl_enter_in_a_comment_saves_it(cx: &mut TestAppContext) {
+    assert_enter_chord_saves_the_comment("ctrl-enter", cx);
+}
+
+fn assert_enter_chord_saves_the_comment(chord: &str, cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "return the error");
+
+    act(cx, window, |window, cx| window.press(chord, cx));
+    wait_until(cx, window, "the comment is saved", |window, _| {
+        saved_comment(window, 0).as_deref() == Some("return the error")
+    });
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("return the error")
+    );
+}
+
+#[gpui_kit::test]
+fn cmd_enter_in_a_blank_comment_keeps_it_open(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    type_comment(cx, window, 0, "");
+
+    act(cx, window, |window, cx| window.press("cmd-enter", cx));
+    cx.run_until_parked();
+
+    act(cx, window, |window, _| assert!(has_comment_box(window, 0)));
+    assert_eq!(save_disabled(cx, window, 0), Some(true));
+}
+
+#[gpui_kit::test]
 fn escape_in_a_new_blank_comment_discards_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
