@@ -7,6 +7,7 @@ use obelus_protocol::{Anchor, Decision};
 
 use crate::content::{LoadFailure, OpenSession};
 use crate::daemon::Connection;
+use crate::queue::SessionQueue;
 use crate::ui::QueueWindow;
 use crate::ui::comments_column::CommentsColumn;
 use crate::ui::decision_draft::DecisionDraft;
@@ -14,9 +15,11 @@ use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::file_tree;
 use crate::ui::lightbox::lightbox;
 use crate::ui::navigator::NavigatorColumn;
+use crate::ui::nothing_to_review::nothing_to_review;
 use crate::ui::review_description::review_description;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_content::{ShownContent, ShownPatch};
+use crate::ui::sidebar::SidebarView;
 use crate::ui::{diff, markdown, notice};
 
 pub enum OpenDecision<'a> {
@@ -46,8 +49,14 @@ pub struct ContentColumns {
     pub comments: CommentsColumn,
 }
 
+pub struct ContentSessions<'a> {
+    pub open: &'a OpenSession<ShownContent>,
+    pub queue: &'a SessionQueue,
+    pub listed: SidebarView,
+}
+
 pub fn content_pane(
-    open_session: &OpenSession<ShownContent>,
+    sessions: ContentSessions<'_>,
     connection: &Connection,
     decision: Option<&OpenDecision>,
     columns: ContentColumns,
@@ -62,7 +71,21 @@ pub fn content_pane(
         .flex_1()
         .min_h_0()
         .w_full();
-    match open_session {
+    let ContentSessions {
+        open,
+        queue,
+        listed,
+    } = sessions;
+    match open {
+        OpenSession::Nothing
+            if listed == SidebarView::Pending
+                && *connection == Connection::Connected
+                && !queue.has_pending() =>
+        {
+            column
+                .children(find_bar)
+                .child(pane.child(nothing_to_review(cx)))
+        }
         OpenSession::Nothing => {
             column
                 .children(find_bar)

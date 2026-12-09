@@ -658,3 +658,44 @@ fn a_pending_session_stays_open_across_a_visit_to_done(cx: &mut TestAppContext) 
         },
     );
 }
+
+#[gpui_kit::test]
+fn done_offers_its_sessions_to_select_while_nothing_is_pending(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        shown(window, "nothing-to-review") && shown(window, "show-done")
+    });
+
+    show_done(cx, window);
+
+    wait_until(
+        cx,
+        window,
+        "Done offers its sessions to select",
+        |window, _| {
+            listed_titles(window) == ["Plan"]
+                && shown(window, "no-open-session")
+                && !shown(window, "nothing-to-review")
+        },
+    );
+
+    back_to_pending(cx, window);
+
+    wait_until(
+        cx,
+        window,
+        "nothing to review is shown again",
+        |window, _| shown(window, "nothing-to-review") && !shown(window, "no-open-session"),
+    );
+}
