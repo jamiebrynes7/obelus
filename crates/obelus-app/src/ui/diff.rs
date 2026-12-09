@@ -32,9 +32,10 @@ use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::find_query::FindQuery;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
-use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
+use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::reviewed_files::ReviewedFiles;
+use crate::ui::step_direction::StepDirection;
 
 const HEADER_SUFFIX_TRAILING_MARGIN: Pixels = px(8.);
 
@@ -330,7 +331,7 @@ impl Findable for ReviewDiff {
         self.reveal_current_match(cx);
     }
 
-    fn step(&mut self, direction: FindDirection, cx: &mut App) {
+    fn step(&mut self, direction: StepDirection, cx: &mut App) {
         self.matches.step(direction);
         self.reveal_current_match(cx);
     }

@@ -13,8 +13,9 @@ use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::excerpt::first_non_blank_line;
 use crate::ui::find_query::FindQuery;
-use crate::ui::lightbox::Lightbox;
-use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
+use crate::ui::lightbox::{Lightbox, step_from};
+use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
+use crate::ui::step_direction::StepDirection;
 
 pub enum SpotContent<'a> {
     Text(&'a Entity<TextViewState>),
@@ -29,6 +30,7 @@ pub struct ShownDoc {
     texts: Vec<(DocSpot, Entity<TextViewState>)>,
     text_index: HashMap<DocSpot, usize>,
     image_loads: HashMap<Arc<str>, ImageLoad>,
+    first_image_in_doc_order: HashMap<DocSpot, usize>,
     lightbox: Option<Lightbox>,
     matches: Matches<DocMatch>,
     pointed_out: Option<PointedOut>,
@@ -44,7 +46,11 @@ impl ShownDoc {
     pub fn new(annotated: AnnotatedDoc, cx: &mut App) -> Self {
         let mut texts = Vec::new();
         let mut image_loads = HashMap::new();
+        let mut first_image_in_doc_order = HashMap::new();
+        let mut images_before = 0;
         let mut show = |spot: DocSpot, rendered: &str, images: &SpotImages, cx: &mut App| {
+            first_image_in_doc_order.insert(spot, images_before);
+            images_before += images.all().len();
             for image in images.all() {
                 image_loads.insert(Arc::clone(&image.name), ImageLoad::Loading);
             }
@@ -81,6 +87,7 @@ impl ShownDoc {
             texts,
             text_index,
             image_loads,
+            first_image_in_doc_order,
             lightbox: None,
             matches: Matches::default(),
             pointed_out: None,
@@ -101,14 +108,40 @@ impl ShownDoc {
         }
     }
 
-    pub fn open_lightbox(&mut self, block: usize, image: DocImage) -> Option<&mut Lightbox> {
+    pub fn open_lightbox(&mut self, in_doc_order: usize) -> Option<&mut Lightbox> {
+        self.lightbox = Some(self.lightbox_of(in_doc_order)?);
+        self.lightbox.as_mut()
+    }
+
+    fn lightbox_of(&self, in_doc_order: usize) -> Option<Lightbox> {
+        let (block, image) = self.annotated.doc.images_in_order().nth(in_doc_order)?;
         let Some(ImageLoad::Loaded(drawn)) = self.image_loads.get(&image.name) else {
             return None;
         };
-        let drawn = Arc::clone(drawn);
         let details = *self.annotated.attachments.get(&*image.name)?;
-        self.lightbox = Some(Lightbox::of(block, image, drawn, details)?);
-        self.lightbox.as_mut()
+        Lightbox::of(
+            block,
+            image.clone(),
+            in_doc_order,
+            Arc::clone(drawn),
+            details,
+        )
+    }
+
+    pub fn step_lightbox(&mut self, direction: StepDirection) -> bool {
+        let Some(open) = &self.lightbox else {
+            return false;
+        };
+        let Some(stepped) = step_from(
+            open.in_doc_order(),
+            self.annotated.doc.images_in_order().count(),
+            direction,
+            |in_doc_order| self.lightbox_of(in_doc_order),
+        ) else {
+            return false;
+        };
+        self.lightbox = Some(open.stepped_to(stepped));
+        true
     }
 
     pub fn close_lightbox(&mut self) -> Option<Lightbox> {
@@ -132,14 +165,18 @@ impl ShownDoc {
         spot: DocSpot,
         images: &'a SpotImages,
     ) -> Option<SpotContent<'a>> {
+        let first_image = *self.first_image_in_doc_order.get(&spot)?;
         let Some(index) = self.text_index.get(&spot) else {
-            return self.drawn_images(images.all()).map(SpotContent::Images);
+            return self
+                .drawn_images(first_image, images.all())
+                .map(SpotContent::Images);
         };
         let (_, text) = self.texts.get(*index)?;
         let drawn: Vec<_> = match images {
             SpotImages::InText(images) => images
                 .iter()
-                .filter_map(|image| self.drawn_image(image))
+                .enumerate()
+                .filter_map(|(position, image)| self.drawn_image(first_image + position, image))
                 .collect(),
             SpotImages::None | SpotImages::Standalone(_) => Vec::new(),
         };
@@ -150,16 +187,29 @@ impl ShownDoc {
         })
     }
 
-    fn drawn_images<'a>(&'a self, images: &'a [DocImage]) -> Option<Vec<DrawnImage<'a>>> {
+    fn drawn_images<'a>(
+        &'a self,
+        first_image: usize,
+        images: &'a [DocImage],
+    ) -> Option<Vec<DrawnImage<'a>>> {
         if images.is_empty() {
             return None;
         }
-        images.iter().map(|image| self.drawn_image(image)).collect()
+        images
+            .iter()
+            .enumerate()
+            .map(|(position, image)| self.drawn_image(first_image + position, image))
+            .collect()
     }
 
-    fn drawn_image<'a>(&'a self, image: &'a DocImage) -> Option<DrawnImage<'a>> {
+    fn drawn_image<'a>(
+        &'a self,
+        in_doc_order: usize,
+        image: &'a DocImage,
+    ) -> Option<DrawnImage<'a>> {
         Some(DrawnImage {
             image,
+            in_doc_order,
             details: *self.annotated.attachments.get(&*image.name)?,
             load: self.image_loads.get(&image.name)?,
         })
@@ -264,7 +314,7 @@ impl Findable for ShownDoc {
         self.reveal_current_match(cx);
     }
 
-    fn step(&mut self, direction: FindDirection, cx: &mut App) {
+    fn step(&mut self, direction: StepDirection, cx: &mut App) {
         self.matches.step(direction);
         self.highlight_matches(cx);
         self.reveal_current_match(cx);

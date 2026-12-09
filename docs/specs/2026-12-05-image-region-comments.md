@@ -161,7 +161,9 @@ A region annotation extends the annotate file anchor, the way `columns` narrows 
 
 - Opens over the content pane with the image fitted to it. A top bar holds three tools: **zoom**,
   **pan** and **region**. Region is selected when it opens. Esc or clicking outside the image
-  closes it.
+  closes it. Left and Right step to the previous and next image in document order (block order,
+  then position within the block, table cells included), skipping any that cannot open (not yet
+  loaded, or with no size) and stopping at the first and last; while a region comment is focused they move its caret instead.
 - **Pending session:** dragging with the region tool draws a rectangle. Releasing opens a comment
   box beside it, and saving adds an annotation to the decision draft. The lightbox outlines every
   region on the image, and clicking one edits its comment. A saved region comment also appears as

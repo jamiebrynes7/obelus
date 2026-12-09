@@ -7,7 +7,7 @@ use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::ImageDefinitions;
 
-use crate::content::doc_image::{SpotImages, spot_images, with_images_as_alt_text};
+use crate::content::doc_image::{DocImage, SpotImages, spot_images, with_images_as_alt_text};
 use crate::content::markdown_table::Table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +71,28 @@ impl MarkdownDoc {
 
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    pub fn images_in_order(&self) -> impl Iterator<Item = (usize, &DocImage)> {
+        self.blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(index, block)| block.images_in_order().map(move |image| (index, image)))
+    }
+}
+
+impl Block {
+    fn images_in_order(&self) -> Box<dyn Iterator<Item = &DocImage> + '_> {
+        match &self.table {
+            Some(table) => Box::new(
+                table
+                    .rows
+                    .iter()
+                    .flatten()
+                    .flat_map(|cell| cell.images.all()),
+            ),
+            None => Box::new(self.images.all().iter()),
+        }
     }
 }
 
@@ -563,6 +585,30 @@ mod tests {
 
         assert_eq!(&*doc.blocks()[0].rendered, "- see [a][x]\n\n[x]: /x");
         assert_eq!(&*doc.blocks()[0].accessible_name, "see a");
+    }
+
+    #[test]
+    fn a_docs_images_are_in_block_order_then_in_order_within_their_block() {
+        let doc = MarkdownDoc::parse(
+            "![a](a.png)\n\nSee ![b](b.png) and ![c](c.png).\n\n| x | y |\n| - | - |\n| ![d](d.png) | ![e](e.png) |\n| ![f](f.png) | z |\n\n![g](g.png)\n",
+        );
+
+        let images: Vec<_> = doc
+            .images_in_order()
+            .map(|(block, image)| (block, &*image.name))
+            .collect();
+        assert_eq!(
+            images,
+            [
+                (0, "a.png"),
+                (1, "b.png"),
+                (1, "c.png"),
+                (2, "d.png"),
+                (2, "e.png"),
+                (2, "f.png"),
+                (3, "g.png"),
+            ]
+        );
     }
 
     #[test]

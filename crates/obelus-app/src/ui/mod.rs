@@ -38,6 +38,7 @@ mod shown_content;
 mod shown_doc;
 mod sidebar;
 mod status;
+mod step_direction;
 mod table_of_contents;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;

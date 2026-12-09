@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
-use crate::content::{DocImage, LoadFailure, OpenSession, Resolved, SessionContent};
+use crate::content::{LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
@@ -23,15 +23,17 @@ use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
 use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar, query_from_selection};
 use crate::ui::lightbox::{
-    CloseLightbox, Lightbox, LightboxMode, LightboxTool, Press, Release, recorded_in,
+    CloseLightbox, Lightbox, LightboxMode, LightboxTool, NextImage, Press, PreviousImage, Release,
+    recorded_in,
 };
-use crate::ui::matches::{FindDirection, Findable};
+use crate::ui::matches::Findable;
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
 use crate::ui::sidebar::{SidebarSessions, SidebarView, SidebarWidth};
+use crate::ui::step_direction::StepDirection;
 use crate::ui::title_bar::{TitleBarPress, TitleBarRows};
 use crate::ui::{content, sidebar};
 
@@ -223,15 +225,14 @@ impl QueueWindow {
 
     pub fn open_lightbox(
         &mut self,
-        block: usize,
-        image: DocImage,
+        in_doc_order: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let focused = window.focused(cx);
         let Some(lightbox) = self
             .shown_doc_mut()
-            .and_then(|doc| doc.open_lightbox(block, image))
+            .and_then(|doc| doc.open_lightbox(in_doc_order))
         else {
             return;
         };
@@ -243,6 +244,19 @@ impl QueueWindow {
     pub fn close_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.dismiss_lightbox(window, cx) {
             cx.propagate();
+        }
+    }
+
+    fn step_lightbox(&mut self, direction: StepDirection, cx: &mut Context<Self>) {
+        let Some(doc) = self
+            .shown_doc_mut()
+            .filter(|doc| doc.lightboxed().is_some())
+        else {
+            cx.propagate();
+            return;
+        };
+        if doc.step_lightbox(direction) {
+            cx.notify();
         }
     }
 
@@ -779,7 +793,7 @@ impl QueueWindow {
         }
     }
 
-    pub fn step_match(&mut self, direction: FindDirection, cx: &mut Context<Self>) {
+    pub fn step_match(&mut self, direction: StepDirection, cx: &mut Context<Self>) {
         if !self.find_bar.as_ref().is_some_and(FindBar::is_open) {
             return;
         }
@@ -1128,11 +1142,19 @@ impl Render for QueueWindow {
             .on_action(
                 cx.listener(|this, _: &CloseLightbox, window, cx| this.close_lightbox(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &PreviousImage, _, cx| {
+                this.step_lightbox(StepDirection::Previous, cx)
+            }))
             .on_action(
-                cx.listener(|this, _: &FindNext, _, cx| this.step_match(FindDirection::Next, cx)),
+                cx.listener(|this, _: &NextImage, _, cx| {
+                    this.step_lightbox(StepDirection::Next, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &FindNext, _, cx| this.step_match(StepDirection::Next, cx)),
             )
             .on_action(cx.listener(|this, _: &FindPrevious, _, cx| {
-                this.step_match(FindDirection::Previous, cx)
+                this.step_match(StepDirection::Previous, cx)
             }))
             .flex()
             .bg(theme.background)
@@ -1983,13 +2005,17 @@ mod tests {
     }
 
     fn file_doc_with_an_image(daemon: &TestDaemon) -> SessionId {
+        file_doc_with(daemon, "# Queue\n\n![the queue](queue.png)\n")
+    }
+
+    fn file_doc_with(daemon: &TestDaemon, snapshot: &str) -> SessionId {
         let mut client =
             Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
                 .unwrap();
         let id = client
             .create(NewSession {
                 filing: annotate_filing("Queue redesign", "/repos/alpha"),
-                snapshot: "# Queue\n\n![the queue](queue.png)\n".to_owned(),
+                snapshot: snapshot.to_owned(),
                 description: None,
                 attachments: vec![AttachmentDeclaration {
                     name: "queue.png".to_owned(),
@@ -2025,13 +2051,22 @@ mod tests {
         daemon: &TestDaemon,
         cx: &mut TestAppContext,
     ) -> (WindowHandle<QueueWindow>, SessionId) {
-        let id = file_doc_with_an_image(daemon);
+        lightbox_open_on_the_first_image_of(file_doc_with_an_image(daemon), daemon, cx)
+    }
+
+    fn lightbox_open_on_the_first_image_of(
+        id: SessionId,
+        daemon: &TestDaemon,
+        cx: &mut TestAppContext,
+    ) -> (WindowHandle<QueueWindow>, SessionId) {
         let (window, queue) = queue_window_and_its_queue(daemon, cx);
         wait_until_listed(cx, &queue, 1);
         open_and_show(cx, window, &id);
         let give_up_at = Instant::now() + DEADLINE;
         while rendered(cx, window, |window| {
-            window.try_find("image-shown").is_none()
+            window.find_all("image-shown").is_empty()
+                || !window.find_all("image-loading").is_empty()
+                || !window.find_all("image-decoding").is_empty()
         }) {
             assert!(
                 Instant::now() < give_up_at,
@@ -2040,7 +2075,9 @@ mod tests {
             thread::sleep(RECONNECT_INTERVAL);
         }
         cx.update_window(window.into(), |_, window, cx| {
-            window.click(("drawn-image", 0usize), cx)
+            window
+                .within(("block", 1usize))
+                .click(("drawn-image", 0usize), cx)
         })
         .unwrap();
         (window, id)
@@ -2080,6 +2117,42 @@ mod tests {
 
         assert!(rendered(cx, window, |window| {
             window.try_find("region-being-drawn").is_none()
+        }));
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.drag_in_lightbox(image.origin, cx);
+                queue_window.release_in_lightbox(window, cx);
+            })
+            .unwrap();
+        window
+            .update(cx, |queue_window, _, _| {
+                assert!(queue_window.decision_drafts[&id].annotations().is_empty());
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_region_being_drawn_as_the_lightbox_steps_to_another_image_is_dropped(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let id = file_doc_with(
+            &daemon,
+            "# Queue\n\n![first](queue.png)\n\n![second](queue.png)\n",
+        );
+        let (window, id) = lightbox_open_on_the_first_image_of(id, &daemon, cx);
+        let image = rendered(cx, window, |window| window.find("lightbox-zoomed").bounds());
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.press_in_lightbox(image.center(), false, window, cx);
+                queue_window.drag_in_lightbox(image.bottom_right(), cx);
+                queue_window.step_lightbox(StepDirection::Next, cx);
+            })
+            .unwrap();
+
+        assert!(rendered(cx, window, |window| {
+            window.find("lightbox").label() == Some("second")
+                && window.try_find("region-being-drawn").is_none()
         }));
         window
             .update(cx, |queue_window, window, cx| {
