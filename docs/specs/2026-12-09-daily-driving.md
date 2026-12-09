@@ -102,8 +102,10 @@ plannotator.
 ### obelus: the callers
 
 - **`task-implementer`** and **`orchestrated-implementer`**, user code review step: use
-  `requesting-user-review` for a code review instead of `plannotator-user-code-review`. The
-  held findings from the subagent review go in the review's description. The acceptance step's
+  `requesting-user-review` for a code review instead of `plannotator-user-code-review`. Findings
+  from the subagent review are fixed, filed as follow-ups, or asked of the user before the
+  review is filed; the review's description reports what was asked and decided, and asks
+  nothing. The acceptance step's
   "plannotator loop" becomes "the acceptance loop", with routing unchanged in substance:
   approved continues, `changes_requested` (was `annotated`) re-renders and re-files, `dismissed`
   (or any failure to get a decision) records `Acceptance: declined`.

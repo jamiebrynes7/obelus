@@ -18,7 +18,7 @@ obelus review --title "<what is under review>" [--base origin/main] --descriptio
 - The caller says which diff to file. Without `--base`, the diff is the working tree, untracked files included, against `HEAD`: the uncommitted change only. With `--base origin/main`, it is the working tree against the merge-base with `origin/main`: everything on the branch, committed or not.
 - The title names the change so it stands apart in the queue: for a bean, `<bean-id>: <bean title>`.
 - Write the description to a file outside the repo (`mktemp`). It is markdown the user reads above the diff: what changed and why, and where to start reading. Leave `--description-file` off only when the diff explains itself.
-- The user can annotate diff lines but not the description. So number anything in the description that needs the user's decision (**D1**, **D2**, …) and ask them to answer each by number in the overall comment.
+- The description describes; it does not ask. The user can annotate diff lines but not the description, and an approval does not wait on it, so settle any question with the user before filing.
 
 **A document:**
 
@@ -62,8 +62,6 @@ Each annotation has a `comment` and a `quote` (the anchored text verbatim, which
 3. Report the triage to the user, then file a **new** session for the revised work and wait again. Repeat until the decision is `approved` or `dismissed`.
 
 **`approved`.** Handle any annotations and comment the same way (approve-with-nits), then carry on as approved. Do not file again.
-
-With either decision, check the overall comment for an answer to every numbered decision in the description. One left unanswered is still the user's to make: ask them before acting on it, never pick a default.
 
 **`dismissed`.** Report it and return. The skill that asked for the review decides what a dismissal means.
 

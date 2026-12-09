@@ -17,7 +17,7 @@ The pull toward doing the work yourself is strongest when a child stalls or a be
 
 `max-tasks` counts units **landed**, not dispatched. When the user gives no `model`, use your own model id — children inherit the orchestrator's model unless overridden. `dispatch` has no default of its own, because a script cannot see which model you are. `model` is passed straight to `paseo run --provider` for every child, so it takes either a bare model (`claude-sonnet-5`, which `dispatch` qualifies to `claude/claude-sonnet-5`) or a full `provider/model` string. `paseo provider models claude` lists valid ids, and `dispatch` rejects an unknown one before it claims anything — `paseo run` itself accepts a bogus model id without complaint and lets the child fail on its first provider call, minutes later and out of view.
 
-Concurrency is bounded by the user's attention, not machine capacity: each child stops for a code review inside its own workspace, so N is how many diffs they are willing to hold in flight. Do not raise the number they gave you because slots look idle.
+Concurrency is bounded by the user's attention, not machine capacity: each child stops for questions on review findings it is unsure of and for a code review inside its own workspace, so N is how many diffs they are willing to hold in flight. Do not raise the number they gave you because slots look idle.
 
 ## The scripts own the mechanics
 
