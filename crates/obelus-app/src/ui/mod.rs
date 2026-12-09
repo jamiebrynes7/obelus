@@ -16,6 +16,7 @@ mod file_tree;
 mod file_tree_items;
 mod find_bar;
 mod find_query;
+mod finished_annotation;
 mod image_regions;
 mod image_zoom;
 mod lightbox;

@@ -979,6 +979,8 @@ fn a_new_comment_is_unsaved_until_saved_and_then_reads_as_finished(cx: &mut Test
         let comment = window.within(("annotation", 0usize));
         assert!(comment.try_find("annotation-comment").is_none());
         assert!(comment.try_find("unsaved-comment").is_none());
+        assert_eq!(comment.find("edit-annotation").label(), Some("Edit"));
+        assert_eq!(comment.find("remove-annotation").label(), Some("Remove"));
     });
 }
 

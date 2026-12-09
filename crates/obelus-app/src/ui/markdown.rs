@@ -17,8 +17,8 @@ use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::drawn_image::drawn_image_row;
 use crate::ui::excerpt::{Excerpt, excerpt};
+use crate::ui::finished_annotation::recorded_annotation;
 use crate::ui::image_regions::{OutlinedRegions, RecordedRegion, recorded_regions};
-use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::shown_doc::{ShownDoc, SpotContent};
 use crate::ui::table_of_contents::table_of_contents;
 

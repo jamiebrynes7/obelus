@@ -1,6 +1,6 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled,
+    AnyElement, App, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
 };
 use jiff::Timestamp;
@@ -9,8 +9,6 @@ use obelus_protocol::Decision;
 
 use crate::ui::session_labels::relative_day;
 use crate::ui::verdict::{verdict_color, verdict_label};
-
-pub const LOCATION_ID: &str = "annotation-location";
 
 pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
     let verdict = decision.ruling.verdict;
@@ -50,63 +48,4 @@ pub fn recorded_comment(decision: &Decision) -> Option<AnyElement> {
             .child(comment)
             .into_any_element(),
     )
-}
-
-pub fn recorded_annotation(
-    id: impl Into<ElementId>,
-    location: Option<SharedString>,
-    comment: &str,
-    cx: &App,
-) -> AnyElement {
-    finished_annotation(id, location, comment, None, cx)
-}
-
-pub fn finished_annotation(
-    id: impl Into<ElementId>,
-    location: Option<SharedString>,
-    comment: &str,
-    actions: Option<AnyElement>,
-    cx: &App,
-) -> AnyElement {
-    let comment = SharedString::from(comment.to_owned());
-    let theme = cx.theme();
-    div()
-        .id(id)
-        .role(Role::Note)
-        .test_support()
-        .aria_label(comment.clone())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.muted)
-        .when(location.is_some() || actions.is_some(), |card| {
-            card.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_x_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .children(location.map(|location| {
-                                div()
-                                    .id(LOCATION_ID)
-                                    .test_support()
-                                    .aria_label(location.clone())
-                                    .child(location)
-                            })),
-                    )
-                    .children(actions),
-            )
-        })
-        .child(div().text_sm().child(comment))
-        .into_any_element()
 }

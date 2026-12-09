@@ -16,9 +16,11 @@ icon_assets!(
         MessageSquareText,
         PanelLeftClose,
         PanelLeftOpen,
+        Pencil,
         SquareDashed,
         Table,
         TableOfContents,
+        Trash,
         ZoomIn
     ]
 );
@@ -68,9 +70,11 @@ mod tests {
             IconName::FolderTree,
             IconName::PanelLeftClose,
             IconName::PanelLeftOpen,
+            IconName::Pencil,
             IconName::Plus,
             IconName::Table,
             IconName::TableOfContents,
+            IconName::Trash,
         ] {
             let path = icon.path();
             assert!(

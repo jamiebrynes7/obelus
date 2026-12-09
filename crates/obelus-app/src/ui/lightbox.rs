@@ -19,11 +19,11 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::content::OpenDecision;
+use crate::ui::finished_annotation::recorded_annotation;
 use crate::ui::image_regions::{
     RecordedRegion, fractions_of, pixel_region_of, recorded_regions, region_on, region_outline,
 };
 use crate::ui::image_zoom::ZoomedView;
-use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::redraw::redraw_after_this_draw;
 use crate::ui::step_direction::StepDirection;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;

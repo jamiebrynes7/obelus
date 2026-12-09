@@ -31,6 +31,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: doc_block_comments,
     },
     Scenario {
+        name: "doc-multi-line-comment-saved",
+        run: doc_multi_line_comment_saved,
+    },
+    Scenario {
         name: "doc-sections-commented-with-the-sidebar-hidden",
         run: doc_sections_commented_with_the_sidebar_hidden,
     },
@@ -117,6 +121,17 @@ fn doc_block_comments(harness: &mut Harness) -> anyhow::Result<()> {
     comment_on(harness, PARAGRAPH, 0, "Say why the queue comes first.")?;
     save(harness, 0)?;
     comment_on(harness, CODE, 1, "Pin the edition.")
+}
+
+fn doc_multi_line_comment_saved(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(
+        harness,
+        PARAGRAPH,
+        0,
+        "Say why the queue comes first: agents need somewhere to file work before there is anything to review it with.\nLink the spec too.",
+    )?;
+    save(harness, 0)
 }
 
 fn open_rollout_steps(harness: &mut Harness) -> anyhow::Result<()> {
