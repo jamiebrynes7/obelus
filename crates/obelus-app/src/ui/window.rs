@@ -16,7 +16,8 @@ use crate::content::{DocImage, LoadFailure, OpenSession, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
-use crate::ui::content::OpenDecision;
+use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
+use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
@@ -53,6 +54,7 @@ pub struct QueueWindow {
     sidebar_width: SidebarWidth,
     title_bar_press: TitleBarPress,
     navigator_column: NavigatorColumn,
+    comments_column: CommentsColumn,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     find_bar: Option<FindBar>,
     _rerender_on_link_change: Subscription,
@@ -112,6 +114,7 @@ impl QueueWindow {
             sidebar_width: SidebarWidth::default(),
             title_bar_press: TitleBarPress::default(),
             navigator_column: NavigatorColumn::default(),
+            comments_column: CommentsColumn::default(),
             annotating_selections_of: None,
             find_bar: None,
             _rerender_on_link_change: rerender_on_link_change,
@@ -491,31 +494,35 @@ impl QueueWindow {
         let Some(anchor) = anchor else {
             return;
         };
-        self.annotate(DraftAnchor::Doc(anchor), window, cx);
+        let Some(annotated) = self.annotate(DraftAnchor::Doc(anchor), window, cx) else {
+            return;
+        };
         if let Some(shown) = self.shown_doc() {
-            shown.comment_margin().reveal(spot.block);
+            shown.comments_list().reveal(annotated);
         }
     }
 
     pub fn toggle_located_comments(&mut self, block: usize, cx: &mut Context<Self>) {
         if let Some(shown) = self.shown_doc() {
-            shown.comment_margin().toggle_located(block);
+            shown.comments_list().toggle_located(block);
             cx.notify();
         }
     }
 
-    fn annotate(&mut self, anchor: DraftAnchor, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.decidable_session(cx) else {
-            return;
-        };
-        let Some(draft) = self.decision_drafts.get_mut(&id) else {
-            return;
-        };
-        if let Some(annotation) = draft.annotate(anchor, window, cx) {
-            let comment = annotation.comment.focus_handle(cx);
-            window.focus(&comment, cx);
-        }
+    fn annotate(
+        &mut self,
+        anchor: DraftAnchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ElementId> {
+        let id = self.decidable_session(cx)?;
+        let draft = self.decision_drafts.get_mut(&id)?;
         cx.notify();
+        let annotation = draft.annotate(anchor, window, cx)?;
+        let comment = annotation.comment.focus_handle(cx);
+        let annotated = annotation.id.clone();
+        window.focus(&comment, cx);
+        Some(annotated)
     }
 
     pub fn hover_diff_line(&mut self, line: &DiffLinePosition, cx: &mut Context<Self>) {
@@ -668,6 +675,13 @@ impl QueueWindow {
         }
     }
 
+    pub fn resize_comments(&mut self, width: CommentsWidth, cx: &mut Context<Self>) {
+        if self.comments_column.width != width {
+            self.comments_column.width = width;
+            cx.notify();
+        }
+    }
+
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open_session.open_id().is_none() {
             return;
@@ -770,9 +784,9 @@ impl QueueWindow {
                         .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
                 }
             }
-            DraftAnchor::Doc(anchor) => {
+            DraftAnchor::Doc(_) => {
                 if let Some(shown) = self.shown_doc() {
-                    shown.comment_margin().reveal(anchor.block());
+                    shown.comments_list().reveal(annotation.clone());
                 }
             }
         }
@@ -1029,7 +1043,10 @@ impl Render for QueueWindow {
             &self.open_session,
             self.link.read(cx).connection(),
             open_decision.as_ref(),
-            self.navigator_column,
+            ContentColumns {
+                navigator: self.navigator_column,
+                comments: self.comments_column,
+            },
             shown_find_bar,
             window.scale_factor(),
             cx,

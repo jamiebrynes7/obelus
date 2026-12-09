@@ -187,9 +187,9 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
     act(cx, window, |window, _| {
         assert!(!shown(window, "decision-actions"));
         let note = window.find_by_label("Why first?").bounds();
-        let annotated = window.find(("block", 1usize)).bounds();
-        assert!(annotated.right() < note.left());
-        assert!(annotated.top() <= note.top() && note.top() < annotated.bottom());
+        let column = window.find("comments-column").bounds();
+        assert!(column.left() < note.left() && note.right() <= column.right());
+        assert_eq!(window.find("comments-column").label(), Some("Comments · 1"));
     });
 }
 
@@ -220,8 +220,8 @@ fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_where_an_unplaced
             verdict: Verdict::ChangesRequested,
             comment: None,
             annotations: vec![
-                annotation(Anchor::File(on_ada), "Ada is away"),
                 annotation(Anchor::File(on_no_cell), "Lost its cell"),
+                annotation(Anchor::File(on_ada), "Ada is away"),
             ],
         },
     );
@@ -246,10 +246,40 @@ fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_where_an_unplaced
                 .map(|location| location.label().unwrap().to_owned())
                 .collect();
             locations.sort();
-            notes(window).len() == 2
+            notes(window) == ["Ada is away", "Lost its cell"]
                 && locations == ["/repos/alpha/doc.md · line 3, columns 1–2", "Owner · row 1"]
         },
     );
+}
+
+#[gpui_kit::test]
+fn a_decided_doc_without_annotations_says_it_has_no_comments(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the decided session is offered", |window, _| {
+        shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "the decided session is listed", |window, _| {
+        listed_titles(window) == ["Plan"]
+    });
+    click_row(cx, window, &decided);
+
+    wait_until(cx, window, "the column says there are none", |window, _| {
+        window
+            .try_find("no-comments")
+            .is_some_and(|hint| hint.label() == Some("No comments"))
+    });
 }
 
 #[gpui_kit::test]

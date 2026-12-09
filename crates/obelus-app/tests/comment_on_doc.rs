@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, ScrollDelta, TestAppContext, Window, point, px,
+    AnyWindowHandle, App, AppContext, ElementId, Pixels, ScrollDelta, TestAppContext, Window,
+    point, px,
 };
 use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
@@ -425,23 +426,65 @@ fn each_nested_list_item_takes_its_own_comment_apart_from_its_parent(cx: &mut Te
     );
 }
 
+fn in_comments_column(window: &Window, annotation: usize) -> bool {
+    let column = window.find("comments-column").bounds();
+    let card = window.find(("annotation", annotation)).bounds();
+    column.left() <= card.left() && card.right() <= column.right()
+}
+
+fn comments_heading(window: &Window) -> String {
+    window.find("comments-column").label().unwrap().to_owned()
+}
+
 #[gpui_kit::test]
-fn a_comment_opens_in_the_margin_beside_the_block_clicked(cx: &mut TestAppContext) {
+fn a_comment_opens_in_the_comments_column_which_counts_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    act(cx, window, |window, _| {
+        assert_eq!(comments_heading(window), "Comments · 0");
+        assert_eq!(
+            window.find("no-comments").label(),
+            Some("Click a block to comment")
+        );
+    });
 
     open_comment_on(cx, window, SECOND_LIST_ITEM, 0);
 
     act(cx, window, |window, _| {
-        let item = window.find(("block", SECOND_LIST_ITEM)).bounds();
-        let comment = window.find(("annotation", 0usize)).bounds();
-        assert!(item.right() < comment.left());
-        assert_eq!(item.top(), comment.top());
+        assert!(in_comments_column(window, 0));
+        assert_eq!(comments_heading(window), "Comments · 1");
+        assert!(window.try_find("no-comments").is_none());
     });
 }
 
 #[gpui_kit::test]
-fn comments_on_adjacent_blocks_stack_in_the_margin_without_moving_the_doc(cx: &mut TestAppContext) {
+fn the_reading_column_is_centred_in_the_doc_pane_with_the_contents_open_or_hidden(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    comment_on(cx, window, PARAGRAPH, 0, "say why");
+    let assert_centred = |window: &Window| {
+        let pane = window.find("markdown-doc").bounds();
+        let heading = window.find(("block", 0usize)).bounds();
+        assert!((pane.center().x - heading.center().x).abs() < px(1.));
+    };
+    act(cx, window, |window, _| assert_centred(window));
+
+    act(cx, window, |window, cx| {
+        window.click("hide-table-of-contents", cx)
+    });
+    wait_until(cx, window, "the contents are hidden", |window, _| {
+        window.try_find("show-table-of-contents").is_some()
+    });
+
+    act(cx, window, |window, _| assert_centred(window));
+}
+
+#[gpui_kit::test]
+fn comments_are_listed_in_the_order_of_their_blocks_whatever_order_they_were_left_in(
+    cx: &mut TestAppContext,
+) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
     let block_tops = |cx: &mut TestAppContext| {
@@ -454,34 +497,25 @@ fn comments_on_adjacent_blocks_stack_in_the_margin_without_moving_the_doc(cx: &m
     };
     let uncommented = block_tops(cx);
 
-    comment_on(
-        cx,
-        window,
-        SECOND_LIST_ITEM - 1,
-        0,
-        "a comment long enough to wrap onto several lines of the margin",
-    );
-    open_comment_on(cx, window, SECOND_LIST_ITEM, 1);
+    comment_on(cx, window, CODE, 0, "pin it");
+    comment_on(cx, window, PARAGRAPH, 1, "say why");
+    comment_on(cx, window, CODE, 2, "and the edition");
 
-    wait_until(
-        cx,
-        window,
-        "the second comment sits below the first",
-        |window, _| {
-            let first = window.find(("annotation", 0usize)).bounds();
-            let second = window.find(("annotation", 1usize)).bounds();
-            first.bottom() <= second.top()
-        },
-    );
+    act(cx, window, |window, _| {
+        let top_of = |annotation: usize| window.find(("annotation", annotation)).bounds().top();
+        assert!(top_of(1) < top_of(0));
+        assert!(top_of(0) < top_of(2));
+        assert_eq!(comments_heading(window), "Comments · 3");
+    });
     assert_eq!(block_tops(cx), uncommented);
 }
 
-fn located_comment_groups(window: &Window) -> Vec<String> {
+fn located_comments(window: &Window) -> Vec<String> {
     window
         .find_all_by_label("Located")
         .iter()
-        .filter_map(|group| match group.path().last() {
-            Some(ElementId::NamedInteger(name, block)) => Some(format!("{name} {block}")),
+        .filter_map(|located| match located.path().last() {
+            Some(ElementId::NamedChild(card, _)) => Some(card.to_string()),
             _ => None,
         })
         .collect()
@@ -495,6 +529,7 @@ fn the_comment_icon_beside_a_block_locates_its_comments_until_clicked_again(
     let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
     comment_on(cx, window, PARAGRAPH, 0, "say why");
     comment_on(cx, window, CODE, 1, "pin it");
+    comment_on(cx, window, CODE, 2, "and the edition");
     let click_icon_of = |cx: &mut TestAppContext, block: usize| {
         act(cx, window, |window, cx| {
             window.within(("block", block)).click("locate-comments", cx)
@@ -506,21 +541,135 @@ fn the_comment_icon_beside_a_block_locates_its_comments_until_clicked_again(
         cx,
         window,
         "the code block's comments are located",
-        |window, _| located_comment_groups(window) == ["comments-on-block 4"],
+        |window, _| located_comments(window) == ["annotation-1", "annotation-2"],
     );
     click_icon_of(cx, PARAGRAPH);
     wait_until(
         cx,
         window,
         "the paragraph's comments are located instead",
-        |window, _| located_comment_groups(window) == ["comments-on-block 1"],
+        |window, _| located_comments(window) == ["annotation-0"],
     );
     click_icon_of(cx, PARAGRAPH);
     wait_until(cx, window, "no comments are located", |window, _| {
-        located_comment_groups(window).is_empty()
+        located_comments(window).is_empty()
     });
     act(cx, window, |window, _| {
         assert_eq!(comment_box_count(window), 0)
+    });
+}
+
+#[gpui_kit::test]
+fn the_comment_icon_scrolls_the_comments_column_to_the_block_s_first_comment(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let long_doc: String = (1..=20).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let (window, _) = start_annotating(&daemon, &long_doc, cx);
+    for block in 0..12 {
+        comment_on(cx, window, block, block, "saved");
+    }
+    scroll_comments(cx, window, -10_000.);
+    wait_until(
+        cx,
+        window,
+        "the first comment is scrolled away",
+        |window, _| !comment_in_view(window, 0),
+    );
+
+    act(cx, window, |window, cx| {
+        window
+            .within(("block", 0usize))
+            .click("locate-comments", cx)
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the first comment is scrolled back into view",
+        |window, _| comment_in_view(window, 0),
+    );
+}
+
+#[gpui_kit::test]
+fn commenting_on_a_block_scrolls_the_comments_column_to_the_new_comment(cx: &mut TestAppContext) {
+    const NEW: usize = 12;
+    let daemon = TestDaemon::start();
+    let long_doc: String = (1..=20).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let (window, _) = start_annotating(&daemon, &long_doc, cx);
+    for annotation in 0..NEW {
+        comment_on(cx, window, annotation + 1, annotation, "saved");
+    }
+    scroll_comments(cx, window, -10_000.);
+    wait_until(
+        cx,
+        window,
+        "the first comment is scrolled away",
+        |window, _| !comment_in_view(window, 0),
+    );
+
+    open_comment_on(cx, window, 0, NEW);
+
+    wait_until(
+        cx,
+        window,
+        "the new comment is scrolled into view",
+        |window, _| comment_in_view(window, NEW),
+    );
+}
+
+fn comment_in_view(window: &Window, annotation: usize) -> bool {
+    let list = window.find("comments-list").bounds();
+    let shown = window.find(("annotation", annotation)).bounds();
+    list.top() <= shown.top() && shown.bottom() <= list.bottom()
+}
+
+fn scroll_comments(cx: &mut TestAppContext, window: AnyWindowHandle, by: f32) {
+    act(cx, window, |window, cx| {
+        window.scroll(
+            "comments-list",
+            ScrollDelta::Pixels(point(px(0.), px(by))),
+            cx,
+        );
+    });
+}
+
+fn comments_column_width(cx: &mut TestAppContext, window: AnyWindowHandle) -> Pixels {
+    cx.update_window(window, |_, window, _| {
+        window.find("comments-column").bounds().size.width
+    })
+    .unwrap()
+}
+
+fn drag_comments_edge_to(cx: &mut TestAppContext, window: AnyWindowHandle, width: Pixels) {
+    act(cx, window, |window, cx| {
+        let column = window.find("comments-column").bounds();
+        let y = column.center().y;
+        window.drag(
+            point(column.left() + px(2.), y),
+            point(column.right() - width, y),
+            cx,
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn dragging_the_comments_column_edge_resizes_it_within_its_bounds(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    assert_eq!(comments_column_width(cx, window), px(320.));
+
+    drag_comments_edge_to(cx, window, px(400.));
+    wait_until(cx, window, "the column is wider", |window, _| {
+        window.find("comments-column").bounds().size.width == px(400.)
+    });
+    drag_comments_edge_to(cx, window, px(1000.));
+    wait_until(cx, window, "the column is at its widest", |window, _| {
+        window.find("comments-column").bounds().size.width == px(480.)
+    });
+    drag_comments_edge_to(cx, window, px(50.));
+    wait_until(cx, window, "the column is at its narrowest", |window, _| {
+        window.find("comments-column").bounds().size.width == px(240.)
     });
 }
 
@@ -692,40 +841,18 @@ fn a_horizontal_rule_takes_no_comment(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn choosing_a_verdict_with_an_unsaved_block_comment_scrolls_back_to_it(cx: &mut TestAppContext) {
-    const DEEP_BLOCK: usize = 45;
+    const SAVED: usize = 12;
     let daemon = TestDaemon::start();
-    let long_doc: String = (1..=60).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let long_doc: String = (1..=20).map(|n| format!("Paragraph {n}.\n\n")).collect();
     let (window, id) = start_annotating(&daemon, &long_doc, cx);
-    for block in 0..3 {
+    open_comment_on(cx, window, 0, 0);
+    type_comment(cx, window, 0, "too long");
+    for block in 1..=SAVED {
         comment_on(cx, window, block, block, "saved");
     }
-    let in_view = |window: &Window, id: ElementId| {
-        let doc = window.find("markdown-doc").bounds();
-        let shown = window.find(id).bounds();
-        doc.top() <= shown.top() && shown.bottom() <= doc.bottom()
-    };
-    let scroll_doc = |cx: &mut TestAppContext, by: f32| {
-        act(cx, window, |window, cx| {
-            window.scroll(
-                "markdown-doc",
-                ScrollDelta::Pixels(point(px(0.), px(by))),
-                cx,
-            );
-        });
-    };
-    while !cx
-        .update_window(window, |_, window, _| {
-            in_view(window, ElementId::from(("block", DEEP_BLOCK)))
-        })
-        .unwrap()
-    {
-        scroll_doc(cx, -200.);
-    }
-    open_comment_on(cx, window, DEEP_BLOCK, 3);
-    type_comment(cx, window, 3, "too long");
-    scroll_doc(cx, 10_000.);
+    scroll_comments(cx, window, -10_000.);
     wait_until(cx, window, "the comment is scrolled away", |window, _| {
-        !in_view(window, ElementId::from(("annotation", 3usize)))
+        !comment_in_view(window, 0)
     });
 
     act(cx, window, |window, cx| {
@@ -736,13 +863,13 @@ fn choosing_a_verdict_with_an_unsaved_block_comment_scrolls_back_to_it(cx: &mut 
         cx,
         window,
         "the comment is scrolled back into view",
-        |window, _| in_view(window, ElementId::from(("annotation", 3usize))),
+        |window, _| comment_in_view(window, 0),
     );
     act(cx, window, |window, cx| window.input(", cut it", cx));
-    click_in_comment(cx, window, 3, "save-annotation");
+    click_in_comment(cx, window, 0, "save-annotation");
     request_changes(cx, window);
     assert_eq!(
-        decision_json(&daemon, &id)["annotations"][3]["comment"],
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
         json!("too long, cut it")
     );
 }

@@ -1,5 +1,5 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{App, ElementId, Window};
+use gpui_kit::{App, ElementId, Window, point, px};
 use obelus_app::test_support::listed_titles;
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::annotate_filing;
@@ -33,8 +33,8 @@ pub const SCENARIOS: &[Scenario] = &[
         run: doc_sections_commented_with_the_sidebar_hidden,
     },
     Scenario {
-        name: "doc-comments-on-adjacent-blocks-stacked",
-        run: doc_comments_on_adjacent_blocks_stacked,
+        name: "doc-comments-on-adjacent-blocks",
+        run: doc_comments_on_adjacent_blocks,
     },
     Scenario {
         name: "doc-comments-located-from-their-block",
@@ -63,6 +63,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "doc-contents-hidden",
         run: doc_contents_hidden,
+    },
+    Scenario {
+        name: "doc-commented-with-the-contents-hidden",
+        run: doc_commented_with_the_contents_hidden,
+    },
+    Scenario {
+        name: "doc-comments-column-at-its-widest",
+        run: doc_comments_column_at_its_widest,
     },
 ];
 
@@ -170,7 +178,7 @@ fn doc_sections_commented_with_the_sidebar_hidden(harness: &mut Harness) -> anyh
     comment_on(harness, ROLLOUT_PARAGRAPH, 1, "Which Tuesday?")
 }
 
-fn doc_comments_on_adjacent_blocks_stacked(harness: &mut Harness) -> anyhow::Result<()> {
+fn doc_comments_on_adjacent_blocks(harness: &mut Harness) -> anyhow::Result<()> {
     open_doc(harness)?;
     comment_on(
         harness,
@@ -208,6 +216,39 @@ fn doc_contents_hidden(harness: &mut Harness) -> anyhow::Result<()> {
     harness.update_window(|window, cx| window.click("hide-table-of-contents", cx))?;
     harness.wait_until("the contents are hidden", |window, _| {
         window.try_find("show-table-of-contents").is_some()
+    })
+}
+
+fn doc_commented_with_the_contents_hidden(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(harness, PARAGRAPH, 0, "Say why the queue comes first.")?;
+    save(harness, 0)?;
+    harness.update_window(|window, cx| window.click("hide-table-of-contents", cx))?;
+    harness.wait_until("the contents are hidden", |window, _| {
+        window.try_find("show-table-of-contents").is_some()
+    })
+}
+
+fn doc_comments_column_at_its_widest(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(
+        harness,
+        FIRST_LIST_ITEM,
+        0,
+        "Filing needs the socket protocol settled first, so call that out as a dependency.",
+    )?;
+    save(harness, 0)?;
+    harness.update_window(|window, cx| {
+        let column = window.find("comments-column").bounds();
+        let y = column.center().y;
+        window.drag(
+            point(column.left() + px(2.), y),
+            point(column.right() - px(1000.), y),
+            cx,
+        );
+    })?;
+    harness.wait_until("the comments column is at its widest", |window, _| {
+        window.find("comments-column").bounds().size.width == px(480.)
     })
 }
 

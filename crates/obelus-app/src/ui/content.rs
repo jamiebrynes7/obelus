@@ -8,6 +8,7 @@ use obelus_protocol::Decision;
 use crate::content::{LoadFailure, OpenSession};
 use crate::daemon::Connection;
 use crate::ui::QueueWindow;
+use crate::ui::comments_column::CommentsColumn;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::file_tree;
@@ -23,11 +24,17 @@ pub enum OpenDecision<'a> {
     Decided(&'a Decision),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ContentColumns {
+    pub navigator: NavigatorColumn,
+    pub comments: CommentsColumn,
+}
+
 pub fn content_pane(
     open_session: &OpenSession<ShownContent>,
     connection: &Connection,
     decision: Option<&OpenDecision>,
-    navigator_column: NavigatorColumn,
+    columns: ContentColumns,
     find_bar: Option<AnyElement>,
     scale_factor: f32,
     cx: &Context<QueueWindow>,
@@ -87,7 +94,7 @@ pub fn content_pane(
                 .child(markdown::annotate_view(
                     doc,
                     decision,
-                    navigator_column,
+                    columns,
                     scale_factor,
                     cx,
                 ))
@@ -111,7 +118,7 @@ pub fn content_pane(
                 .child(div().flex_1().min_h_0().w_full().child(shown_patch(
                     patch,
                     decision,
-                    navigator_column,
+                    columns.navigator,
                     cx,
                 ))),
         ),

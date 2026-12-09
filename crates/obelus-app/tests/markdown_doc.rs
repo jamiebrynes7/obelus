@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::test_support;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window, point, px,
+};
 use obelus_app::test_support::{listed_pending_groups, listed_titles};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
@@ -186,6 +188,48 @@ fn selecting_another_session_replaces_the_doc(cx: &mut TestAppContext) {
                 block(Role::Paragraph, "More."),
             ]
     });
+}
+
+#[gpui_kit::test]
+fn the_comments_column_keeps_its_width_for_the_next_session_opened(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let first = file_doc(&daemon, "First", "# First doc\n");
+    let second = file_doc(&daemon, "Second", "# Second doc\n");
+    let window = start_app(&daemon, cx);
+    wait_until(cx, window, "the sessions are listed", |window, _| {
+        listed_titles(window)
+            .iter()
+            .any(|listed| listed == "Second")
+    });
+    click(cx, window, &first);
+    wait_until(cx, window, "the first doc is rendered", |window, _| {
+        rendered_blocks(window) == [block(Role::Heading, "First doc")]
+    });
+
+    cx.update_window(window, |_, window, cx| {
+        let column = window.find("comments-column").bounds();
+        let y = column.center().y;
+        window.drag(
+            point(column.left() + px(2.), y),
+            point(column.right() - px(400.), y),
+            cx,
+        );
+    })
+    .unwrap();
+    wait_until(cx, window, "the comments column is wider", |window, _| {
+        window.find("comments-column").bounds().size.width == px(400.)
+    });
+    click(cx, window, &second);
+
+    wait_until(
+        cx,
+        window,
+        "the second doc is rendered at the same width",
+        |window, _| {
+            rendered_blocks(window) == [block(Role::Heading, "Second doc")]
+                && window.find("comments-column").bounds().size.width == px(400.)
+        },
+    );
 }
 
 #[gpui_kit::test]
