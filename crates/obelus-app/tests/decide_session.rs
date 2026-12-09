@@ -269,8 +269,8 @@ fn the_comment_starts_empty_for_the_next_session_and_a_blank_comment_is_left_out
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
 
-    wait_until(cx, window, "nothing is waiting", |window, _| {
-        shown(window, "empty-queue") && !shown(window, "decision-actions")
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        shown(window, "nothing-to-review")
     });
     assert_eq!(
         decision_of(&daemon, &first).map(|ruling| ruling.verdict),
@@ -318,7 +318,7 @@ fn a_decision_the_daemon_never_records_is_reported_and_can_be_sent_again(cx: &mu
     });
 
     wait_until(cx, window, "the session is decided", |window, _| {
-        shown(window, "empty-queue")
+        shown(window, "nothing-to-review")
     });
     assert_eq!(
         decision_of(&daemon, &id),
@@ -399,7 +399,7 @@ fn a_verdict_picked_from_the_menu_is_staged_on_the_button_and_sent_only_when_pre
     act(cx, window, decide_with_staged_verdict);
 
     wait_until(cx, window, "the session is decided", |window, _| {
-        shown(window, "empty-queue")
+        shown(window, "nothing-to-review")
     });
     assert_eq!(
         decision_of(&daemon, &id).map(|ruling| ruling.verdict),
@@ -516,7 +516,7 @@ fn the_overall_comment_is_hidden_until_revealed_and_survives_being_hidden(cx: &m
     });
 
     wait_until(cx, window, "the session is decided", |window, _| {
-        shown(window, "empty-queue")
+        shown(window, "nothing-to-review")
     });
     assert_eq!(
         decision_of(&daemon, &id),

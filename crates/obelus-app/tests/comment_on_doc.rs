@@ -240,7 +240,7 @@ fn request_changes(cx: &mut TestAppContext, window: AnyWindowHandle) {
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
     wait_until(cx, window, "the session is decided", |window, _| {
-        window.try_find("empty-queue").is_some()
+        window.try_find("nothing-to-review").is_some()
     });
 }
 
