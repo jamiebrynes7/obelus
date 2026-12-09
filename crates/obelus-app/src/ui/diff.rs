@@ -10,7 +10,7 @@ use gpui_kit::component::diff::{
     DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
     DiffState,
 };
-use gpui_kit::component::tree::TreeState;
+use gpui_kit::component::tree::{TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
@@ -28,6 +28,7 @@ use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
 use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
 use crate::ui::file_header::{HeaderSuffix, file_header};
+use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::find_query::FindQuery;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
@@ -78,10 +79,10 @@ impl ReviewDiff {
         reviewed_files: &ReviewedFiles,
         cx: &mut App,
     ) -> Self {
-        let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
         let file_changes = Rc::new(FileChanges::of(&files));
-        let file_tree =
-            cx.new(|cx| TreeState::new(cx).items(every_file_tree_item(&file_paths, &file_changes)));
+        let (files, tree_items) = in_tree_order(files, &file_changes);
+        let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
+        let file_tree = cx.new(|cx| TreeState::new(cx).items(tree_items));
         let first_file = file_paths.first().cloned();
         let state = cx.new(|cx| {
             let state = DiffState::new(files, cx).with_mode(mode);
@@ -341,6 +342,25 @@ impl Findable for ReviewDiff {
     fn match_count(&self) -> Option<MatchCount> {
         self.matches.count()
     }
+}
+
+fn in_tree_order(
+    mut files: Vec<DiffFile>,
+    changes: &FileChanges,
+) -> (Vec<DiffFile>, Vec<TreeItem>) {
+    let patch_order_paths: Vec<SharedString> = files.iter().map(DiffFile::path).cloned().collect();
+    let tree_items = every_file_tree_item(&patch_order_paths, changes);
+    let position_in_tree: HashMap<&SharedString, usize> = files_in_tree_order(&tree_items)
+        .into_iter()
+        .enumerate()
+        .map(|(position, path)| (path, position))
+        .collect();
+    files.sort_by_key(|file| {
+        position_in_tree
+            .get(file.path())
+            .map_or(usize::MAX, |position| *position)
+    });
+    (files, tree_items)
 }
 
 fn diff_follows_the_selected_file(

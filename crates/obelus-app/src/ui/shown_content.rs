@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn each_file_of_a_patch_is_shown_in_patch_order(cx: &mut TestAppContext) {
+    fn each_file_of_a_patch_is_shown(cx: &mut TestAppContext) {
         assert_eq!(
             files(show(TWO_FILES, cx)),
             [
@@ -244,6 +244,43 @@ mod tests {
                 ("notes.txt".to_owned(), DiffFileStatus::Added, 2, 0),
             ]
         );
+    }
+
+    fn added(path: &str) -> String {
+        format!(
+            "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+line\n"
+        )
+    }
+
+    #[gpui_kit::test]
+    fn a_patchs_files_are_shown_in_the_file_trees_order(cx: &mut TestAppContext) {
+        let patch = ["CLAUDE.md", "flake.nix", "nix/checks/deny-plannotator.nix"]
+            .map(added)
+            .concat();
+
+        let paths: Vec<String> = files(show(&patch, cx))
+            .into_iter()
+            .map(|(path, ..)| path)
+            .collect();
+
+        assert_eq!(
+            paths,
+            ["nix/checks/deny-plannotator.nix", "CLAUDE.md", "flake.nix"]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_file_the_tree_lists_under_another_path_is_shown_after_every_listed_file(
+        cx: &mut TestAppContext,
+    ) {
+        let patch = ["a//b.rs", "z.rs", "a/b.rs"].map(added).concat();
+
+        let paths: Vec<String> = files(show(&patch, cx))
+            .into_iter()
+            .map(|(path, ..)| path)
+            .collect();
+
+        assert_eq!(paths, ["a/b.rs", "z.rs", "a//b.rs"]);
     }
 
     #[gpui_kit::test]
