@@ -72,6 +72,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "doc-comments-column-at-its-widest",
         run: doc_comments_column_at_its_widest,
     },
+    Scenario {
+        name: "doc-comments-collapsed",
+        run: doc_comments_collapsed,
+    },
 ];
 
 fn open_doc(harness: &mut Harness) -> anyhow::Result<()> {
@@ -249,6 +253,18 @@ fn doc_comments_column_at_its_widest(harness: &mut Harness) -> anyhow::Result<()
     })?;
     harness.wait_until("the comments column is at its widest", |window, _| {
         window.find("comments-column").bounds().size.width == px(480.)
+    })
+}
+
+fn doc_comments_collapsed(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(harness, PARAGRAPH, 0, "Say why the queue comes first.")?;
+    save(harness, 0)?;
+    comment_on(harness, CODE, 1, "Pin the edition.")?;
+    save(harness, 1)?;
+    harness.update_window(|window, cx| window.click("hide-comments", cx))?;
+    harness.wait_until("the comments are collapsed to a strip", |window, _| {
+        window.try_find("comments-count").is_some()
     })
 }
 

@@ -88,6 +88,13 @@ impl SessionContent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolved {
+    Shown,
+    Unavailable,
+    Dropped,
+}
+
 impl<Content> OpenSession<Content> {
     pub fn open_id(&self) -> Option<&SessionId> {
         match self {
@@ -134,18 +141,23 @@ impl<Content> OpenSession<Content> {
         id: &SessionId,
         loaded: Result<Loaded, LoadFailure>,
         show: impl FnOnce(Loaded) -> Content,
-    ) {
+    ) -> Resolved {
         if !self.is_loading(id) {
-            return;
+            return Resolved::Dropped;
         }
         let id = id.clone();
-        *self = match loaded {
-            Ok(loaded) => Self::Showing {
-                id,
-                content: show(loaded),
-            },
-            Err(failure) => Self::Unavailable { id, failure },
+        let (resolved, now) = match loaded {
+            Ok(loaded) => (
+                Resolved::Shown,
+                Self::Showing {
+                    id,
+                    content: show(loaded),
+                },
+            ),
+            Err(failure) => (Resolved::Unavailable, Self::Unavailable { id, failure }),
         };
+        *self = now;
+        resolved
     }
 }
 
@@ -252,8 +264,9 @@ mod tests {
         let mut open_session: OpenSession<SessionContent> = OpenSession::default();
         let _ = open_session.open(session_id("ob-aaaaa1"));
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")), identity);
+        let resolved = open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# A\n")), identity);
 
+        assert_eq!(resolved, Resolved::Shown);
         assert_eq!(open_session, showing("ob-aaaaa1", "# A\n"));
     }
 
@@ -390,8 +403,10 @@ mod tests {
     fn a_load_that_lands_after_the_session_is_shown_is_dropped() {
         let mut open_session = showing("ob-aaaaa1", "# A\n");
 
-        open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# Changed\n")), identity);
+        let resolved =
+            open_session.resolve(&session_id("ob-aaaaa1"), Ok(doc("# Changed\n")), identity);
 
+        assert_eq!(resolved, Resolved::Dropped);
         assert_eq!(open_session, showing("ob-aaaaa1", "# A\n"));
     }
 

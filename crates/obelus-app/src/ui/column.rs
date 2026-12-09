@@ -1,15 +1,11 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::button::Button;
-use gpui_kit::{
-    AnyElement, App, Div, FontWeight, ParentElement, Pixels, SharedString, Styled, div, px,
-};
-
-const COLUMN_HEADER_HEIGHT: Pixels = px(33.);
+use gpui_kit::{AnyElement, App, Div, FontWeight, ParentElement, SharedString, Styled, div};
 
 pub fn column_header(
     title: impl Into<SharedString>,
     summary: Option<AnyElement>,
-    toggle: Option<Button>,
+    toggle: Button,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -18,7 +14,6 @@ pub fn column_header(
         .items_center()
         .justify_between()
         .gap_2()
-        .min_h(COLUMN_HEADER_HEIGHT)
         .pl_3()
         .pr_1()
         .py_1()
@@ -35,5 +30,5 @@ pub fn column_header(
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.into()))
                 .children(summary),
         )
-        .children(toggle)
+        .child(toggle)
 }

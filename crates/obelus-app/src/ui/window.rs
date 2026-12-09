@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
-use crate::content::{DocImage, LoadFailure, OpenSession, SessionContent};
+use crate::content::{DocImage, LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
@@ -170,10 +170,18 @@ impl QueueWindow {
             .decision_drafts
             .get(id)
             .map_or(&nothing_reviewed, DecisionDraft::reviewed_files);
-        self.open_session
+        let resolved = self
+            .open_session
             .resolve(id, loaded, |(parsed, shown_lines)| {
                 parsed.show(diff_mode, shown_lines, reviewed_files, cx)
             });
+        if resolved == Resolved::Shown && self.shown_doc_of(id).is_some() {
+            let decidable = self.decidable_session(cx);
+            let commented = self
+                .open_decision(decidable.as_ref(), cx)
+                .is_some_and(|decision| decision.has_doc_annotations());
+            self.comments_column = self.comments_column.for_opened_session(commented);
+        }
         self.find_again(cx);
         self.load_doc_images(id, cx);
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
@@ -344,8 +352,14 @@ impl QueueWindow {
                 &shown.annotated().path,
             )
         });
-        if let Some(anchor) = anchor {
-            self.annotate(DraftAnchor::Doc(anchor), window, cx);
+        let Some(anchor) = anchor else {
+            return;
+        };
+        if self
+            .annotate(DraftAnchor::Doc(anchor), window, cx)
+            .is_some()
+        {
+            self.comments_column.hidden = false;
         }
     }
 
@@ -497,16 +511,28 @@ impl QueueWindow {
         let Some(annotated) = self.annotate(DraftAnchor::Doc(anchor), window, cx) else {
             return;
         };
+        self.reveal_in_comments_column(annotated);
+    }
+
+    fn reveal_in_comments_column(&mut self, card: ElementId) {
         if let Some(shown) = self.shown_doc() {
-            shown.comments_list().reveal(annotated);
+            shown.comments_list().reveal(card);
         }
+        self.comments_column.hidden = false;
     }
 
     pub fn toggle_located_comments(&mut self, block: usize, cx: &mut Context<Self>) {
-        if let Some(shown) = self.shown_doc() {
-            shown.comments_list().toggle_located(block);
-            cx.notify();
+        let Some(shown) = self.shown_doc() else {
+            return;
+        };
+        let list = shown.comments_list();
+        if self.comments_column.hidden {
+            list.locate(block);
+            self.comments_column.hidden = false;
+        } else {
+            list.toggle_located(block);
         }
+        cx.notify();
     }
 
     fn annotate(
@@ -675,6 +701,11 @@ impl QueueWindow {
         }
     }
 
+    pub fn toggle_comments(&mut self, cx: &mut Context<Self>) {
+        self.comments_column.hidden = !self.comments_column.hidden;
+        cx.notify();
+    }
+
     pub fn resize_comments(&mut self, width: CommentsWidth, cx: &mut Context<Self>) {
         if self.comments_column.width != width {
             self.comments_column.width = width;
@@ -784,11 +815,7 @@ impl QueueWindow {
                         .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
                 }
             }
-            DraftAnchor::Doc(_) => {
-                if let Some(shown) = self.shown_doc() {
-                    shown.comments_list().reveal(annotation.clone());
-                }
-            }
+            DraftAnchor::Doc(_) => self.reveal_in_comments_column(annotation.clone()),
         }
         window.focus(&comment, cx);
         cx.notify();

@@ -436,10 +436,34 @@ fn comments_heading(window: &Window) -> String {
     window.find("comments-column").label().unwrap().to_owned()
 }
 
+fn comments_hidden(window: &Window) -> bool {
+    window.try_find("show-comments").is_some()
+}
+
+fn toggle_comments(cx: &mut TestAppContext, window: AnyWindowHandle, toggle: &'static str) {
+    act(cx, window, |window, cx| window.click(toggle, cx));
+    wait_until(cx, window, "the comments column is toggled", |window, _| {
+        comments_hidden(window) == (toggle == "hide-comments")
+    });
+}
+
+fn collapsed_count(window: &Window) -> Option<String> {
+    window
+        .try_find("comments-count")
+        .and_then(|count| count.label().map(str::to_owned))
+}
+
 #[gpui_kit::test]
-fn a_comment_opens_in_the_comments_column_which_counts_it(cx: &mut TestAppContext) {
+fn a_doc_without_comments_opens_with_the_comments_column_collapsed(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    act(cx, window, |window, _| {
+        assert!(comments_hidden(window));
+        assert!(window.try_find("comments-count").is_none());
+    });
+
+    toggle_comments(cx, window, "show-comments");
+
     act(cx, window, |window, _| {
         assert_eq!(comments_heading(window), "Comments · 0");
         assert_eq!(
@@ -447,13 +471,106 @@ fn a_comment_opens_in_the_comments_column_which_counts_it(cx: &mut TestAppContex
             Some("Click a block to comment")
         );
     });
+}
+
+#[gpui_kit::test]
+fn commenting_on_a_block_opens_the_collapsed_comments_column(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
 
     open_comment_on(cx, window, SECOND_LIST_ITEM, 0);
 
     act(cx, window, |window, _| {
+        assert!(!comments_hidden(window));
         assert!(in_comments_column(window, 0));
         assert_eq!(comments_heading(window), "Comments · 1");
         assert!(window.try_find("no-comments").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn the_collapsed_column_counts_its_comments_and_stays_open_once_the_last_is_removed(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    comment_on(cx, window, PARAGRAPH, 0, "say why");
+    comment_on(cx, window, CODE, 1, "pin it");
+
+    toggle_comments(cx, window, "hide-comments");
+    act(cx, window, |window, _| {
+        assert_eq!(collapsed_count(window).as_deref(), Some("2"))
+    });
+    toggle_comments(cx, window, "show-comments");
+    click_in_comment(cx, window, 0, "remove-annotation");
+    click_in_comment(cx, window, 1, "remove-annotation");
+
+    wait_until(cx, window, "the column is open and empty", |window, _| {
+        !comments_hidden(window) && window.try_find("no-comments").is_some()
+    });
+}
+
+#[gpui_kit::test]
+fn the_comment_icon_opens_the_collapsed_column_and_locates_the_comments(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    comment_on(cx, window, CODE, 0, "pin it");
+    toggle_comments(cx, window, "hide-comments");
+
+    act(cx, window, |window, cx| {
+        window.within(("block", CODE)).click("locate-comments", cx)
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the column is open with the comment located",
+        |window, _| !comments_hidden(window) && located_comments(window) == ["annotation-0"],
+    );
+}
+
+#[gpui_kit::test]
+fn the_comment_icon_of_a_located_block_reopens_the_column_still_locating_it(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    comment_on(cx, window, CODE, 0, "pin it");
+    let click_icon = |cx: &mut TestAppContext| {
+        act(cx, window, |window, cx| {
+            window.within(("block", CODE)).click("locate-comments", cx)
+        });
+    };
+    click_icon(cx);
+    wait_until(cx, window, "the comment is located", |window, _| {
+        located_comments(window) == ["annotation-0"]
+    });
+    toggle_comments(cx, window, "hide-comments");
+
+    click_icon(cx);
+
+    wait_until(
+        cx,
+        window,
+        "the column is open with the comment still located",
+        |window, _| !comments_hidden(window) && located_comments(window) == ["annotation-0"],
+    );
+}
+
+#[gpui_kit::test]
+fn choosing_a_verdict_with_an_unsaved_comment_opens_the_collapsed_column(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    open_comment_on(cx, window, PARAGRAPH, 0);
+    type_comment(cx, window, 0, "too long");
+    toggle_comments(cx, window, "hide-comments");
+
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
+
+    wait_until(cx, window, "the unsaved comment is shown", |window, _| {
+        !comments_hidden(window) && comment_in_view(window, 0)
     });
 }
 
@@ -657,6 +774,7 @@ fn drag_comments_edge_to(cx: &mut TestAppContext, window: AnyWindowHandle, width
 fn dragging_the_comments_column_edge_resizes_it_within_its_bounds(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+    toggle_comments(cx, window, "show-comments");
     assert_eq!(comments_column_width(cx, window), px(320.));
 
     drag_comments_edge_to(cx, window, px(400.));

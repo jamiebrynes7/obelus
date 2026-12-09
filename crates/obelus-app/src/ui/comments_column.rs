@@ -2,12 +2,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, IntoElement, ParentElement,
-    Pixels, Render, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div, prelude::*,
-    px, transparent_black,
+    AnyElement, App, Axis, ClickEvent, Context, DragMoveEvent, ElementId, Empty, IntoElement,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div,
+    prelude::*, px, transparent_black,
 };
 
 use crate::ui::QueueWindow;
@@ -39,7 +41,17 @@ impl Default for CommentsWidth {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct CommentsColumn {
+    pub hidden: bool,
     pub width: CommentsWidth,
+}
+
+impl CommentsColumn {
+    pub fn for_opened_session(self, commented: bool) -> Self {
+        Self {
+            hidden: !commented,
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -70,11 +82,15 @@ impl CommentsList {
     }
 
     pub fn toggle_located(&self, block: usize) {
-        let mut state = self.0.borrow_mut();
-        if state.located == Some(block) {
-            state.located = None;
+        if self.is_located(block) {
+            self.0.borrow_mut().located = None;
             return;
         }
+        self.locate(block);
+    }
+
+    pub fn locate(&self, block: usize) {
+        let mut state = self.0.borrow_mut();
         state.located = Some(block);
         state.revealing = Some(Revealing::FirstOnBlock(block));
     }
@@ -147,8 +163,11 @@ pub fn comments_column(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let theme = cx.theme();
-    list.scroll_to_revealed(&listed);
     let heading = SharedString::from(comments_heading(listed.len()));
+    if column.hidden {
+        return hidden_column(heading, listed.len(), cx);
+    }
+    list.scroll_to_revealed(&listed);
     let body = if listed.is_empty() {
         no_comments(empty_hint, cx)
     } else {
@@ -188,7 +207,17 @@ pub fn comments_column(
                 this.resize_comments(CommentsWidth::clamped(width), cx);
             }),
         )
-        .child(column_header(heading, None, None, cx))
+        .child(column_header(
+            heading,
+            None,
+            comments_toggle(
+                "hide-comments",
+                IconName::ChevronsRight,
+                "Hide comments",
+                cx,
+            ),
+            cx,
+        ))
         .child(body)
         .child(
             resize_handle("comments-edge", Axis::Horizontal)
@@ -196,6 +225,56 @@ pub fn comments_column(
                 .on_drag(CommentsEdgeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
         )
         .into_any_element()
+}
+
+fn hidden_column(heading: SharedString, count: usize, cx: &Context<QueueWindow>) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id("comments-column")
+        .test_support()
+        .aria_label(heading)
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .p_1()
+        .border_l_1()
+        .border_color(theme.border)
+        .child(comments_toggle(
+            "show-comments",
+            IconName::MessageSquareText,
+            "Show comments",
+            cx,
+        ))
+        .when(count > 0, |strip| {
+            strip.child(
+                div()
+                    .id("comments-count")
+                    .test_support()
+                    .aria_label(SharedString::from(count.to_string()))
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(count.to_string()),
+            )
+        })
+        .into_any_element()
+}
+
+fn comments_toggle(
+    id: &'static str,
+    icon: IconName,
+    action: &'static str,
+    cx: &Context<QueueWindow>,
+) -> Button {
+    Button::new(id)
+        .small()
+        .ghost()
+        .icon(Icon::new(icon))
+        .tooltip(action)
+        .accessibility_label(action)
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_comments(cx)))
 }
 
 fn comments_heading(count: usize) -> String {
@@ -256,6 +335,30 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_session_shows_the_column_only_if_the_doc_has_comments() {
+        let widened = CommentsColumn {
+            hidden: false,
+            width: CommentsWidth::WIDEST,
+        };
+
+        assert_eq!(
+            widened.for_opened_session(false),
+            CommentsColumn {
+                hidden: true,
+                width: CommentsWidth::WIDEST,
+            }
+        );
+        assert_eq!(
+            CommentsColumn {
+                hidden: true,
+                width: CommentsWidth::WIDEST,
+            }
+            .for_opened_session(true),
+            widened
+        );
+    }
+
+    #[test]
     fn the_heading_counts_the_cards_listed() {
         assert_eq!(comments_heading(3), "Comments · 3");
     }
@@ -304,9 +407,21 @@ mod tests {
     fn locating_the_located_block_again_clears_it() {
         let list = CommentsList::default();
         list.toggle_located(3);
+        assert!(list.is_located(3));
 
         list.toggle_located(3);
 
         assert!(!list.is_located(3));
+    }
+
+    #[test]
+    fn locating_the_located_block_keeps_it_located_and_reveals_it_again() {
+        let list = CommentsList::default();
+        list.locate(3);
+
+        list.locate(3);
+
+        assert!(list.is_located(3));
+        assert_eq!(list.0.borrow().revealing, Some(Revealing::FirstOnBlock(3)));
     }
 }
