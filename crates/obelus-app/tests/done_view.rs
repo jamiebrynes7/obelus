@@ -580,3 +580,81 @@ fn a_session_decided_in_the_app_moves_to_done_and_the_next_pending_one_opens(
         |window, _| shown(window, "decision-actions") && !shown(window, "recorded-decision"),
     );
 }
+
+#[gpui_kit::test]
+fn leaving_done_closes_the_decided_session_it_had_open(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, annotate_session("Waiting", "/repos/alpha"));
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the decided session is offered", |window, _| {
+        shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "the decided session is listed", |window, _| {
+        listed_titles(window) == ["Plan"]
+    });
+    click_row(cx, window, &decided);
+    wait_until(cx, window, "the decided session is open", |window, _| {
+        labelled(window, "Approved")
+    });
+
+    back_to_pending(cx, window);
+
+    wait_until(
+        cx,
+        window,
+        "the pending sessions are listed and nothing is open",
+        |window, _| listed_titles(window) == ["Waiting"] && shown(window, "no-open-session"),
+    );
+}
+
+#[gpui_kit::test]
+fn a_pending_session_stays_open_across_a_visit_to_done(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let waiting = file(&daemon, annotate_session("Waiting", "/repos/alpha"));
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the waiting session is listed", |window, _| {
+        listed_titles(window) == ["Waiting"] && shown(window, "show-done")
+    });
+    click_row(cx, window, &waiting);
+    wait_until(cx, window, "the waiting session is open", |window, _| {
+        shown(window, "decision-actions")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "the decided session is listed", |window, _| {
+        listed_titles(window) == ["Plan"]
+    });
+
+    back_to_pending(cx, window);
+
+    wait_until(
+        cx,
+        window,
+        "the waiting session is still open and decidable",
+        |window, _| {
+            listed_titles(window) == ["Waiting"]
+                && shown(window, "decision-actions")
+                && !shown(window, "no-open-session")
+        },
+    );
+}
