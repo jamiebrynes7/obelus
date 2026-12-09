@@ -696,6 +696,14 @@ impl QueueWindow {
 
     pub fn show_in_sidebar(&mut self, view: SidebarView, cx: &mut Context<Self>) {
         self.sidebar_view = view;
+        let returns_to_pending_with_a_decided_session_open = view == SidebarView::Pending
+            && self
+                .open_session
+                .open_id()
+                .is_some_and(|open| self.queue.read(cx).decision(open).is_some());
+        if returns_to_pending_with_a_decided_session_open {
+            self.close_open_session();
+        }
         cx.notify();
     }
 
