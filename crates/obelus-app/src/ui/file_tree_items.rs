@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
@@ -8,16 +8,20 @@ use crate::ui::file_change::FileChanges;
 #[derive(Default)]
 struct Folder<'a> {
     folders: BTreeMap<&'a str, Folder<'a>>,
-    files: BTreeMap<&'a str, &'a SharedString>,
+    files: BTreeSet<(&'a str, &'a SharedString)>,
 }
 
 impl<'a> Folder<'a> {
     fn insert(&mut self, path: &'a SharedString) {
         let mut folder = self;
         let mut components = path_components(path).peekable();
+        if components.peek().is_none() {
+            folder.files.insert((path, path));
+            return;
+        }
         while let Some(component) = components.next() {
             if components.peek().is_none() {
-                folder.files.insert(component, path);
+                folder.files.insert((component, path));
             } else {
                 folder = folder.folders.entry(component).or_default();
             }
@@ -67,7 +71,7 @@ fn push_files_in_tree_order<'a>(items: &'a [TreeItem], files: &mut Vec<&'a Share
 }
 
 pub fn item_name(id: &str) -> &str {
-    path_components(id).last().unwrap_or_default()
+    path_components(id).last().unwrap_or(id)
 }
 
 pub fn file_tree_items<'a>(
@@ -168,6 +172,54 @@ mod tests {
     }
 
     #[test]
+    fn paths_that_differ_only_by_doubled_slashes_each_get_a_row_ordered_by_whole_path() {
+        let items = tree_of(&["a/b.rs", "a//b.rs"]);
+
+        assert_eq!(
+            items.iter().map(shape).collect::<Vec<_>>(),
+            [folder("a", vec![file("b.rs"), file("b.rs")])]
+        );
+        assert_eq!(files_in_tree_order(&items), ["a//b.rs", "a/b.rs"]);
+    }
+
+    #[test]
+    fn a_path_repeated_in_the_patch_gets_one_row() {
+        let items = tree_of(&["a/b.rs", "a/b.rs"]);
+
+        assert_eq!(files_in_tree_order(&items), ["a/b.rs"]);
+    }
+
+    #[test]
+    fn a_path_with_no_named_component_is_a_root_file_named_by_its_whole_path() {
+        let items = tree_of(&["//", "", "a.rs"]);
+
+        assert_eq!(
+            items.iter().map(shape).collect::<Vec<_>>(),
+            [file(""), file("//"), file("a.rs")]
+        );
+        assert_eq!(files_in_tree_order(&items), ["", "//", "a.rs"]);
+    }
+
+    #[test]
+    fn every_distinct_path_is_listed_exactly_once() {
+        let paths = [
+            "", "/", "//", "a/", "a/b.rs", "a//b.rs", "a/b.rs", "/a/b.rs",
+        ];
+
+        let items = tree_of(&paths);
+
+        let mut listed: Vec<&str> = files_in_tree_order(&items)
+            .into_iter()
+            .map(SharedString::as_ref)
+            .collect();
+        listed.sort_unstable();
+        let mut distinct = paths.to_vec();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(listed, distinct);
+    }
+
+    #[test]
     fn folders_start_expanded() {
         let items = tree_of(&["src/app.rs"]);
 
@@ -221,6 +273,8 @@ mod tests {
             "README.md",
             "/srv/app.rs",
             "src//lib.rs",
+            "//",
+            "",
         ]);
 
         for item in every_item(&items) {

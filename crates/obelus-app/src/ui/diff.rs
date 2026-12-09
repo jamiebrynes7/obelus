@@ -355,11 +355,7 @@ fn in_tree_order(
         .enumerate()
         .map(|(position, path)| (path, position))
         .collect();
-    files.sort_by_key(|file| {
-        position_in_tree
-            .get(file.path())
-            .map_or(usize::MAX, |position| *position)
-    });
+    files.sort_by_key(|file| position_in_tree[file.path()]);
     (files, tree_items)
 }
 
