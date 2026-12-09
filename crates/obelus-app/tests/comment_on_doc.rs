@@ -735,6 +735,119 @@ fn commenting_on_a_block_scrolls_the_comments_column_to_the_new_comment(cx: &mut
     );
 }
 
+fn excerpt_of(window: &Window, annotation: usize) -> String {
+    window
+        .find_all("comment-excerpt")
+        .into_iter()
+        .find(|excerpt| {
+            excerpt.path().contains(&ElementId::NamedChild(
+                std::sync::Arc::new(ElementId::from(("annotation", annotation))),
+                "listed".into(),
+            ))
+        })
+        .and_then(|excerpt| excerpt.label().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn each_comment_shows_an_excerpt_of_what_it_is_on_as_rendered(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_annotating(&daemon, EVERY_BLOCK, cx);
+
+    comment_on(cx, window, SECOND_LIST_ITEM, 0, "who decides?");
+    comment_on(cx, window, CODE, 1, "pin it");
+    comment_on_clicked(cx, window, click_cell(TABLE, 1, 1), 2, "away");
+    comment_on_clicked(cx, window, click_whole_table(TABLE), 3, "reorder");
+
+    act(cx, window, |window, _| {
+        assert_eq!(
+            (0..4)
+                .map(|annotation| excerpt_of(window, annotation))
+                .collect::<Vec<_>>(),
+            ["Decide them", "fn main() {}", "Ada", "Step · Owner"]
+        )
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_an_excerpt_scrolls_the_doc_to_its_block_and_points_it_out_for_a_moment(
+    cx: &mut TestAppContext,
+) {
+    const DEEP_BLOCK: usize = 45;
+    let daemon = TestDaemon::start();
+    let long_doc: String = (1..=60).map(|n| format!("Paragraph {n}.\n\n")).collect();
+    let (window, _) = start_annotating(&daemon, &long_doc, cx);
+    let deep_block_in_view = |window: &Window| {
+        let doc = window.find("markdown-doc").bounds();
+        let shown = window.find(("block", DEEP_BLOCK)).bounds();
+        doc.top() <= shown.top() && shown.bottom() <= doc.bottom()
+    };
+    wait_until(cx, window, "the deep block is scrolled to", |window, cx| {
+        let in_view = deep_block_in_view(window);
+        if !in_view {
+            window.scroll(
+                "markdown-doc",
+                ScrollDelta::Pixels(point(px(0.), px(-200.))),
+                cx,
+            );
+        }
+        in_view
+    });
+    comment_on(cx, window, DEEP_BLOCK, 0, "say more");
+    act(cx, window, |window, cx| {
+        window.scroll(
+            "markdown-doc",
+            ScrollDelta::Pixels(point(px(0.), px(10_000.))),
+            cx,
+        )
+    });
+    wait_until(cx, window, "the block is scrolled away", |window, _| {
+        !deep_block_in_view(window)
+    });
+
+    let click_excerpt = |cx: &mut TestAppContext| {
+        act(cx, window, |window, cx| {
+            window
+                .within(ElementId::NamedChild(
+                    std::sync::Arc::new(ElementId::from(("annotation", 0usize))),
+                    "listed".into(),
+                ))
+                .click("comment-excerpt", cx)
+        })
+    };
+    let pointed_out = |window: &mut Window| {
+        window
+            .within(("block", DEEP_BLOCK))
+            .try_find("pointed-out-block")
+            .is_some()
+    };
+
+    click_excerpt(cx);
+
+    wait_until(
+        cx,
+        window,
+        "the block is in view and pointed out",
+        |window, _| deep_block_in_view(window) && pointed_out(window),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    click_excerpt(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    wait_until(
+        cx,
+        window,
+        "a second click keeps it pointed out past the first click's moment",
+        |window, _| pointed_out(window),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    wait_until(
+        cx,
+        window,
+        "the block stops being pointed out",
+        |window, _| window.try_find("pointed-out-block").is_none(),
+    );
+}
+
 fn comment_in_view(window: &Window, annotation: usize) -> bool {
     let list = window.find("comments-list").bounds();
     let shown = window.find(("annotation", annotation)).bounds();

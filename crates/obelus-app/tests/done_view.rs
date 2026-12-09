@@ -197,7 +197,7 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
 const STEPS: &str = "| Step | Owner |\n| ---- | ----- |\n| Cut  | Ada   |\n";
 
 #[gpui_kit::test]
-fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_where_an_unplaced_one_was(
+fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_lists_an_unplaced_one_last_by_where_it_was(
     cx: &mut TestAppContext,
 ) {
     let daemon = TestDaemon::start();
@@ -247,10 +247,33 @@ fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_where_an_unplaced
                 .map(|location| location.label().unwrap().to_owned())
                 .collect();
             locations.sort();
+            let excerpts: Vec<String> = window
+                .find_all("comment-excerpt")
+                .into_iter()
+                .map(|excerpt| excerpt.label().unwrap().to_owned())
+                .collect();
             notes(window) == ["Ada is away", "Lost its cell"]
-                && locations == ["/repos/alpha/doc.md · line 3, columns 1–2", "Owner · row 1"]
+                && locations == ["Owner · row 1"]
+                && excerpts == ["Ada", "/repos/alpha/doc.md · line 3, columns 1–2"]
         },
     );
+
+    act(cx, window, |window, cx| {
+        window
+            .within(ElementId::NamedChild(
+                std::sync::Arc::new(ElementId::from(("recorded-annotation", 0usize))),
+                "listed".into(),
+            ))
+            .click("comment-excerpt", cx)
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, _| {
+        assert!(
+            window.try_find("pointed-out-block").is_none(),
+            "an unplaced comment's excerpt points nothing out"
+        )
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

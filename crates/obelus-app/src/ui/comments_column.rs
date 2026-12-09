@@ -8,12 +8,13 @@ use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
     AnyElement, App, Axis, ClickEvent, Context, DragMoveEvent, ElementId, Empty, IntoElement,
-    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div,
-    prelude::*, px, transparent_black,
+    ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Styled, TestSupportExt,
+    Window, div, prelude::*, px, transparent_black,
 };
 
 use crate::ui::QueueWindow;
 use crate::ui::column::column_header;
+use crate::ui::excerpt::Excerpt;
 
 const LOCATED_FRAME_INSET: Pixels = px(5.);
 
@@ -73,6 +74,7 @@ enum Revealing {
 pub struct ListedCard {
     pub block: Option<usize>,
     pub id: ElementId,
+    pub excerpt: Excerpt,
     pub element: AnyElement,
 }
 
@@ -281,8 +283,9 @@ fn comments_heading(count: usize) -> String {
     format!("Comments · {count}")
 }
 
-fn listed_card(card: ListedCard, located: bool, cx: &App) -> AnyElement {
+fn listed_card(card: ListedCard, located: bool, cx: &Context<QueueWindow>) -> AnyElement {
     let theme = cx.theme();
+    let excerpt = excerpt_line(card.block, card.excerpt, cx);
     div()
         .id(ElementId::NamedChild(Arc::new(card.id), "listed".into()))
         .test_support()
@@ -297,7 +300,40 @@ fn listed_card(card: ListedCard, located: bool, cx: &App) -> AnyElement {
                 .border_color(theme.info)
                 .bg(theme.info.opacity(0.08))
         })
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(excerpt)
         .child(card.element)
+        .into_any_element()
+}
+
+fn excerpt_line(block: Option<usize>, excerpt: Excerpt, cx: &Context<QueueWindow>) -> AnyElement {
+    let theme = cx.theme();
+    let (icon, text) = match excerpt {
+        Excerpt::Text(text) => (None, text),
+        Excerpt::Image(text) => (Some(Icon::new(IconName::Image).xsmall()), text),
+    };
+    div()
+        .id("comment-excerpt")
+        .test_support()
+        .aria_label(text.clone())
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .text_xs()
+        .text_color(theme.muted_foreground)
+        .children(icon)
+        .child(div().min_w_0().truncate().child(text))
+        .when_some(block, |line, block| {
+            line.role(Role::Button)
+                .cursor_pointer()
+                .hover(|line| line.text_color(theme.foreground))
+                .on_click(cx.listener(move |queue_window, _: &ClickEvent, _, cx| {
+                    queue_window.point_out_block(block, cx)
+                }))
+        })
         .into_any_element()
 }
 
@@ -322,6 +358,7 @@ mod tests {
         ListedCard {
             block,
             id: ElementId::from(("annotation", id)),
+            excerpt: Excerpt::Text("excerpt".into()),
             element: Empty.into_any_element(),
         }
     }

@@ -11,6 +11,7 @@ use crate::ui::annotation::DocSpot;
 use crate::ui::comments_column::CommentsList;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
+use crate::ui::excerpt::first_non_blank_line;
 use crate::ui::find_query::FindQuery;
 use crate::ui::lightbox::Lightbox;
 use crate::ui::matches::{FindDirection, Findable, MatchColors, MatchCount, Matches};
@@ -30,6 +31,13 @@ pub struct ShownDoc {
     image_loads: HashMap<Arc<str>, ImageLoad>,
     lightbox: Option<Lightbox>,
     matches: Matches<DocMatch>,
+    pointed_out: Option<PointedOut>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PointedOut {
+    block: usize,
+    pointing: u64,
 }
 
 impl ShownDoc {
@@ -75,6 +83,7 @@ impl ShownDoc {
             image_loads,
             lightbox: None,
             matches: Matches::default(),
+            pointed_out: None,
         }
     }
 
@@ -154,6 +163,29 @@ impl ShownDoc {
             details: *self.annotated.attachments.get(&*image.name)?,
             load: self.image_loads.get(&image.name)?,
         })
+    }
+
+    pub fn point_out(&mut self, block: usize, pointing: u64) -> PointedOut {
+        let pointed_out = PointedOut { block, pointing };
+        self.pointed_out = Some(pointed_out);
+        pointed_out
+    }
+
+    pub fn stop_pointing_out(&mut self, pointed_out: PointedOut) -> bool {
+        if self.pointed_out != Some(pointed_out) {
+            return false;
+        }
+        self.pointed_out = None;
+        true
+    }
+
+    pub fn pointed_out_block(&self) -> Option<usize> {
+        self.pointed_out.map(|pointed_out| pointed_out.block)
+    }
+
+    pub fn first_rendered_line(&self, spot: DocSpot, cx: &App) -> Option<String> {
+        let (_, text) = self.texts.get(*self.text_index.get(&spot)?)?;
+        first_non_blank_line(text.read(cx).rendered_text().as_str()).map(str::to_owned)
     }
 
     pub fn annotated(&self) -> &AnnotatedDoc {

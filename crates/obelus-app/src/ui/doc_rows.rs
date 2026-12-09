@@ -12,6 +12,10 @@ impl DocRows {
         self.0.scroll_to_top_of_item(block);
     }
 
+    pub fn bring_block_into_view(&self, block: usize) {
+        self.0.scroll_to_item(block);
+    }
+
     pub fn bring_into_view(&self, shown: Bounds<Pixels>, window: &mut Window) {
         let viewport = self.0.bounds();
         if shown.top() >= viewport.top() && shown.bottom() <= viewport.bottom() {

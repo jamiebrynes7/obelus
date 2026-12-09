@@ -45,8 +45,8 @@ pane (`flex_1`), Comments column.
   `AnnotationCard` or recorded annotation, with an excerpt line above it (see below). Cards on
   the same block are *not* grouped; each carries its own excerpt.
 - Recorded annotations whose block can no longer be found come last in the list. In place of an
-  excerpt they show their recorded location (`recorded_location`), and their excerpt line has
-  no click-to-locate.
+  excerpt they show their recorded location (`recorded_location`), and their excerpt line
+  isn't clickable.
 - With no cards, the body shows a muted hint ("Click a block to comment") for a pending
   session, and "No comments" for a Done one.
 
