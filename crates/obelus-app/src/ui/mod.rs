@@ -8,6 +8,7 @@ mod decision_draft;
 mod diff;
 mod doc_rows;
 mod drawn_image;
+mod excerpt;
 mod file_change;
 mod file_filter;
 mod file_header;

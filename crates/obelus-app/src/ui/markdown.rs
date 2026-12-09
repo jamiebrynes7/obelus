@@ -16,6 +16,7 @@ use crate::ui::comments_column::{EmptyHint, ListedCard, comments_column};
 use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::drawn_image::drawn_image_row;
+use crate::ui::excerpt::{Excerpt, excerpt};
 use crate::ui::image_regions::{OutlinedRegions, RecordedRegion, recorded_regions};
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::shown_doc::{ShownDoc, SpotContent};
@@ -71,13 +72,19 @@ impl<Card> CommentsByBlock<Card> {
 fn drafted_cards<'a>(
     shown: &ShownDoc,
     draft: &'a DecisionDraft,
-) -> impl Iterator<Item = (Option<usize>, &'a AnnotationDraft)> {
+) -> impl Iterator<Item = (&'a DocAnchor, &'a AnnotationDraft)> {
     let lightboxed = shown.lightboxed();
     draft.annotations().iter().filter_map(move |annotation| {
         let anchor = annotation.anchor.on_doc()?;
         let shown_in_lightbox =
             lightboxed.is_some_and(|lightbox| lightbox.region_of(anchor).is_some());
-        (!shown_in_lightbox).then_some((Some(anchor.block()), annotation))
+        (!shown_in_lightbox).then_some((anchor, annotation))
+    })
+}
+
+fn excerpt_of(anchor: &DocAnchor, shown: &ShownDoc, cx: &App) -> Excerpt {
+    excerpt(anchor, &shown.annotated().doc, |spot| {
+        shown.first_rendered_line(spot, cx)
     })
 }
 
@@ -106,17 +113,21 @@ pub fn annotate_view(
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
             let commenting = spots_with_unsaved_comments(draft);
-            let cards = drafted_cards(shown, draft).map(|(block, annotation)| {
-                let location = annotation
-                    .anchor
-                    .on_doc()
-                    .and_then(|anchor| anchor.location(doc));
+            let cards = drafted_cards(shown, draft).map(|(anchor, annotation)| {
+                let location = anchor.location(doc);
                 let element = div()
                     .id(annotation.id.clone())
                     .test_support()
                     .child(AnnotationCard::of(annotation, location, cx).render(editable, cx))
                     .into_any_element();
-                (block, (annotation.id.clone(), element))
+                (
+                    Some(anchor.block()),
+                    (
+                        annotation.id.clone(),
+                        excerpt_of(anchor, shown, cx),
+                        element,
+                    ),
+                )
             });
             (
                 CommentsByBlock::of(doc, cards),
@@ -155,6 +166,7 @@ pub fn annotate_view(
             state,
             commented: commented.contains(&index),
             commentable,
+            pointed_out: shown.pointed_out_block() == Some(index),
             scale_factor,
         };
         doc_row(markdown_block(shown, block, &commenting, &outlined, cx)).map(|row| {
@@ -192,7 +204,12 @@ pub fn annotate_view(
             shown.comments_list(),
             comments
                 .into_listed()
-                .map(|(block, (id, element))| ListedCard { block, id, element })
+                .map(|(block, (id, excerpt, element))| ListedCard {
+                    block,
+                    id,
+                    excerpt,
+                    element,
+                })
                 .collect(),
             empty_hint,
             cx,
@@ -239,6 +256,7 @@ struct BlockView {
     state: BlockState,
     commented: bool,
     commentable: bool,
+    pointed_out: bool,
     scale_factor: f32,
 }
 
@@ -246,7 +264,7 @@ fn recorded_cards(
     shown: &ShownDoc,
     recorded: &[Annotation],
     cx: &App,
-) -> Vec<(Option<usize>, (ElementId, AnyElement))> {
+) -> Vec<(Option<usize>, (ElementId, Excerpt, AnyElement))> {
     let annotated = shown.annotated();
     let lightboxed = shown.lightboxed();
     recorded
@@ -260,13 +278,17 @@ fn recorded_cards(
             if shown_in_lightbox {
                 return None;
             }
-            let (block, location) = match anchor {
-                Some(anchor) => (Some(anchor.block()), anchor.location(&annotated.doc)),
-                None => (None, Some(recorded_location(annotation))),
+            let (block, location, excerpt) = match anchor {
+                Some(anchor) => (
+                    Some(anchor.block()),
+                    anchor.location(&annotated.doc),
+                    excerpt_of(&anchor, shown, cx),
+                ),
+                None => (None, None, Excerpt::Text(recorded_location(annotation))),
             };
             let id = ElementId::from(("recorded-annotation", index));
             let element = recorded_annotation(id.clone(), location, &annotation.comment, cx);
-            Some((block, (id, element)))
+            Some((block, (id, excerpt, element)))
         })
         .collect()
 }
@@ -366,6 +388,15 @@ fn markdown_block(
             -OUTLINE_OUTSET,
             cx,
         ))
+        .when(view.pointed_out, |block_div| {
+            block_div.child(
+                spot_frame(-OUTLINE_OUTSET)
+                    .id("pointed-out-block")
+                    .test_support()
+                    .border_2()
+                    .border_color(theme.info),
+            )
+        })
         .into_any_element()
 }
 

@@ -38,6 +38,7 @@ use crate::ui::{content, sidebar};
 pub const QUEUE_WINDOW_CONTEXT: &str = "QueueWindow";
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
 const RELATIVE_LABEL_REFRESH: Duration = Duration::from_secs(60);
+const BLOCK_POINTED_OUT_FOR: Duration = Duration::from_millis(1500);
 
 pub struct QueueWindow {
     focus_handle: FocusHandle,
@@ -55,6 +56,7 @@ pub struct QueueWindow {
     title_bar_press: TitleBarPress,
     navigator_column: NavigatorColumn,
     comments_column: CommentsColumn,
+    pointings_started: u64,
     annotating_selections_of: Option<(EntityId, Subscription)>,
     find_bar: Option<FindBar>,
     _rerender_on_link_change: Subscription,
@@ -115,6 +117,7 @@ impl QueueWindow {
             title_bar_press: TitleBarPress::default(),
             navigator_column: NavigatorColumn::default(),
             comments_column: CommentsColumn::default(),
+            pointings_started: 0,
             annotating_selections_of: None,
             find_bar: None,
             _rerender_on_link_change: rerender_on_link_change,
@@ -519,6 +522,32 @@ impl QueueWindow {
             shown.comments_list().reveal(card);
         }
         self.comments_column.hidden = false;
+    }
+
+    pub fn point_out_block(&mut self, block: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.open_session.open_id().cloned() else {
+            return;
+        };
+        self.pointings_started += 1;
+        let pointing = self.pointings_started;
+        let Some(shown) = self.shown_doc_of_mut(&id) else {
+            return;
+        };
+        shown.rows().bring_block_into_view(block);
+        let pointed_out = shown.point_out(block, pointing);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(BLOCK_POINTED_OUT_FOR).await;
+            this.update(cx, |this, cx| {
+                if this
+                    .shown_doc_of_mut(&id)
+                    .is_some_and(|shown| shown.stop_pointing_out(pointed_out))
+                {
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
     }
 
     pub fn toggle_located_comments(&mut self, block: usize, cx: &mut Context<Self>) {

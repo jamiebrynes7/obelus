@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{App, ElementId, Window, point, px};
 use obelus_app::test_support::listed_titles;
@@ -75,6 +77,10 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "doc-comments-collapsed",
         run: doc_comments_collapsed,
+    },
+    Scenario {
+        name: "doc-excerpt-clicked",
+        run: doc_excerpt_clicked,
     },
 ];
 
@@ -265,6 +271,23 @@ fn doc_comments_collapsed(harness: &mut Harness) -> anyhow::Result<()> {
     harness.update_window(|window, cx| window.click("hide-comments", cx))?;
     harness.wait_until("the comments are collapsed to a strip", |window, _| {
         window.try_find("comments-count").is_some()
+    })
+}
+
+fn doc_excerpt_clicked(harness: &mut Harness) -> anyhow::Result<()> {
+    open_doc(harness)?;
+    comment_on(harness, CODE, 0, "Pin the edition.")?;
+    save(harness, 0)?;
+    harness.update_window(|window, cx| {
+        window
+            .within(ElementId::NamedChild(
+                Arc::new(ElementId::from(("annotation", 0usize))),
+                "listed".into(),
+            ))
+            .click("comment-excerpt", cx);
+    })?;
+    harness.wait_until("the code block is pointed out", |window, _| {
+        window.try_find("pointed-out-block").is_some()
     })
 }
 
