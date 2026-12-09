@@ -115,6 +115,7 @@
           inherit pkgs home-manager obelus;
           homeModule = self.homeModules.default;
         };
+        deny-plannotator = import ./nix/checks/deny-plannotator.nix { inherit pkgs lib; };
         nixfmt = pkgs.runCommandLocal "nixfmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
           nixfmt --check ${./flake.nix} ${./nix}
           touch $out

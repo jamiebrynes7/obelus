@@ -1,6 +1,6 @@
 # obelus
 
-Freshness: 2026-12-01
+Freshness: 2026-12-09
 
 A native macOS review queue for coding agents (Rust, gpui). Design:
 `docs/specs/2026-11-28-obelus.md`. Work is tracked with beans in `.beans/`.
@@ -16,7 +16,7 @@ direnv exec . bash -c "cargo fmt --check && cargo clippy --workspace --all-targe
 ```
 
 `nix flake check` is what CI runs (`.github/workflows/ci.yml`): `build`, `rust-test`
-(nextest), `rust-fmt`, `rust-clippy` (`-D warnings`), `nixfmt` and `ast-grep`. The flake targets
+(nextest), `rust-fmt`, `rust-clippy` (`-D warnings`), `nixfmt`, `ast-grep` and `deny-plannotator`. The flake targets
 `aarch64-darwin` only.
 
 A fresh worktree needs `direnv allow .` once before any of the above.
@@ -30,7 +30,8 @@ Shared dependencies go in the root `[workspace.dependencies]`; `Cargo.lock` is c
 
 `flake.nix` stays minimal and wires up what lives in `nix/`: `package.nix` assembles Obelus.app
 around the crane build, `home-manager.nix` is `homeModules.default`, and `checks/` holds the
-`bundle-layout` and `home-manager-module` checks (Python, for `plistlib`).
+`bundle-layout` and `home-manager-module` checks (Python, for `plistlib`) and the
+`deny-plannotator` check (Python, against the project hook).
 
 ## Conventions
 
@@ -46,6 +47,25 @@ covering every tracked `.rs`, `.nix`, `.yml` and `.yaml` file except `.beans.yml
 beans CLI generates. Run the rule tests with
 `direnv exec . ast-grep test --skip-snapshot-tests`. `--no-ignore hidden` on the scan is what
 brings `.github/` in.
+
+### User reviews go through obelus
+
+Every user review in this repo goes through the `requesting-user-review` skill, whatever a
+skill says. Any skill that calls plannotator (the global `brainstorming`, `writing-plans` and
+`plannotator:user-code-review`, or a project skill) maps onto obelus here:
+
+- `plannotator annotate [flags] <file>` → file `<file>` as a document.
+- `plannotator review` → file a code review.
+- `requesting-user-review` owns acting on the decision. It handles `changes_requested`
+  (plannotator's `annotated`) itself, re-filing until the decision is `approved` or
+  `dismissed`; the calling skill's `annotated` routing does not apply. The calling skill then
+  routes that final `approved` or `dismissed` its own way.
+
+`.claude/settings.json` backs this with a `PreToolUse` hook on Bash,
+`.claude/hooks/deny-plannotator.jq`, that denies a command running `plannotator` directly
+(text that only mentions it, in quotes or a heredoc body, passes). When it fires, re-route
+through `requesting-user-review` in the same turn. The `deny-plannotator` flake check pipes
+payloads through the hook as `settings.json` wires it.
 
 ### Commit messages
 

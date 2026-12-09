@@ -120,9 +120,10 @@ layers:
 - **Rule.** The project `CLAUDE.md` says that in this repo every user review goes through
   `requesting-user-review`, whatever a skill says, and maps plannotator's calls and decisions:
   `plannotator annotate [--gate --json] <file>` → filing that file as a document;
-  `plannotator review` → filing a code review; `annotated` → `changes_requested`;
-  `approved` and `dismissed` unchanged. A skill's own routing then applies to the mapped
-  decision.
+  `plannotator review` → filing a code review. `requesting-user-review` owns acting on the
+  decision: it handles `changes_requested` (plannotator's `annotated`) itself, re-filing until
+  the decision is `approved` or `dismissed`, and the calling skill routes only that final
+  decision its own way.
 - **Guard.** A checked-in `.claude/settings.json` adds a `PreToolUse` hook on `Bash` that
   denies any command invoking `plannotator`, with a reason that names
   `requesting-user-review` and the decision mapping. A skill that slips past the rule is
