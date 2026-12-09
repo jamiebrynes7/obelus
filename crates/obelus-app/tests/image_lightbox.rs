@@ -5,7 +5,8 @@ use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, InputEvent, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, Window, point, px, size,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, TestAppContext, Window, point, px,
+    size,
 };
 use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
@@ -712,4 +713,115 @@ fn an_image_in_a_sentence_is_drawn_below_it_and_opens_the_lightbox_while_the_tex
         "the sentence's block takes a comment",
         |window, _| window.try_find("annotation-comment").is_some(),
     );
+}
+
+const DOC_OF_IMAGES: &str = "# Queue\n\n![first](queue.png)\n\nSee ![second](queue.png) and ![third](queue.png), then ![second](queue.png) again.\n\n| a | b |\n| - | - |\n| ![fourth](queue.png) | x |\n";
+
+fn open_first_of_the_docs_images(
+    cx: &mut TestAppContext,
+    daemon: &TestDaemon,
+) -> (AnyWindowHandle, SessionId) {
+    let id = file_doc_with(daemon, DOC_OF_IMAGES);
+    let window = start_app(daemon, cx);
+    show_session(cx, window, &id);
+    act(cx, window, |window, cx| {
+        window
+            .within(("block", 1usize))
+            .click(("drawn-image", 0usize), cx)
+    });
+    wait_until(cx, window, "the lightbox is open", is_open);
+    (window, id)
+}
+
+fn lightboxed_alt(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window.find("lightbox").label().unwrap().to_owned()
+    })
+}
+
+fn step(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) -> String {
+    act(cx, window, |window, cx| window.press(key, cx));
+    lightboxed_alt(cx, window)
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_step_through_a_docs_images_in_order_repeats_included_and_stop_at_either_end(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = open_first_of_the_docs_images(cx, &daemon);
+    assert_eq!(lightboxed_alt(cx, window), "first");
+
+    let forward: Vec<_> = (0..5).map(|_| step(cx, window, "right")).collect();
+    assert_eq!(forward, ["second", "third", "second", "fourth", "fourth"]);
+
+    let back: Vec<_> = (0..5).map(|_| step(cx, window, "left")).collect();
+    assert_eq!(back, ["second", "third", "second", "first", "first"]);
+
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_in_a_region_comment_move_its_caret_and_leave_the_image_open(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, id) = open_first_of_the_docs_images(cx, &daemon);
+    assert_eq!(step(cx, window, "right"), "second");
+    draw_region(cx, window, (0.25, 0.25), (0.5, 0.5));
+    type_region_comment(cx, window, "ab");
+
+    act(cx, window, |window, cx| {
+        window.press("left", cx);
+        window.input("X", cx);
+    });
+    assert_eq!(lightboxed_alt(cx, window), "second");
+
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .click("save-annotation", cx)
+    });
+    act(cx, window, |window, cx| {
+        choose_verdict(window, cx, Verdict::ChangesRequested)
+    });
+    wait_until(cx, window, "the session is decided", |window, _| {
+        window.try_find("empty-queue").is_some()
+    });
+    let decided = decision_json(&daemon, &id);
+    assert_eq!(decided["annotations"][0]["comment"], "aXb");
+    assert_eq!(decided["annotations"][0]["quote"], "![second](queue.png)");
+}
+
+#[gpui_kit::test]
+fn stepping_from_a_repeated_image_starts_from_the_copy_that_was_clicked(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = open_first_of_the_docs_images(cx, &daemon);
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+
+    act(cx, window, |window, cx| {
+        window.scroll(
+            "markdown-doc",
+            ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+            cx,
+        )
+    });
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        window
+            .within(("block", 2usize))
+            .click(("drawn-image", 2usize), cx)
+    });
+    wait_until(cx, window, "the lightbox is open", is_open);
+
+    assert_eq!(step(cx, window, "right"), "fourth");
+    assert_eq!(step(cx, window, "left"), "second");
+    assert_eq!(step(cx, window, "left"), "third");
 }

@@ -2,12 +2,7 @@ use gpui_kit::component::ThemeColor;
 use gpui_kit::{App, Hsla};
 
 use crate::ui::find_query::FindQuery;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FindDirection {
-    Next,
-    Previous,
-}
+use crate::ui::step_direction::StepDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatchCount {
@@ -62,21 +57,21 @@ impl<Match> Matches<Match> {
         })
     }
 
-    pub fn step(&mut self, direction: FindDirection) {
+    pub fn step(&mut self, direction: StepDirection) {
         let total = self.matches.len();
         if total == 0 {
             return;
         }
         self.current = match direction {
-            FindDirection::Next => (self.current + 1) % total,
-            FindDirection::Previous => (self.current + total - 1) % total,
+            StepDirection::Next => (self.current + 1) % total,
+            StepDirection::Previous => (self.current + total - 1) % total,
         };
     }
 }
 
 pub trait Findable {
     fn find(&mut self, query: &FindQuery, cx: &mut App);
-    fn step(&mut self, direction: FindDirection, cx: &mut App);
+    fn step(&mut self, direction: StepDirection, cx: &mut App);
     fn clear_matches(&mut self, cx: &mut App);
     fn match_count(&self) -> Option<MatchCount>;
 }
@@ -103,7 +98,7 @@ impl MatchColors {
 mod tests {
     use super::*;
 
-    fn stepped(total: usize, steps: &[FindDirection]) -> Option<MatchCount> {
+    fn stepped(total: usize, steps: &[StepDirection]) -> Option<MatchCount> {
         let mut found = Matches::new((0..total).collect());
         for &direction in steps {
             found.step(direction);
@@ -124,7 +119,7 @@ mod tests {
 
     #[test]
     fn next_moves_forward_and_wraps_to_the_first() {
-        use FindDirection::Next;
+        use StepDirection::Next;
 
         assert_eq!(stepped(3, &[Next]).unwrap().current, 1);
         assert_eq!(stepped(3, &[Next, Next, Next]).unwrap().current, 0);
@@ -132,12 +127,12 @@ mod tests {
 
     #[test]
     fn previous_from_the_first_wraps_to_the_last() {
-        assert_eq!(stepped(3, &[FindDirection::Previous]).unwrap().current, 2);
+        assert_eq!(stepped(3, &[StepDirection::Previous]).unwrap().current, 2);
     }
 
     #[test]
     fn next_then_previous_returns_to_where_it_was() {
-        use FindDirection::{Next, Previous};
+        use StepDirection::{Next, Previous};
 
         assert_eq!(stepped(4, &[Next, Next, Previous]).unwrap().current, 1);
     }
@@ -146,7 +141,7 @@ mod tests {
     fn nothing_found_has_no_count_and_ignores_steps() {
         let mut found = Matches::<usize>::default();
 
-        found.step(FindDirection::Next);
+        found.step(StepDirection::Next);
 
         assert_eq!(found.count(), None);
         assert_eq!(found.current(), None);

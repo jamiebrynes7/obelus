@@ -11,7 +11,8 @@ use gpui_kit::{
 use crate::ui::QueueWindow;
 use crate::ui::find_query::{FindQuery, MatchCase};
 use crate::ui::line_ending::without_final_line_ending;
-use crate::ui::matches::{FindDirection, MatchCount};
+use crate::ui::matches::MatchCount;
+use crate::ui::step_direction::StepDirection;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
 actions!(find, [Find, FindNext, FindPrevious, CloseFind]);
@@ -44,9 +45,9 @@ impl FindBar {
                 InputEvent::Change => queue_window.find_again(cx),
                 InputEvent::PressEnter { shift, .. } => {
                     let direction = if *shift {
-                        FindDirection::Previous
+                        StepDirection::Previous
                     } else {
-                        FindDirection::Next
+                        StepDirection::Next
                     };
                     queue_window.step_match(direction, cx)
                 }
@@ -158,14 +159,14 @@ pub fn find_bar(
         .child(
             find_bar_button("find-previous", IconName::ChevronUp, "Previous match").on_click(
                 cx.listener(|queue_window, _: &ClickEvent, _, cx| {
-                    queue_window.step_match(FindDirection::Previous, cx)
+                    queue_window.step_match(StepDirection::Previous, cx)
                 }),
             ),
         )
         .child(
             find_bar_button("find-next", IconName::ChevronDown, "Next match").on_click(
                 cx.listener(|queue_window, _: &ClickEvent, _, cx| {
-                    queue_window.step_match(FindDirection::Next, cx)
+                    queue_window.step_match(StepDirection::Next, cx)
                 }),
             ),
         )

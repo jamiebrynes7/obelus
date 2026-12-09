@@ -54,6 +54,7 @@ pub fn natural_width(pixel_width: u32, scale_factor: f32) -> Pixels {
 
 pub struct DrawnImage<'a> {
     pub image: &'a DocImage,
+    pub in_doc_order: usize,
     pub details: AttachmentDetails,
     pub load: &'a ImageLoad,
 }
@@ -72,12 +73,11 @@ pub fn drawn_image_row<'a>(
         .gap_2()
         .children(images.into_iter().enumerate().map(|(index, drawn)| {
             let regions = outlined.on(spot.block, &drawn.image.name).collect();
-            drawn_image(spot, index, drawn, regions, scale_factor, cx)
+            drawn_image(index, drawn, regions, scale_factor, cx)
         }))
 }
 
 fn drawn_image(
-    spot: DocSpot,
     index: usize,
     drawn: DrawnImage<'_>,
     regions: Vec<PixelRegion>,
@@ -116,11 +116,11 @@ fn drawn_image(
             .into_any_element(),
         ImageLoad::Loaded(image) => {
             let fallback_alt = alt.clone();
-            let opened = drawn.image.clone();
+            let in_doc_order = drawn.in_doc_order;
             let frame = frame.cursor_pointer().on_click(cx.listener(
                 move |queue_window, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    queue_window.open_lightbox(spot.block, opened.clone(), window, cx)
+                    queue_window.open_lightbox(in_doc_order, window, cx)
                 },
             ));
             let drawn = img(ImageSource::Image(Arc::clone(image)))

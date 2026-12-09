@@ -25,9 +25,10 @@ use crate::ui::image_regions::{
 use crate::ui::image_zoom::ZoomedView;
 use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::redraw::redraw_after_this_draw;
+use crate::ui::step_direction::StepDirection;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
-actions!(lightbox, [CloseLightbox]);
+actions!(lightbox, [CloseLightbox, PreviousImage, NextImage]);
 
 const ZOOM_STEP: f32 = 2.;
 const CLICK_SLOP: Pixels = px(4.);
@@ -36,11 +37,23 @@ const REGION_CARD_GAP: Pixels = px(12.);
 const REGION_CARD_UNMEASURED_HEIGHT: Pixels = px(160.);
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        "escape",
-        CloseLightbox,
-        Some(QUEUE_WINDOW_CONTEXT),
-    )]);
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseLightbox, Some(QUEUE_WINDOW_CONTEXT)),
+        KeyBinding::new("left", PreviousImage, Some(QUEUE_WINDOW_CONTEXT)),
+        KeyBinding::new("right", NextImage, Some(QUEUE_WINDOW_CONTEXT)),
+    ]);
+}
+
+pub fn step_from<T>(
+    from: usize,
+    count: usize,
+    direction: StepDirection,
+    open: impl FnMut(usize) -> Option<T>,
+) -> Option<T> {
+    match direction {
+        StepDirection::Previous => (0..from).rev().find_map(open),
+        StepDirection::Next => (from + 1..count).find_map(open),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +120,7 @@ struct RegionDrag {
 pub struct Lightbox {
     block: usize,
     image: DocImage,
+    in_doc_order: usize,
     drawn: Arc<Image>,
     details: AttachmentDetails,
     returns_focus_to: Option<FocusHandle>,
@@ -123,6 +137,7 @@ impl Lightbox {
     pub fn of(
         block: usize,
         image: DocImage,
+        in_doc_order: usize,
         drawn: Arc<Image>,
         details: AttachmentDetails,
     ) -> Option<Self> {
@@ -133,6 +148,7 @@ impl Lightbox {
         Some(Self {
             block,
             image,
+            in_doc_order,
             drawn,
             details,
             returns_focus_to: None,
@@ -154,6 +170,10 @@ impl Lightbox {
         &self.image
     }
 
+    pub fn in_doc_order(&self) -> usize {
+        self.in_doc_order
+    }
+
     pub fn region_of(&self, anchor: &DocAnchor) -> Option<PixelRegion> {
         region_on(
             anchor.block(),
@@ -166,6 +186,12 @@ impl Lightbox {
     fn aspect_ratio(&self) -> f32 {
         let AttachmentDetails::Image { width, height } = self.details;
         width as f32 / height as f32
+    }
+
+    pub fn stepped_to(&self, mut stepped: Lightbox) -> Lightbox {
+        stepped.returns_focus_to = self.returns_focus_to.clone();
+        stepped.pointer = self.pointer;
+        stepped
     }
 
     pub fn return_focus_to(&mut self, focused: Option<FocusHandle>) {
@@ -811,12 +837,30 @@ mod tests {
                 alt: "the queue".into(),
                 source: "![the queue](queue.png)".into(),
             },
+            0,
             Arc::new(Image::from_bytes(
                 gpui_kit::ImageFormat::Png,
                 png_header(width, height),
             )),
             AttachmentDetails::Image { width, height },
         )
+    }
+
+    fn stepped(from: usize, direction: StepDirection, unopenable: &[usize]) -> Option<usize> {
+        step_from(from, 4, direction, |position| {
+            (!unopenable.contains(&position)).then_some(position)
+        })
+    }
+
+    #[test]
+    fn a_step_opens_the_nearest_image_that_opens_and_stops_at_either_end() {
+        assert_eq!(stepped(1, StepDirection::Next, &[]), Some(2));
+        assert_eq!(stepped(1, StepDirection::Previous, &[]), Some(0));
+        assert_eq!(stepped(0, StepDirection::Next, &[1, 2]), Some(3));
+        assert_eq!(stepped(3, StepDirection::Previous, &[2, 1]), Some(0));
+        assert_eq!(stepped(3, StepDirection::Next, &[]), None);
+        assert_eq!(stepped(0, StepDirection::Previous, &[]), None);
+        assert_eq!(stepped(1, StepDirection::Next, &[2, 3]), None);
     }
 
     #[test]
