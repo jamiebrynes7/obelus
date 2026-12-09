@@ -10,6 +10,8 @@ use crate::scenarios::Scenario;
 const SOCKET_PATCH: &str = include_str!("../../../tests/fixtures/socket.patch");
 const SOCKET_DESCRIPTION: &str = "## What changed\n\n`bind` returns the bind error instead of panicking, so `obelusd` can report a socket that is already in use.\n\n## Where to look\n\n- `src/socket.rs`: the new signature and the error it logs.\n- Whether logging here **and** returning the error reports it twice.\n";
 
+const WIDE_DESCRIPTION: &str = "## What changed\n\n`bind` returns the bind error instead of panicking, so `obelusd` can report a socket that is already in use rather than crashing on startup. The caller in `main` now logs the error with the socket's path and exits with a non-zero status, which lets launchd's throttling take over instead of restarting a daemon that will fail the same way again.\n\n## Where to look\n\n- `src/socket.rs`: the new signature and the error it logs.\n- Whether logging here **and** returning the error reports it twice.\n";
+
 pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "review-description",
@@ -28,16 +30,20 @@ pub const SCENARIOS: &[Scenario] = &[
         run: decided_review_session_with_description,
     },
     Scenario {
+        name: "review-description-with-the-sidebar-hidden",
+        run: review_description_with_the_sidebar_hidden,
+    },
+    Scenario {
         name: "review-description-find",
         run: review_description_find,
     },
 ];
 
-fn described_review(harness: &Harness) -> anyhow::Result<SessionId> {
+fn described_review(harness: &Harness, description: String) -> anyhow::Result<SessionId> {
     harness.file(NewSession {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
-        description: Some(SOCKET_DESCRIPTION.to_owned()),
+        description: Some(description),
         attachments: Vec::new(),
     })
 }
@@ -52,7 +58,11 @@ fn open_listed(harness: &mut Harness, id: &SessionId) -> anyhow::Result<()> {
 }
 
 fn review_description(harness: &mut Harness) -> anyhow::Result<()> {
-    let id = described_review(harness)?;
+    open_described_review(harness, SOCKET_DESCRIPTION.to_owned())
+}
+
+fn open_described_review(harness: &mut Harness, description: String) -> anyhow::Result<()> {
+    let id = described_review(harness, description)?;
     open_listed(harness, &id)?;
     harness.wait_until("the description is shown above the diff", |window, _| {
         window.try_find("review-description-text").is_some()
@@ -64,18 +74,18 @@ fn review_long_description(harness: &mut Harness) -> anyhow::Result<()> {
     let steps: String = (1..=30)
         .map(|step| format!("{step}. Read step {step} of the change.\n"))
         .collect();
-    let id = harness.file(NewSession {
-        filing: review_filing("Tighten socket error handling", "/repos/beta"),
-        snapshot: SOCKET_PATCH.to_owned(),
-        description: Some(format!("## Where to look\n\n{steps}")),
-        attachments: Vec::new(),
-    })?;
-    open_listed(harness, &id)?;
+    open_described_review(harness, format!("## Where to look\n\n{steps}"))
+}
+
+fn review_description_with_the_sidebar_hidden(harness: &mut Harness) -> anyhow::Result<()> {
+    open_described_review(harness, WIDE_DESCRIPTION.to_owned())?;
+    harness.update_window(|window, cx| window.click("sidebar-toggle", cx))?;
     harness.wait_until(
-        "the long description is shown above the diff",
+        "the description is shown above the diff without the sidebar",
         |window, _| {
             window.try_find("review-description-text").is_some()
                 && window.try_find_by_label("Collapse src/socket.rs").is_some()
+                && window.try_find_by_label("Show sidebar").is_some()
         },
     )
 }
@@ -103,7 +113,7 @@ fn review_description_collapsed(harness: &mut Harness) -> anyhow::Result<()> {
 }
 
 fn decided_review_session_with_description(harness: &mut Harness) -> anyhow::Result<()> {
-    let id = described_review(harness)?;
+    let id = described_review(harness, SOCKET_DESCRIPTION.to_owned())?;
     harness.decide(
         &id,
         Ruling {
