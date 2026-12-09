@@ -7,6 +7,14 @@ pub fn listed_titles(window: &Window) -> Vec<String> {
     listed_rows(window).iter().map(label).collect()
 }
 
+pub fn sidebar_statuses(window: &Window) -> Vec<String> {
+    within_sidebar(window, Role::Status)
+        .iter()
+        .filter(|status| status.visible())
+        .map(label)
+        .collect()
+}
+
 pub fn listed_pending_groups(window: &Window) -> Vec<(String, Vec<String>)> {
     let rows = listed_rows(window);
     within_sidebar(window, Role::List)

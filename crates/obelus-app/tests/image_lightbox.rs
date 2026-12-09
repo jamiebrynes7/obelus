@@ -790,7 +790,7 @@ fn the_arrow_keys_in_a_region_comment_move_its_caret_and_leave_the_image_open(
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
     wait_until(cx, window, "the session is decided", |window, _| {
-        window.try_find("empty-queue").is_some()
+        window.try_find("nothing-to-review").is_some()
     });
     let decided = decision_json(&daemon, &id);
     assert_eq!(decided["annotations"][0]["comment"], "aXb");
