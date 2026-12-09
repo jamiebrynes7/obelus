@@ -30,10 +30,10 @@ use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
 use crate::ui::file_header::{HeaderSuffix, file_header};
 use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::find_query::FindQuery;
+use crate::ui::finished_annotation::recorded_annotation;
 use crate::ui::line_number_selection::LineNumberSelection;
 use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
-use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::step_direction::StepDirection;
 

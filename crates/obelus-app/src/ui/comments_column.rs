@@ -302,7 +302,7 @@ fn listed_card(card: ListedCard, located: bool, cx: &Context<QueueWindow>) -> An
         })
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_1p5()
         .child(excerpt)
         .child(card.element)
         .into_any_element()

@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Enter, Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, KeyBinding,
     ParentElement, SharedString, Styled, TestSupportExt, Window, actions, div, prelude::*,
@@ -10,7 +11,7 @@ use gpui_kit::{
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::AnnotationDraft;
-use crate::ui::recorded_decision::{LOCATION_ID, finished_annotation};
+use crate::ui::finished_annotation::{LOCATION_ID, finished_annotation};
 
 actions!(annotation_card, [LeaveAnnotationComment]);
 
@@ -179,23 +180,22 @@ impl AnnotationCard {
         let (edit, remove) = (self.edit.clone(), self.remove.clone());
         let actions = div()
             .flex()
+            .flex_none()
             .gap_1()
-            .child(
-                Button::new("edit-annotation")
-                    .label("Edit")
-                    .ghost()
-                    .xsmall()
-                    .disabled(!editable)
-                    .on_click(move |event, window, cx| edit(event, window, cx)),
-            )
-            .child(
-                Button::new("remove-annotation")
-                    .label("Remove")
-                    .ghost()
-                    .xsmall()
-                    .disabled(!editable)
-                    .on_click(move |event, window, cx| remove(event, window, cx)),
-            );
+            .child(card_action(
+                "edit-annotation",
+                IconName::Pencil,
+                "Edit",
+                editable,
+                edit,
+            ))
+            .child(card_action(
+                "remove-annotation",
+                IconName::Trash,
+                "Remove",
+                editable,
+                remove,
+            ));
         finished_annotation(
             "saved-comment",
             self.location.clone(),
@@ -204,6 +204,23 @@ impl AnnotationCard {
             cx,
         )
     }
+}
+
+fn card_action(
+    id: &'static str,
+    icon: IconName,
+    action: &'static str,
+    editable: bool,
+    act: ClickHandler,
+) -> Button {
+    Button::new(id)
+        .icon(Icon::new(icon))
+        .tooltip(action)
+        .accessibility_label(action)
+        .ghost()
+        .xsmall()
+        .disabled(!editable)
+        .on_click(move |event, window, cx| act(event, window, cx))
 }
 
 fn annotation_listener(
