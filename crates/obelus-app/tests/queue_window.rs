@@ -292,7 +292,7 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
     let mut daemon = TestDaemon::start();
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the app is connected", |window, _| {
-        shown(window, "empty-queue")
+        shown(window, "nothing-to-review")
     });
 
     daemon.stop();
@@ -346,7 +346,7 @@ fn closing_the_window_keeps_the_app_and_its_queue_running(cx: &mut TestAppContex
     let daemon = TestDaemon::start();
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the app is connected", |window, _| {
-        shown(window, "empty-queue")
+        shown(window, "nothing-to-review")
     });
     let quit_requested = Rc::new(Cell::new(false));
     let _quit_observer = cx.update(|cx| {
@@ -426,7 +426,7 @@ fn a_session_url_reopens_a_closed_window_on_that_session(cx: &mut TestAppContext
     let daemon = TestDaemon::start();
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the app is connected", |window, _| {
-        shown(window, "empty-queue")
+        shown(window, "nothing-to-review")
     });
     cx.update_window(window, |_, window, _| window.remove_window())
         .unwrap();

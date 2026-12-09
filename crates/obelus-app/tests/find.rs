@@ -309,8 +309,8 @@ fn cmd_f_reopens_with_the_typed_text_once_a_selection_has_been_found(cx: &mut Te
 fn cmd_f_does_nothing_until_a_session_is_open(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let window = start_app(&daemon, cx);
-    wait_until(cx, window, "the empty queue is shown", |window, _| {
-        window.try_find("empty-queue").is_some()
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        window.try_find("nothing-to-review").is_some()
     });
 
     press(cx, window, "cmd-f");

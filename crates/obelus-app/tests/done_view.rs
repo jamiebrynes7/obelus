@@ -346,8 +346,8 @@ fn a_decided_diff_shows_its_annotations_inline_and_read_only(cx: &mut TestAppCon
         },
     );
     let window = start_app(daemon.home(), cx);
-    wait_until(cx, window, "nothing is waiting", |window, _| {
-        shown(window, "empty-queue") && shown(window, "show-done")
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        shown(window, "nothing-to-review") && shown(window, "show-done")
     });
     show_done(cx, window);
     wait_until(cx, window, "Done lists the decided session", |window, _| {
@@ -415,8 +415,8 @@ fn a_decided_diff_taller_than_its_viewport_opens_at_its_first_file_header(cx: &m
         },
     );
     let window = start_app(daemon.home(), cx);
-    wait_until(cx, window, "nothing is waiting", |window, _| {
-        shown(window, "empty-queue") && shown(window, "show-done")
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        shown(window, "nothing-to-review") && shown(window, "show-done")
     });
     show_done(cx, window);
     wait_until(cx, window, "Done lists the decided session", |window, _| {
@@ -483,8 +483,8 @@ fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut Te
         },
     );
     let window = start_app(daemon.home(), cx);
-    wait_until(cx, window, "nothing is waiting", |window, _| {
-        shown(window, "empty-queue") && shown(window, "show-done")
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        shown(window, "nothing-to-review") && shown(window, "show-done")
     });
     show_done(cx, window);
     wait_until(cx, window, "Done lists the decided session", |window, _| {

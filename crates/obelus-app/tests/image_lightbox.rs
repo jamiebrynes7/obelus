@@ -464,7 +464,7 @@ fn a_region_drawn_in_the_lightbox_reaches_the_decision_in_the_images_own_pixels(
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
     wait_until(cx, window, "the session is decided", |window, _| {
-        window.try_find("empty-queue").is_some()
+        window.try_find("nothing-to-review").is_some()
     });
 
     let decided = decision_json(&daemon, &id);
@@ -590,7 +590,7 @@ fn escape_in_a_region_comment_leaves_it_unsaved_and_a_second_escape_closes_the_l
         choose_verdict(window, cx, Verdict::ChangesRequested)
     });
     wait_until(cx, window, "the session is decided", |window, _| {
-        window.try_find("empty-queue").is_some()
+        window.try_find("nothing-to-review").is_some()
     });
     assert_eq!(
         decision_json(&daemon, &id)["annotations"][0]["comment"],
