@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use obelus_app::test_support::{choose_verdict, listed_titles};
+use obelus_app::test_support::{choose_verdict, listed_titles, sidebar_statuses};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
@@ -673,9 +673,16 @@ fn done_offers_its_sessions_to_select_while_nothing_is_pending(cx: &mut TestAppC
         },
     );
     let window = start_app(daemon.home(), cx);
-    wait_until(cx, window, "nothing to review is shown", |window, _| {
-        shown(window, "nothing-to-review") && shown(window, "show-done")
-    });
+    wait_until(
+        cx,
+        window,
+        "nothing to review is shown beside a sidebar offering only Done",
+        |window, _| {
+            shown(window, "nothing-to-review")
+                && shown(window, "show-done")
+                && sidebar_statuses(window).is_empty()
+        },
+    );
 
     show_done(cx, window);
 
@@ -697,5 +704,45 @@ fn done_offers_its_sessions_to_select_while_nothing_is_pending(cx: &mut TestAppC
         window,
         "nothing to review is shown again",
         |window, _| shown(window, "nothing-to-review") && !shown(window, "no-open-session"),
+    );
+}
+
+#[gpui_kit::test]
+fn leaving_done_with_nothing_pending_says_nothing_is_left_to_review(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    decide(
+        &daemon,
+        &decided,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the decided session is offered", |window, _| {
+        shown(window, "show-done")
+    });
+    show_done(cx, window);
+    wait_until(cx, window, "the decided session is listed", |window, _| {
+        listed_titles(window) == ["Plan"]
+    });
+    click_row(cx, window, &decided);
+    wait_until(cx, window, "the decided session is open", |window, _| {
+        labelled(window, "Approved")
+    });
+
+    back_to_pending(cx, window);
+
+    wait_until(
+        cx,
+        window,
+        "nothing to review is shown with nothing open",
+        |window, _| {
+            listed_titles(window).is_empty()
+                && shown(window, "nothing-to-review")
+                && !labelled(window, "Approved")
+        },
     );
 }

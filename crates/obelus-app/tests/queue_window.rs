@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Pixels, TestAppContext, Window, point, px, size};
-use obelus_app::test_support::{listed_pending_groups, listed_row, listed_titles};
+use obelus_app::test_support::{
+    listed_pending_groups, listed_row, listed_titles, sidebar_statuses,
+};
 use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
@@ -259,14 +261,17 @@ fn the_sidebar_cannot_be_hidden_while_no_session_is_open(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn an_empty_queue_says_nothing_is_waiting(cx: &mut TestAppContext) {
+fn an_empty_queue_says_nothing_is_waiting_only_in_the_main_pane(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
 
     let window = start_app(daemon.home(), cx);
 
-    wait_until(cx, window, "the empty queue is shown", |window, _| {
-        shown(window, "empty-queue")
-    });
+    wait_until(
+        cx,
+        window,
+        "nothing to review is shown and the sidebar says nothing",
+        |window, _| shown(window, "nothing-to-review") && sidebar_statuses(window).is_empty(),
+    );
 }
 
 #[gpui_kit::test]
@@ -301,11 +306,7 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
         cx,
         window,
         "the disconnected state is shown",
-        |window, _| {
-            shown(window, "disconnected")
-                && !shown(window, "empty-queue")
-                && !shown(window, "nothing-to-review")
-        },
+        |window, _| shown(window, "disconnected") && !shown(window, "nothing-to-review"),
     );
 
     daemon.restart();

@@ -19,6 +19,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "done-view",
         run: done_view,
     },
+    Scenario {
+        name: "done-offered-with-nothing-pending",
+        run: done_offered_with_nothing_pending,
+    },
 ];
 
 fn queue_across_groups(harness: &mut Harness) -> anyhow::Result<()> {
@@ -35,14 +39,14 @@ fn queue_across_groups(harness: &mut Harness) -> anyhow::Result<()> {
 }
 
 fn done_offered(harness: &mut Harness) -> anyhow::Result<()> {
-    file_decided_sessions(harness)?;
+    file_pending_and_decided_sessions(harness)?;
     harness.wait_until("Done is offered below the queue", |window, _| {
         window.try_find("show-done").is_some() && listed_titles(window).len() == 1
     })
 }
 
 fn done_view(harness: &mut Harness) -> anyhow::Result<()> {
-    file_decided_sessions(harness)?;
+    file_pending_and_decided_sessions(harness)?;
     harness.wait_until("Done is offered below the queue", |window, _| {
         window.try_find("show-done").is_some()
     })?;
@@ -52,8 +56,19 @@ fn done_view(harness: &mut Harness) -> anyhow::Result<()> {
     })
 }
 
-fn file_decided_sessions(harness: &mut Harness) -> anyhow::Result<()> {
+fn done_offered_with_nothing_pending(harness: &mut Harness) -> anyhow::Result<()> {
+    file_decided_sessions(harness)?;
+    harness.wait_until("Done is offered with nothing to review", |window, _| {
+        window.try_find("show-done").is_some() && window.try_find("nothing-to-review").is_some()
+    })
+}
+
+fn file_pending_and_decided_sessions(harness: &mut Harness) -> anyhow::Result<()> {
     harness.file(annotate_session("Draft the release notes", "/repos/alpha"))?;
+    file_decided_sessions(harness)
+}
+
+fn file_decided_sessions(harness: &mut Harness) -> anyhow::Result<()> {
     for (title, verdict) in [
         ("Rename the queue module", Verdict::Approved),
         ("Tighten socket error handling", Verdict::ChangesRequested),

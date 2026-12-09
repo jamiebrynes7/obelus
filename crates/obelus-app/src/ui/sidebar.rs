@@ -147,9 +147,6 @@ fn pending_sessions(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let SidebarSessions { queue, open_id } = sessions;
-    if !queue.has_pending() {
-        return notice::notice("empty-queue", "No sessions waiting", cx);
-    }
     let now = Timestamp::now();
     div()
         .flex()
