@@ -22,7 +22,7 @@ use crate::ui::recorded_decision::recorded_annotation;
 use crate::ui::shown_doc::{ShownDoc, SpotContent};
 use crate::ui::table_of_contents::table_of_contents;
 
-pub const READING_WIDTH: Pixels = px(720.);
+const READING_WIDTH: Pixels = px(720.);
 const MARK_GUTTER: Pixels = px(40.);
 const OUTLINE_OUTSET: Pixels = px(4.);
 const COMMENTED_MARK_INSET: Pixels = px(8.);

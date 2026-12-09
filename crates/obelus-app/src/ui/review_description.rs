@@ -8,7 +8,6 @@ use gpui_kit::{
 };
 
 use crate::ui::QueueWindow;
-use crate::ui::markdown::READING_WIDTH;
 use crate::ui::shown_content::ReviewDescription;
 
 const SHARE_OF_THE_PANE_AT_MOST: f32 = 0.4;
@@ -99,13 +98,11 @@ pub fn review_description(
                                     .pb_2()
                                     .text_sm()
                                     .child(
-                                        div().max_w(READING_WIDTH).child(
-                                            TextView::markdown(
-                                                "review-description-markdown",
-                                                description.text.clone(),
-                                            )
-                                            .style(headings_near_body_size()),
-                                        ),
+                                        TextView::markdown(
+                                            "review-description-markdown",
+                                            description.text.clone(),
+                                        )
+                                        .style(headings_near_body_size()),
                                     ),
                             )
                         }),
