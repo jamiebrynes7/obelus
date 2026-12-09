@@ -100,9 +100,9 @@ Re-run the repo's validation after any fixes from either pass.
 
 ## Step 7 — User code review
 
-Before committing, request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item. Put every finding held at Step 6 to the user alongside it — each decision-needing one with the fix you would make here, each rejected one with your reason. The user's answer decides between fixing on this branch, filing a follow-up, and dropping it. Re-run the repo's validation after any changes.
+Before committing, request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. File the uncommitted change as a code review with the **requesting-user-review** skill (no `--base`: earlier sibling tasks on a shared branch were already reviewed), titled `<bean-id>: <bean title>`, and address each annotation as it describes. Put every finding held at Step 6 in the review's description as a numbered decision — each decision-needing one with the fix you would make here, each rejected one with your reason. The user's answer decides between fixing on this branch, filing a follow-up, and dropping it. Re-run the repo's validation after any changes.
 
-Treat this as a gate: do not commit until the user's review is resolved.
+Treat this as a gate: do not commit until the user approves. If the user dismisses the review, stop and ask them how to proceed.
 
 ## Step 8 — Mark done, roll up finished ancestors, and commit
 

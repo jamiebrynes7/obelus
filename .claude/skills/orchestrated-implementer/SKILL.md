@@ -129,11 +129,11 @@ Only when every todo item across your subtree is checked and every subagent find
 
 ## Step 8 — User code review
 
-Now request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. Use the **plannotator-user-code-review** skill to collect structured annotations, then address each item. Put every finding held at Step 6 to the user alongside it — each decision-needing one with the fix you would make here, each rejected one with your reason. The user's answer decides between fixing on this branch, filing a follow-up, and dropping it.
+Now request a review from the user — the subagent checks the code, but only the user can confirm it matches what they actually wanted. File the branch as a code review with the **requesting-user-review** skill (`--base origin/main`, since the work is already committed), titled `<dispatched-bean-id>: <bean title>`, and address each annotation as it describes. The review shows one flattened diff, so list the commits in the description, each with its subject and the files it touches, so an annotation can be traced to the commit to amend. Put every finding held at Step 6 in the description as a numbered decision — each decision-needing one with the fix you would make here, each rejected one with your reason. The user's answer decides between fixing on this branch, filing a follow-up, and dropping it.
 
 **Amend fixes into the commit that introduced the code**, and restructure the commits if the review shows the split was wrong. Do not stack an "address review feedback" commit on top: the PR rebase-merges, so that history is what lands on `main`. Re-run validation after any changes.
 
-Treat this as a gate: do not open a PR until the user's review is resolved.
+Treat this as a gate: do not open a PR until the user approves. If the user dismisses the review, stop and ask them how to proceed.
 
 ## Step 9 — Open a PR and land it
 
