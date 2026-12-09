@@ -205,6 +205,7 @@ fn the_comments_column_keeps_its_width_for_the_next_session_opened(cx: &mut Test
     wait_until(cx, window, "the first doc is rendered", |window, _| {
         rendered_blocks(window) == [block(Role::Heading, "First doc")]
     });
+    show_comments(cx, window);
 
     cx.update_window(window, |_, window, cx| {
         let column = window.find("comments-column").bounds();
@@ -220,14 +221,75 @@ fn the_comments_column_keeps_its_width_for_the_next_session_opened(cx: &mut Test
         window.find("comments-column").bounds().size.width == px(400.)
     });
     click(cx, window, &second);
+    wait_until(cx, window, "the second doc is rendered", |window, _| {
+        rendered_blocks(window) == [block(Role::Heading, "Second doc")]
+    });
+    show_comments(cx, window);
 
     wait_until(
         cx,
         window,
-        "the second doc is rendered at the same width",
+        "the column is at the same width",
+        |window, _| window.find("comments-column").bounds().size.width == px(400.),
+    );
+}
+
+fn show_comments(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    toggle_comments(cx, window, "show-comments");
+}
+
+fn toggle_comments(cx: &mut TestAppContext, window: AnyWindowHandle, toggle: &'static str) {
+    cx.update_window(window, |_, window, cx| window.click(toggle, cx))
+        .unwrap();
+    wait_until(cx, window, "the comments column is toggled", |window, _| {
+        comments_hidden(window) == (toggle == "hide-comments")
+    });
+}
+
+fn comments_hidden(window: &Window) -> bool {
+    window.try_find("show-comments").is_some()
+}
+
+#[gpui_kit::test]
+fn opening_a_session_shows_the_comments_column_only_if_its_doc_lists_a_comment_even_a_blank_one(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let commented = file_doc(&daemon, "Commented", "# Commented doc\n");
+    let uncommented = file_doc(&daemon, "Uncommented", "# Uncommented doc\n");
+    let window = start_app(&daemon, cx);
+    wait_until(cx, window, "the sessions are listed", |window, _| {
+        listed_titles(window).len() == 2
+    });
+    click(cx, window, &commented);
+    wait_until(cx, window, "the commented doc is rendered", |window, _| {
+        rendered_blocks(window) == [block(Role::Heading, "Commented doc")]
+    });
+    cx.update_window(window, |_, window, cx| window.click(("block", 0usize), cx))
+        .unwrap();
+    wait_until(cx, window, "the comment opens the column", |window, _| {
+        !comments_hidden(window)
+    });
+
+    click(cx, window, &uncommented);
+    wait_until(
+        cx,
+        window,
+        "the uncommented doc opens with the column collapsed",
         |window, _| {
-            rendered_blocks(window) == [block(Role::Heading, "Second doc")]
-                && window.find("comments-column").bounds().size.width == px(400.)
+            rendered_blocks(window) == [block(Role::Heading, "Uncommented doc")]
+                && comments_hidden(window)
+        },
+    );
+    click(cx, window, &commented);
+
+    wait_until(
+        cx,
+        window,
+        "the commented doc opens with the column shown",
+        |window, _| {
+            rendered_blocks(window) == [block(Role::Heading, "Commented doc")]
+                && !comments_hidden(window)
         },
     );
 }

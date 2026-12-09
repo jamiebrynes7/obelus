@@ -7,6 +7,7 @@ icon_assets!(
     AppIcons,
     [
         ChevronsLeft,
+        ChevronsRight,
         Eye,
         FolderTree,
         Hand,
@@ -60,6 +61,7 @@ mod tests {
             IconName::ZoomIn,
             IconName::ChevronLeft,
             IconName::ChevronsLeft,
+            IconName::ChevronsRight,
             IconName::File,
             IconName::Folder,
             IconName::FolderOpen,

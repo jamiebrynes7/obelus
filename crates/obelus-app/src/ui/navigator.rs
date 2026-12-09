@@ -93,7 +93,7 @@ impl Navigator {
             .child(column_header(
                 self.title,
                 summary,
-                Some(navigator_toggle(&self.hide, IconName::ChevronsLeft, cx)),
+                navigator_toggle(&self.hide, IconName::ChevronsLeft, cx),
                 cx,
             ))
             .children(body)

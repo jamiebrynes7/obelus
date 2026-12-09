@@ -3,7 +3,7 @@ use gpui_kit::{
     AnyElement, App, Context, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
 };
-use obelus_protocol::Decision;
+use obelus_protocol::{Anchor, Decision};
 
 use crate::content::{LoadFailure, OpenSession};
 use crate::daemon::Connection;
@@ -22,6 +22,22 @@ use crate::ui::{diff, markdown, notice};
 pub enum OpenDecision<'a> {
     Drafting(&'a DecisionDraft),
     Decided(&'a Decision),
+}
+
+impl OpenDecision<'_> {
+    pub fn has_doc_annotations(&self) -> bool {
+        match self {
+            Self::Drafting(draft) => draft
+                .annotations()
+                .iter()
+                .any(|annotation| annotation.anchor.on_doc().is_some()),
+            Self::Decided(decision) => decision
+                .ruling
+                .annotations
+                .iter()
+                .any(|annotation| matches!(annotation.anchor, Anchor::File(_))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

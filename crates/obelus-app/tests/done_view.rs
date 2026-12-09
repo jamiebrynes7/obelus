@@ -186,6 +186,7 @@ fn a_decided_doc_is_listed_under_done_and_opens_read_only_with_its_decision(
     );
     act(cx, window, |window, _| {
         assert!(!shown(window, "decision-actions"));
+        assert!(window.try_find("show-comments").is_none());
         let note = window.find_by_label("Why first?").bounds();
         let column = window.find("comments-column").bounds();
         assert!(column.left() < note.left() && note.right() <= column.right());
@@ -253,7 +254,9 @@ fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_where_an_unplaced
 }
 
 #[gpui_kit::test]
-fn a_decided_doc_without_annotations_says_it_has_no_comments(cx: &mut TestAppContext) {
+fn a_decided_doc_without_annotations_opens_with_its_comments_collapsed_and_says_it_has_none(
+    cx: &mut TestAppContext,
+) {
     let daemon = TestDaemon::start();
     let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
     decide(
@@ -274,6 +277,10 @@ fn a_decided_doc_without_annotations_says_it_has_no_comments(cx: &mut TestAppCon
         listed_titles(window) == ["Plan"]
     });
     click_row(cx, window, &decided);
+    wait_until(cx, window, "the comments are collapsed", |window, _| {
+        shown(window, "show-comments")
+    });
+    act(cx, window, |window, cx| window.click("show-comments", cx));
 
     wait_until(cx, window, "the column says there are none", |window, _| {
         window
