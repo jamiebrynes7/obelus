@@ -270,17 +270,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_file_the_tree_lists_under_another_path_is_shown_after_every_listed_file(
+    fn files_whose_paths_differ_only_by_doubled_slashes_are_shown_side_by_side_in_tree_order(
         cx: &mut TestAppContext,
     ) {
-        let patch = ["a//b.rs", "z.rs", "a/b.rs"].map(added).concat();
+        let patch = ["a/b.rs", "z.rs", "a//b.rs"].map(added).concat();
 
         let paths: Vec<String> = files(show(&patch, cx))
             .into_iter()
             .map(|(path, ..)| path)
             .collect();
 
-        assert_eq!(paths, ["a/b.rs", "z.rs", "a//b.rs"]);
+        assert_eq!(paths, ["a//b.rs", "a/b.rs", "z.rs"]);
+    }
+
+    #[gpui_kit::test]
+    fn every_file_of_a_repeated_path_is_shown_at_that_paths_place_in_the_tree(
+        cx: &mut TestAppContext,
+    ) {
+        let patch = ["b.rs", "z.rs", "b.rs", "a.rs"].map(added).concat();
+
+        let paths: Vec<String> = files(show(&patch, cx))
+            .into_iter()
+            .map(|(path, ..)| path)
+            .collect();
+
+        assert_eq!(paths, ["a.rs", "b.rs", "b.rs", "z.rs"]);
     }
 
     #[gpui_kit::test]
