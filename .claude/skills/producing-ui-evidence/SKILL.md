@@ -1,6 +1,6 @@
 ---
 name: producing-ui-evidence
-description: Use when you need to see what obelus-app renders — "render the queue window", "screenshot this UI change", "show me the sidebar", or when adding or changing a UI scenario. Renders named scenarios of the real app to PNG headlessly (no window on screen, no OS permissions), explains how to write a new one, and how to capture before/after evidence and run the user acceptance pass in plannotator.
+description: Use when you need to see what obelus-app renders — "render the queue window", "screenshot this UI change", "show me the sidebar", or when adding or changing a UI scenario. Renders named scenarios of the real app to PNG headlessly (no window on screen, no OS permissions), explains how to write a new one, and how to capture before/after evidence and run the user acceptance pass in Obelus.app.
 ---
 
 # Producing UI Evidence
@@ -128,16 +128,20 @@ New screen, no before.
 
 When a before image is missing, state "Before missing." in its place and show the after image alone.
 
-### The plannotator loop
+### The acceptance loop
+
+File the page with the **requesting-user-review** skill as a document titled `Acceptance: <bean-id>`:
 
 ```bash
-plannotator annotate --gate --json --title "Acceptance: <bean-id>" target/ui-evidence/<bean-id>/acceptance.md
+obelus annotate --title "Acceptance: <bean-id>" target/ui-evidence/<bean-id>/acceptance.md
 ```
 
-It blocks until the user decides, so run it with the Bash tool timeout at 1800000 ms (30 minutes). It serves the page from a local HTTP server: if the sandbox refuses the localhost socket, or reports its whole port range exhausted, re-run it with permission to bind a localhost socket. If it still exits non-zero or prints no decision, treat the pass as declined and give the reason in the PR body (`Acceptance: declined (<reason>)`).
+The before and after images the page references are filed with it, so the user sees them in Obelus.app. Wait for the decision as that skill describes. If obelus fails in a way that skill says to stop on, tell the user with obelus's message, then treat the pass as declined: continue to the subagent reviews, and record `Acceptance: declined (<obelus's message>)` in the PR body.
 
-On success it prints one JSON object as its last line. Route on its `decision`:
+A note on a screenshot comes back as an image annotation: `image` names the screenshot by its path relative to the page (e.g. `before/queue-across-groups.png`), so it says which side the annotation is about, and `region` is the pixel region `[x, y, width, height]`, of 2560×1600. Crop that region as `requesting-user-review` describes and read it to see what the annotation refers to.
 
-- **`approved`** — continue to the subagent reviews, and record `Acceptance: approved` in the PR body.
-- **`annotated`** — the notes are in `feedback`. A note on an image region names the image by its path relative to the page (e.g. `before/queue-across-groups.png`), so it says which side it is about, with the pixel region (`x y w h`, of 2560×1600) and the note text; read that region of the image to see what it refers to. For each note, summarise it, decide whether it calls for a change, and either make the change or reply with why not. If any code changed, clear `after/`, re-render it, and reopen the page; otherwise reopen it as is. Repeat until approved or dismissed.
-- **any other decision** (the user closed the page without approving) — the user declined the pass. Continue to the subagent reviews, and record `Acceptance: declined` in the PR body.
+Route on the `decision`:
+
+- **`approved`** — triage the annotations and the overall comment as `requesting-user-review` describes (approve-with-nits, no new filing), continue to the subagent reviews, and record `Acceptance: approved` in the PR body. Any rendering change a nit made reaches the user in the code review.
+- **`changes_requested`** — triage the annotations and the overall comment as `requesting-user-review` describes, making the changes it confirms; with no annotations and no comment, ask the user what to change instead of filing again. If code changed, clear `after/` and re-render it. Then file the page again, which is always a new session. Repeat until approved or dismissed.
+- **`dismissed`** — the user declined the pass. Continue to the subagent reviews, and record `Acceptance: declined` in the PR body.

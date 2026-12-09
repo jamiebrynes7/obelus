@@ -76,10 +76,10 @@ The user accepts the rendered change before anyone reviews the code. Follow the 
 
 1. Render the scenarios captured in Step 4, plus any written for new screens, into `after/`. If the rendering change was not foreseen and nothing was captured, pick the scenarios now and follow the skill's rule for a missing `before/`.
 2. Write the acceptance page from the bean's UI-relevant acceptance criteria.
-3. Run the plannotator loop and route on its decision:
-   - **approved** — continue to Step 6; the PR body records `Acceptance: approved`.
-   - **annotated** — address every note, re-render `after/`, and reopen the page, as the skill describes. Repeat until approved or dismissed.
-   - **dismissed** (any other decision) — continue to Step 6; the PR body records `Acceptance: declined`.
+3. Run the acceptance loop and route on its decision:
+   - **approved** — handle any annotations as the skill describes, then continue to Step 6; the PR body records `Acceptance: approved`.
+   - **changes_requested** — address every annotation and the overall comment, re-render `after/` if code changed, and file the page again, as the skill describes. Repeat until approved or dismissed.
+   - **dismissed**, or an obelus failure the skill stops on — continue to Step 6; the PR body records `Acceptance: declined`, with obelus's message after a failure.
 
 ## Step 6 — Subagent review
 
@@ -144,7 +144,7 @@ Invoking this skill on a bean is the request to land it; the user acceptance in 
 
    Completes: <this bean id, plus any ancestors rolled up in Step 8>
    Follow-ups: <ids of every follow-up bean filed, or "none">
-   Acceptance: <approved | declined | skipped (<reason>)>
+   Acceptance: <approved | declined [(<reason>)] | skipped (<reason>)>
    PRBODY
    )"
    ```
