@@ -13,6 +13,10 @@ const FOOTNOTED_PLAN: &str = "# Release plan\n\nShip the queue first.[^why]\n\n[
 
 pub const SCENARIOS: &[Scenario] = &[
     Scenario {
+        name: "nothing-pending",
+        run: nothing_pending,
+    },
+    Scenario {
         name: "open-footnoted-session",
         run: open_footnoted_session,
     },
@@ -33,6 +37,12 @@ pub const SCENARIOS: &[Scenario] = &[
         run: sidebar_resized,
     },
 ];
+
+fn nothing_pending(harness: &mut Harness) -> anyhow::Result<()> {
+    harness.wait_until("nothing to review is shown", |window, _| {
+        window.try_find("nothing-to-review").is_some()
+    })
+}
 
 pub fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
     harness.file(review_session(

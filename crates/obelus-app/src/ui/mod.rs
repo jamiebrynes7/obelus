@@ -26,6 +26,7 @@ mod markdown;
 mod marker_selection;
 mod matches;
 mod navigator;
+mod nothing_to_review;
 mod notice;
 mod recorded_decision;
 mod review_description;

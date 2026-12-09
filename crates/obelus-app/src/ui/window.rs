@@ -17,7 +17,7 @@ use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
-use crate::ui::content::{ContentColumns, OpenDecision};
+use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
@@ -1104,7 +1104,11 @@ impl Render for QueueWindow {
                 find_bar(bar, count, cx).into_any_element()
             });
         let content = content::content_pane(
-            &self.open_session,
+            ContentSessions {
+                open: &self.open_session,
+                queue: self.queue.read(cx),
+                listed: self.sidebar_view,
+            },
             self.link.read(cx).connection(),
             open_decision.as_ref(),
             ContentColumns {

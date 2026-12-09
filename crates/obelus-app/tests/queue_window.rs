@@ -270,6 +270,24 @@ fn an_empty_queue_says_nothing_is_waiting(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn nothing_pending_shows_nothing_to_review_until_a_session_is_filed(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "nothing to review is shown", |window, _| {
+        shown(window, "nothing-to-review") && !shown(window, "no-open-session")
+    });
+
+    file(&daemon, "/repos/alpha", "Plan");
+
+    wait_until(
+        cx,
+        window,
+        "the filed session waits to be selected",
+        |window, _| shown(window, "no-open-session") && !shown(window, "nothing-to-review"),
+    );
+}
+
+#[gpui_kit::test]
 fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut TestAppContext) {
     let mut daemon = TestDaemon::start();
     let window = start_app(daemon.home(), cx);
@@ -283,7 +301,11 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
         cx,
         window,
         "the disconnected state is shown",
-        |window, _| shown(window, "disconnected") && !shown(window, "empty-queue"),
+        |window, _| {
+            shown(window, "disconnected")
+                && !shown(window, "empty-queue")
+                && !shown(window, "nothing-to-review")
+        },
     );
 
     daemon.restart();
