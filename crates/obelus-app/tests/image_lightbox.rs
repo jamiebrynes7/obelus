@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, Modifiers, Pixels, Point, TestAppContext,
-    Window, point, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, InputEvent, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext, Window, point, px, size,
 };
 use obelus_app::test_support::{choose_verdict, listed_titles};
 use obelus_app::{Appearance, Config};
@@ -192,6 +192,86 @@ fn a_press_on_the_image_keeps_the_lightbox_open_and_one_beside_it_closes_it(
     });
     wait_until(cx, window, "the lightbox is closed", |window, cx| {
         !is_open(window, cx)
+    });
+}
+
+const FRAMES_TO_SETTLE: usize = 8;
+
+fn click_then_leave_undrawn(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+    window.render_frame(cx);
+    let position = window.find(id).bounds().center();
+    window.dispatch_event(
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        cx,
+    );
+    window.dispatch_event(
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+        cx,
+    );
+}
+
+fn draw_only_the_frames_the_window_asks_for(window: &mut Window, cx: &mut App) {
+    window.draw(cx).clear(cx);
+    for _ in 0..FRAMES_TO_SETTLE {
+        if window.simulate_next_frame(cx) == 0 {
+            return;
+        }
+        window.draw(cx).clear(cx);
+    }
+    panic!("the window still asks for frames after {FRAMES_TO_SETTLE}");
+}
+
+#[gpui_kit::test]
+fn an_opened_lightbox_draws_its_image_without_further_input(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = show_doc_with_an_image(&daemon, cx);
+
+    act(cx, window, |window, cx| {
+        click_then_leave_undrawn(window, ("drawn-image", 0usize), cx);
+        draw_only_the_frames_the_window_asks_for(window, cx);
+
+        assert!(window.try_find("lightbox-stage").is_some());
+        assert!(window.try_find("lightbox-zoomed").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn a_reopened_lightbox_places_a_region_card_by_its_measured_height_without_further_input(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = open_lightbox(&daemon, cx);
+    draw_region(cx, window, (0.5, 0.9), (0.7, 0.98));
+    comment_in_lightbox(cx, window, "crop the footer");
+    wait_until(cx, window, "the comment is saved", |window, _| {
+        !lightbox_has(window, "annotation-comment")
+    });
+    act(cx, window, |window, cx| window.press("escape", cx));
+    wait_until(cx, window, "the lightbox is closed", |window, cx| {
+        !is_open(window, cx)
+    });
+
+    let card = ("annotation", 0usize);
+    act(cx, window, |window, cx| {
+        click_then_leave_undrawn(window, ("drawn-image", 0usize), cx);
+        draw_only_the_frames_the_window_asks_for(window, cx);
+        let settled = window.within("lightbox").find(card).bounds();
+
+        window.render_frame(cx);
+        assert_eq!(settled, window.within("lightbox").find(card).bounds());
     });
 }
 
