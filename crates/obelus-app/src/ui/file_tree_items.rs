@@ -50,6 +50,22 @@ fn file_accessible_name(name: &str, path: &str, changes: &FileChanges) -> String
     }
 }
 
+pub fn files_in_tree_order(items: &[TreeItem]) -> Vec<&SharedString> {
+    let mut files = Vec::new();
+    push_files_in_tree_order(items, &mut files);
+    files
+}
+
+fn push_files_in_tree_order<'a>(items: &'a [TreeItem], files: &mut Vec<&'a SharedString>) {
+    for item in items {
+        if item.is_folder() {
+            push_files_in_tree_order(&item.children, files);
+        } else {
+            files.push(&item.id);
+        }
+    }
+}
+
 pub fn item_name(id: &str) -> &str {
     path_components(id).last().unwrap_or_default()
 }
@@ -169,6 +185,17 @@ mod tests {
         assert_eq!(
             items.iter().map(shape).collect::<Vec<_>>(),
             [folder("src", vec![file("new.rs, renamed from src/old.rs")])]
+        );
+    }
+
+    #[test]
+    fn files_are_listed_in_tree_order_with_a_folder_before_a_root_file_that_sorts_before_it_byte_wise()
+     {
+        let items = tree_of(&["CLAUDE.md", "flake.nix", "nix/checks/deny-plannotator.nix"]);
+
+        assert_eq!(
+            files_in_tree_order(&items),
+            ["nix/checks/deny-plannotator.nix", "CLAUDE.md", "flake.nix"]
         );
     }
 
