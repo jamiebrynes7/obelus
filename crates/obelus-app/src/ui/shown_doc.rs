@@ -8,7 +8,7 @@ use gpui_kit::{App, AppContext, Entity, ScrollHandle};
 
 use crate::content::{AnnotatedDoc, DocImage, SpotImages};
 use crate::ui::annotation::DocSpot;
-use crate::ui::comment_margin::CommentMargin;
+use crate::ui::comments_column::CommentsList;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::find_query::FindQuery;
@@ -24,7 +24,7 @@ pub enum SpotContent<'a> {
 pub struct ShownDoc {
     annotated: AnnotatedDoc,
     scroll: ScrollHandle,
-    comment_margin: CommentMargin,
+    comments_list: CommentsList,
     texts: Vec<(DocSpot, Entity<TextViewState>)>,
     text_index: HashMap<DocSpot, usize>,
     image_loads: HashMap<Arc<str>, ImageLoad>,
@@ -69,7 +69,7 @@ impl ShownDoc {
         Self {
             annotated,
             scroll: ScrollHandle::new(),
-            comment_margin: CommentMargin::default(),
+            comments_list: CommentsList::default(),
             texts,
             text_index,
             image_loads,
@@ -168,8 +168,8 @@ impl ShownDoc {
         DocRows::leading_blocks_of(&self.scroll)
     }
 
-    pub fn comment_margin(&self) -> &CommentMargin {
-        &self.comment_margin
+    pub fn comments_list(&self) -> &CommentsList {
+        &self.comments_list
     }
 
     fn highlight_matches(&self, cx: &mut App) {

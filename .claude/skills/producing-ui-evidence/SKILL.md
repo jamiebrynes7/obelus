@@ -23,7 +23,7 @@ Render some of them:
 direnv exec . cargo run -q -p obelus-app --example ui-scenarios -- queue-across-groups open-annotate-session --out target/ui-evidence/scratch
 ```
 
-- `--out` is created if missing; each scenario writes `<out>/<scenario>.png` at 1920×1280 (the window's 960×640 at scale 2).
+- `--out` is created if missing; each scenario writes `<out>/<scenario>.png` at 2560×1600 (the window's 1280×800 at scale 2).
 - `--appearance dark` renders the app as it looks with the system in dark mode; the default is `light`. The file names do not change, so render each appearance into its own `--out` directory (e.g. `.../after` and `.../after-dark`).
 - An unknown name fails the run before anything renders and lists the valid names.
 - A scenario that fails — returns an error, panics (e.g. `click` on an id that is missing or unmarked), or has a `wait_until` miss its 10s deadline — leaves no PNG, removing any from an earlier run. The rest still run, and the process exits non-zero listing each failure with its reason.
@@ -139,5 +139,5 @@ It blocks until the user decides, so run it with the Bash tool timeout at 180000
 On success it prints one JSON object as its last line. Route on its `decision`:
 
 - **`approved`** — continue to the subagent reviews, and record `Acceptance: approved` in the PR body.
-- **`annotated`** — the notes are in `feedback`. A note on an image region names the image by its path relative to the page (e.g. `before/queue-across-groups.png`), so it says which side it is about, with the pixel region (`x y w h`, of 1920×1280) and the note text; read that region of the image to see what it refers to. For each note, summarise it, decide whether it calls for a change, and either make the change or reply with why not. If any code changed, clear `after/`, re-render it, and reopen the page; otherwise reopen it as is. Repeat until approved or dismissed.
+- **`annotated`** — the notes are in `feedback`. A note on an image region names the image by its path relative to the page (e.g. `before/queue-across-groups.png`), so it says which side it is about, with the pixel region (`x y w h`, of 2560×1600) and the note text; read that region of the image to see what it refers to. For each note, summarise it, decide whether it calls for a change, and either make the change or reply with why not. If any code changed, clear `after/`, re-render it, and reopen the page; otherwise reopen it as is. Repeat until approved or dismissed.
 - **any other decision** (the user closed the page without approving) — the user declined the pass. Continue to the subagent reviews, and record `Acceptance: declined` in the PR body.

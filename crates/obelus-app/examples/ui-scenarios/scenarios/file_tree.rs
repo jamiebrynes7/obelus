@@ -69,9 +69,13 @@ pub const SCENARIOS: &[Scenario] = &[
 ];
 
 fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
+    review_files(harness, ACROSS_FOLDERS_PATCH.to_owned(), 9)
+}
+
+fn review_files(harness: &mut Harness, patch: String, tree_items: usize) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Report a socket obelusd cannot bind", "/repos/obelus"),
-        snapshot: ACROSS_FOLDERS_PATCH.to_owned(),
+        snapshot: patch,
         description: None,
         attachments: Vec::new(),
     })?;
@@ -85,8 +89,15 @@ fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
         window
             .try_find_by_label("Collapse crates/daemon/src/socket.rs")
             .is_some()
-            && window.find_all_by_role(Role::TreeItem).len() == 9
+            && window.find_all_by_role(Role::TreeItem).len() == tree_items
     })
+}
+
+fn added_file(path: &str, lines: usize) -> String {
+    let body: String = (1..=lines).map(|line| format!("+line {line}\n")).collect();
+    format!(
+        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n{body}"
+    )
 }
 
 fn review_file_tree_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
@@ -124,7 +135,9 @@ fn split_diff_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
 }
 
 fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
-    review_file_tree(harness)?;
+    let taller_than_the_window =
+        ACROSS_FOLDERS_PATCH.to_owned() + &added_file("crates/daemon/src/bind_error.rs", 40);
+    review_files(harness, taller_than_the_window, 10)?;
     let readme_header_top = |window: &Window| {
         window
             .try_find_by_label("Collapse README.md")

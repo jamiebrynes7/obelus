@@ -1,6 +1,4 @@
-use gpui_kit::{Bounds, IntoElement, ParentElement, Pixels, ScrollHandle, Window};
-
-use crate::ui::comment_margin::redraw_next_frame;
+use gpui_kit::{Bounds, Pixels, ScrollHandle, Window};
 
 #[derive(Clone)]
 pub struct DocRows(ScrollHandle);
@@ -8,10 +6,6 @@ pub struct DocRows(ScrollHandle);
 impl DocRows {
     pub fn leading_blocks_of(scroll: &ScrollHandle) -> Self {
         Self(scroll.clone())
-    }
-
-    pub fn block_bounds(&self, block: usize) -> Option<Bounds<Pixels>> {
-        self.0.bounds_for_item(block)
     }
 
     pub fn scroll_block_to_top(&self, block: usize) {
@@ -28,12 +22,8 @@ impl DocRows {
         self.0.set_offset(offset);
         redraw_next_frame(window);
     }
+}
 
-    pub fn fill<Container: ParentElement>(
-        container: Container,
-        blocks: impl IntoIterator<Item = impl IntoElement>,
-        after_blocks: impl IntoIterator<Item = impl IntoElement>,
-    ) -> Container {
-        container.children(blocks).children(after_blocks)
-    }
+fn redraw_next_frame(window: &Window) {
+    window.on_next_frame(|window, _| window.refresh());
 }

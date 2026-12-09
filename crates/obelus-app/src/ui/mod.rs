@@ -1,7 +1,8 @@
 mod annotation;
 mod annotation_card;
 mod change_colors;
-mod comment_margin;
+mod column;
+mod comments_column;
 mod content;
 mod decision_draft;
 mod diff;

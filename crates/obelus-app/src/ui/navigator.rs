@@ -3,11 +3,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, Axis, ClickEvent, Context, DragMoveEvent, Empty, FontWeight, IntoElement,
-    ParentElement, Pixels, Render, Styled, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, Axis, ClickEvent, Context, DragMoveEvent, Empty, IntoElement, ParentElement,
+    Pixels, Render, Styled, TestSupportExt, Window, div, prelude::*, px,
 };
 
 use crate::ui::QueueWindow;
+use crate::ui::column::column_header;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NavigatorWidth(Pixels);
@@ -89,30 +90,12 @@ impl Navigator {
                     this.resize_navigator(NavigatorWidth::clamped(width), cx);
                 }),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .pl_3()
-                    .pr_1()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap_2()
-                            .min_w_0()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title))
-                            .children(summary),
-                    )
-                    .child(navigator_toggle(&self.hide, IconName::ChevronsLeft, cx)),
-            )
+            .child(column_header(
+                self.title,
+                summary,
+                Some(navigator_toggle(&self.hide, IconName::ChevronsLeft, cx)),
+                cx,
+            ))
             .children(body)
             .child(
                 resize_handle("navigator-edge", Axis::Horizontal)

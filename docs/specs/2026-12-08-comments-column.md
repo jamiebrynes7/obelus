@@ -112,8 +112,9 @@ revealing block that no longer has cards is forgotten, as `forget_all_but` does 
 
 ## Known limits
 
-At the 960 px minimum window width, with the session list and both columns open, the document
-pane is narrow. The reading column just fills it. No auto-collapse is added.
+The window opens at 1280 × 800, which leaves the document pane about 440 px with the session list
+and both columns open. Nothing enforces a minimum window width: at 960 px the pane is about 120 px
+and the reading column just fills it. No auto-collapse is added.
 
 ## Testing seams
 

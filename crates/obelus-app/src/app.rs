@@ -105,7 +105,7 @@ fn show_window(cx: &mut App) -> Result<ShownQueueWindow> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
-            size(px(960.), px(640.)),
+            size(px(1280.), px(800.)),
             cx,
         ))),
         titlebar: Some(unified_title_bar()),

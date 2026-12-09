@@ -1,0 +1,312 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::resizable::{HandleEdge, resize_handle};
+use gpui_kit::{
+    AnyElement, App, Axis, Context, DragMoveEvent, ElementId, Empty, IntoElement, ParentElement,
+    Pixels, Render, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div, prelude::*,
+    px, transparent_black,
+};
+
+use crate::ui::QueueWindow;
+use crate::ui::column::column_header;
+
+const LOCATED_FRAME_INSET: Pixels = px(5.);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CommentsWidth(Pixels);
+
+impl CommentsWidth {
+    pub const NARROWEST: Self = Self(px(240.));
+    pub const WIDEST: Self = Self(px(480.));
+
+    pub fn clamped(width: Pixels) -> Self {
+        Self(width.clamp(Self::NARROWEST.0, Self::WIDEST.0))
+    }
+
+    pub fn pixels(self) -> Pixels {
+        self.0
+    }
+}
+
+impl Default for CommentsWidth {
+    fn default() -> Self {
+        Self(px(320.))
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct CommentsColumn {
+    pub width: CommentsWidth,
+}
+
+#[derive(Clone, Default)]
+pub struct CommentsList(Rc<RefCell<ListState>>);
+
+#[derive(Default)]
+struct ListState {
+    scroll: ScrollHandle,
+    revealing: Option<Revealing>,
+    located: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Revealing {
+    Card(ElementId),
+    FirstOnBlock(usize),
+}
+
+pub struct ListedCard {
+    pub block: Option<usize>,
+    pub id: ElementId,
+    pub element: AnyElement,
+}
+
+impl CommentsList {
+    pub fn reveal(&self, card: ElementId) {
+        self.0.borrow_mut().revealing = Some(Revealing::Card(card));
+    }
+
+    pub fn toggle_located(&self, block: usize) {
+        let mut state = self.0.borrow_mut();
+        if state.located == Some(block) {
+            state.located = None;
+            return;
+        }
+        state.located = Some(block);
+        state.revealing = Some(Revealing::FirstOnBlock(block));
+    }
+
+    pub fn is_located(&self, block: usize) -> bool {
+        self.0.borrow().located == Some(block)
+    }
+
+    pub fn forget_all_but(&self, commented: &[usize]) {
+        let mut state = self.0.borrow_mut();
+        if state
+            .located
+            .is_some_and(|block| !commented.contains(&block))
+        {
+            state.located = None;
+        }
+    }
+
+    fn scroll(&self) -> ScrollHandle {
+        self.0.borrow().scroll.clone()
+    }
+
+    fn scroll_to_revealed(&self, listed: &[ListedCard]) {
+        let mut state = self.0.borrow_mut();
+        let Some(revealing) = state.revealing.take() else {
+            return;
+        };
+        if let Some(index) = revealed_index(&revealing, listed) {
+            state.scroll.scroll_to_item(index);
+        }
+    }
+}
+
+fn revealed_index(revealing: &Revealing, listed: &[ListedCard]) -> Option<usize> {
+    listed.iter().position(|listed| match revealing {
+        Revealing::Card(card) => listed.id == *card,
+        Revealing::FirstOnBlock(block) => listed.block == Some(*block),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyHint {
+    ClickToComment,
+    NoComments,
+}
+
+impl EmptyHint {
+    fn text(self) -> &'static str {
+        match self {
+            Self::ClickToComment => "Click a block to comment",
+            Self::NoComments => "No comments",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct CommentsEdgeDrag;
+
+impl Render for CommentsEdgeDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+pub fn comments_column(
+    column: CommentsColumn,
+    list: &CommentsList,
+    listed: Vec<ListedCard>,
+    empty_hint: EmptyHint,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    let theme = cx.theme();
+    list.scroll_to_revealed(&listed);
+    let heading = SharedString::from(comments_heading(listed.len()));
+    let body = if listed.is_empty() {
+        no_comments(empty_hint, cx)
+    } else {
+        let located = |card: &ListedCard| card.block.is_some_and(|block| list.is_located(block));
+        div()
+            .id("comments-list")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&list.scroll())
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .children(listed.into_iter().map(|card| {
+                let located = located(&card);
+                listed_card(card, located, cx)
+            }))
+            .into_any_element()
+    };
+    div()
+        .id("comments-column")
+        .test_support()
+        .aria_label(heading.clone())
+        .relative()
+        .w(column.width.pixels())
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .border_l_1()
+        .border_color(theme.border)
+        .on_drag_move(
+            cx.listener(|this, event: &DragMoveEvent<CommentsEdgeDrag>, _, cx| {
+                let width = event.bounds.right() - event.event.position.x;
+                this.resize_comments(CommentsWidth::clamped(width), cx);
+            }),
+        )
+        .child(column_header(heading, None, None, cx))
+        .child(body)
+        .child(
+            resize_handle("comments-edge", Axis::Horizontal)
+                .inside(HandleEdge::Leading)
+                .on_drag(CommentsEdgeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+        )
+        .into_any_element()
+}
+
+fn comments_heading(count: usize) -> String {
+    format!("Comments · {count}")
+}
+
+fn listed_card(card: ListedCard, located: bool, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(ElementId::NamedChild(Arc::new(card.id), "listed".into()))
+        .test_support()
+        .flex_none()
+        .rounded_md()
+        .border_1()
+        .border_color(transparent_black())
+        .p(LOCATED_FRAME_INSET - px(1.))
+        .when(located, |frame| {
+            frame
+                .aria_label("Located")
+                .border_color(theme.info)
+                .bg(theme.info.opacity(0.08))
+        })
+        .child(card.element)
+        .into_any_element()
+}
+
+fn no_comments(hint: EmptyHint, cx: &App) -> AnyElement {
+    let text = hint.text();
+    div()
+        .id("no-comments")
+        .test_support()
+        .aria_label(text)
+        .p_3()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listed(block: Option<usize>, id: usize) -> ListedCard {
+        ListedCard {
+            block,
+            id: ElementId::from(("annotation", id)),
+            element: Empty.into_any_element(),
+        }
+    }
+
+    #[test]
+    fn a_width_outside_the_bounds_is_clamped_to_the_nearest_bound() {
+        assert_eq!(CommentsWidth::clamped(px(300.)).pixels(), px(300.));
+        assert_eq!(CommentsWidth::clamped(px(100.)), CommentsWidth::NARROWEST);
+        assert_eq!(CommentsWidth::clamped(px(900.)), CommentsWidth::WIDEST);
+        assert_eq!(CommentsWidth::default().pixels(), px(320.));
+    }
+
+    #[test]
+    fn the_heading_counts_the_cards_listed() {
+        assert_eq!(comments_heading(3), "Comments · 3");
+    }
+
+    #[test]
+    fn a_card_is_revealed_where_it_is_listed() {
+        let comments = [listed(Some(0), 4), listed(Some(2), 1), listed(None, 7)];
+
+        assert_eq!(
+            revealed_index(
+                &Revealing::Card(ElementId::from(("annotation", 1usize))),
+                &comments
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            revealed_index(
+                &Revealing::Card(ElementId::from(("annotation", 9usize))),
+                &comments
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn locating_a_block_reveals_its_first_card() {
+        let comments = [listed(Some(0), 0), listed(Some(2), 1), listed(Some(2), 2)];
+
+        assert_eq!(
+            revealed_index(&Revealing::FirstOnBlock(2), &comments),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn located_comments_are_forgotten_once_their_block_has_none() {
+        let list = CommentsList::default();
+        list.toggle_located(3);
+
+        list.forget_all_but(&[1]);
+
+        assert!(!list.is_located(3));
+    }
+
+    #[test]
+    fn locating_the_located_block_again_clears_it() {
+        let list = CommentsList::default();
+        list.toggle_located(3);
+
+        list.toggle_located(3);
+
+        assert!(!list.is_located(3));
+    }
+}
