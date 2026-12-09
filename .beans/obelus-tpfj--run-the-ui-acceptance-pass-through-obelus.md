@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-09T15:31:18Z
-updated_at: 2026-12-09T15:31:18Z
+updated_at: 2026-12-09T15:49:45Z
 parent: obelus-fww2
 blocked_by:
     - obelus-z2x1
@@ -23,3 +23,4 @@ The UI acceptance pass files its acceptance page through `requesting-user-review
 - [ ] A region comment on a screenshot reaches the agent naming the image and the region, and the agent reads that region
 - [ ] A Request changes decision leads to a re-render and a newly filed page
 - [ ] `producing-ui-evidence`, `task-implementer` and `orchestrated-implementer` no longer name plannotator
+- [ ] The implementing agent exercises the path live for the user: it renders real before/after evidence for an existing UI scenario, files the acceptance page through obelus, and routes on the user's decision, so the user sees what the acceptance pass looks like in Obelus.app
