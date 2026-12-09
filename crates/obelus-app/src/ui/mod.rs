@@ -29,6 +29,7 @@ mod navigator;
 mod nothing_to_review;
 mod notice;
 mod recorded_decision;
+mod redraw;
 mod review_description;
 mod reviewed_files;
 mod session_header;

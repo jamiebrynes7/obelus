@@ -1,0 +1,9 @@
+id: no-refresh-while-drawing
+valid:
+  - 'fn f() { div().on_click(move |_, window, _| { window.refresh(); }); }'
+  - 'fn f() { canvas(move |_, window, _| redraw_after_this_draw(window), |_, _, _, _| {}); }'
+  - 'fn f() { window.on_next_frame(|window, _| window.refresh()); }'
+invalid:
+  - 'fn f() { canvas(move |_, window, _| { window.refresh(); }, |_, _, _, _| {}); }'
+  - 'fn f() { canvas(move |bounds, window, _| { if changed(bounds) { window.refresh(); } }, |_, _, _, _| {}); }'
+  - 'fn f() { canvas(|_, _, _| {}, |_, _, _, window| window.refresh()); }'

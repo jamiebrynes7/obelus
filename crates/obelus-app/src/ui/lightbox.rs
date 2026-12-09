@@ -24,6 +24,7 @@ use crate::ui::image_regions::{
 };
 use crate::ui::image_zoom::ZoomedView;
 use crate::ui::recorded_decision::recorded_annotation;
+use crate::ui::redraw::redraw_after_this_draw;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
 actions!(lightbox, [CloseLightbox]);
@@ -507,7 +508,7 @@ pub fn lightbox(
             canvas(
                 move |bounds, window, _| {
                     if stage_bounds.replace(Some(bounds)) != Some(bounds) {
-                        window.refresh();
+                        redraw_after_this_draw(window);
                     }
                 },
                 |_, _, _, _| {},
@@ -625,7 +626,7 @@ fn region_card(
                         if measured_card_heights.borrow_mut().insert(measured, height)
                             != Some(height)
                         {
-                            window.refresh();
+                            redraw_after_this_draw(window);
                         }
                     },
                     |_, _, _, _| {},

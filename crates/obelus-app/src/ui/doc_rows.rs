@@ -1,5 +1,7 @@
 use gpui_kit::{Bounds, Pixels, ScrollHandle, Window};
 
+use crate::ui::redraw::redraw_after_this_draw;
+
 #[derive(Clone)]
 pub struct DocRows(ScrollHandle);
 
@@ -24,10 +26,6 @@ impl DocRows {
         let mut offset = self.0.offset();
         offset.y += viewport.center().y - shown.center().y;
         self.0.set_offset(offset);
-        redraw_next_frame(window);
+        redraw_after_this_draw(window);
     }
-}
-
-fn redraw_next_frame(window: &Window) {
-    window.on_next_frame(|window, _| window.refresh());
 }
