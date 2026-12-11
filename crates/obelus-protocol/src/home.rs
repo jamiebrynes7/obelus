@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 const HOME_OVERRIDE_VAR: &str = "OBELUS_HOME";
 const SOCKET_FILE_NAME: &str = "obelusd.sock";
+const CONFIG_FILE_NAME: &str = "config.json";
+const PREFERENCES_FILE_NAME: &str = "preferences.json";
 const OVERRIDE_LOGS_DIR_NAME: &str = "logs";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +64,14 @@ impl Home {
 
     pub fn socket(&self) -> PathBuf {
         self.root.join(SOCKET_FILE_NAME)
+    }
+
+    pub fn config_file(&self) -> PathBuf {
+        self.root.join(CONFIG_FILE_NAME)
+    }
+
+    pub fn preferences_file(&self) -> PathBuf {
+        self.root.join(PREFERENCES_FILE_NAME)
     }
 }
 

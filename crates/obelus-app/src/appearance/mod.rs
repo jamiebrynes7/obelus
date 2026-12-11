@@ -1,34 +1,40 @@
 mod app_kit;
 
-use anyhow::anyhow;
-use gpui_kit::Result;
 use gpui_kit::component::ThemeMode;
-
-use crate::config::Appearance;
 
 use app_kit::AppKitAppearance;
 
-pub enum AppearanceSource {
-    System(AppKitAppearance),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    System,
     Fixed(ThemeMode),
 }
 
-impl AppearanceSource {
-    pub fn for_config(appearance: Appearance) -> Result<Self> {
-        match appearance {
-            Appearance::Fixed(mode) => Ok(Self::Fixed(mode)),
-            Appearance::System => AppKitAppearance::on_main_thread()
-                .map(Self::System)
-                .ok_or_else(|| {
-                    anyhow!("the system appearance can only be read from the main thread")
-                }),
+impl Appearance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Fixed(ThemeMode::Light) => "Light",
+            Self::Fixed(ThemeMode::Dark) => "Dark",
         }
     }
+}
 
-    pub fn theme_mode(&self) -> ThemeMode {
-        match self {
-            Self::System(app_kit) => app_kit.theme_mode(),
-            Self::Fixed(mode) => *mode,
+pub enum SystemAppearance {
+    AppKit(AppKitAppearance),
+    Unavailable,
+}
+
+impl SystemAppearance {
+    pub fn on_this_thread() -> Self {
+        AppKitAppearance::on_main_thread().map_or(Self::Unavailable, Self::AppKit)
+    }
+
+    pub fn theme_mode_of(&self, appearance: Appearance) -> ThemeMode {
+        match (appearance, self) {
+            (Appearance::Fixed(mode), _) => mode,
+            (Appearance::System, Self::AppKit(app_kit)) => app_kit.theme_mode(),
+            (Appearance::System, Self::Unavailable) => ThemeMode::default(),
         }
     }
 }

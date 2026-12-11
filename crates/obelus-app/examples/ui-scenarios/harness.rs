@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
-use obelus_app::{AppAssets, Appearance, Config};
+use obelus_app::{AppAssets, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{
     AttachmentData, AttachmentDeclaration, AttachmentKind, Filing, NewSession, Ruling, SessionId,
@@ -31,6 +31,9 @@ impl Harness {
         appearance: ThemeMode,
     ) -> anyhow::Result<Self> {
         let daemon = TestDaemon::start();
+        let settings = serde_json::json!({ "appearance": appearance });
+        std::fs::write(daemon.home().config_file(), settings.to_string())
+            .context("failed to configure the scenario's appearance")?;
         let mut cx = HeadlessAppContext::with_platform(
             text_system,
             Arc::new(AppAssets),
@@ -41,7 +44,6 @@ impl Harness {
             home: daemon.home(),
             user_home: Some(USER_HOME.into()),
             reconnect_interval: RECONNECT_INTERVAL,
-            appearance: Appearance::Fixed(appearance),
         };
         let window = cx
             .update(|cx| obelus_app::start(&config, cx))

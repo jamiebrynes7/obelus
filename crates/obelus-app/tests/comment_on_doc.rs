@@ -1,14 +1,13 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Pixels, ScrollDelta, TestAppContext, Window,
     point, px,
 };
+use obelus_app::Config;
 use obelus_app::test_support::{choose_verdict, listed_titles};
-use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, png_header};
 use obelus_protocol::{
@@ -75,7 +74,6 @@ fn start_annotating_with_images(
         home: daemon.home(),
         user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
-        appearance: Appearance::Fixed(ThemeMode::Light),
     };
     let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
     wait_until(cx, window, "the session is listed", |window, _| {

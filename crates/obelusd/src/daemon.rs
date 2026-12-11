@@ -12,9 +12,9 @@ use crate::config::Config;
 use crate::connection;
 use crate::instance::{ClaimError, Instance};
 use crate::notifier::Notifier;
-use crate::owner_only_dir::create_owner_only_dir;
 use crate::queue::Queue;
 use crate::store::Store;
+use obelus_protocol::create_owner_only_dir;
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 

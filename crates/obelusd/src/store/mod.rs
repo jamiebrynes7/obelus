@@ -20,7 +20,6 @@ mod records;
 mod staging;
 
 use crate::instance::Instance;
-use crate::owner_only_dir::create_owner_only_dir;
 use attachment_manifest::{
     ATTACHMENTS_DIR_NAME, AttachmentManifest, StoredAttachment, attachment_file,
 };
@@ -29,6 +28,7 @@ use loading::{
     CorruptSession, ensure_snapshot_present, read_attachments, read_decision, read_diff_stat,
     read_session_metadata,
 };
+use obelus_protocol::create_owner_only_dir;
 use records::SessionRecord;
 use staging::{
     StagedDirectory, StrayStaging, discard_stray_staging_in, remove_directory_atomically,

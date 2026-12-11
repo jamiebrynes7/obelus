@@ -14,6 +14,7 @@ let
         home.homeDirectory = "/Users/obelus-check";
         home.stateVersion = "26.05";
         programs.obelus.enable = true;
+        programs.obelus.settings.appearance = "light";
       }
     ];
   };
