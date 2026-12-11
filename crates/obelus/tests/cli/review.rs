@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use obelus_protocol::Subject;
@@ -42,20 +42,24 @@ impl Repo {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(self.dir.path())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "obelus test")
-            .env("GIT_AUTHOR_EMAIL", "test@obelus.invalid")
-            .env("GIT_COMMITTER_NAME", "obelus test")
-            .env("GIT_COMMITTER_EMAIL", "test@obelus.invalid")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "git {args:?}: {}", stderr(&output));
-        String::from_utf8(output.stdout).unwrap()
+        git_in(self.dir.path(), args)
     }
+}
+
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_NAME", "obelus test")
+        .env("GIT_AUTHOR_EMAIL", "test@obelus.invalid")
+        .env("GIT_COMMITTER_NAME", "obelus test")
+        .env("GIT_COMMITTER_EMAIL", "test@obelus.invalid")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", stderr(&output));
+    String::from_utf8(output.stdout).unwrap()
 }
 
 fn filed_patch(daemon: &TestDaemon, output: &Output) -> String {
@@ -82,6 +86,12 @@ fn filed_patch(daemon: &TestDaemon, output: &Output) -> String {
         snapshot
     );
     snapshot
+}
+
+fn filed_group(daemon: &TestDaemon, output: &Output) -> PathBuf {
+    filed_patch(daemon, output);
+    let [summary] = daemon.list().try_into().unwrap();
+    summary.metadata.filing.group
 }
 
 fn assert_exits_1_filing_nothing(daemon: &TestDaemon, output: &Output, expected_stderr: &str) {
@@ -211,7 +221,7 @@ fn diffs_the_whole_repo_of_dir_grouped_by_the_working_directory() {
 }
 
 #[test]
-fn groups_by_the_git_toplevel_of_a_nested_working_directory() {
+fn groups_by_the_repository_checkout_of_a_nested_working_directory() {
     let daemon = TestDaemon::start();
     let repo = Repo::with_initial_commit();
     repo.write("sub/dir/file.txt", "new\n");
@@ -226,6 +236,117 @@ fn groups_by_the_git_toplevel_of_a_nested_working_directory() {
     assert_eq!(patched_files(&patch), ["sub/dir/file.txt"]);
     let [summary] = daemon.list().try_into().unwrap();
     assert_eq!(summary.metadata.filing.group, repo.path());
+}
+
+#[test]
+fn groups_a_linked_worktree_under_its_main_checkout() {
+    let daemon = TestDaemon::start();
+    let repo = Repo::with_initial_commit();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let worktree = fs::canonicalize(elsewhere.path()).unwrap().join("feature");
+    repo.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "feature",
+        worktree.to_str().unwrap(),
+    ]);
+    fs::write(worktree.join("feature.txt"), "feature work\n").unwrap();
+
+    let output = obelus(daemon.root(), &worktree, &["review", "--title", "Feature"]);
+
+    assert_eq!(filed_group(&daemon, &output), repo.path());
+}
+
+fn add_submodule(superproject: &Repo, library: &Repo) -> PathBuf {
+    superproject.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "--quiet",
+        library.path().to_str().unwrap(),
+        "library",
+    ]);
+    superproject.path().join("library")
+}
+
+#[test]
+fn groups_a_submodule_by_its_own_checkout() {
+    let daemon = TestDaemon::start();
+    let library = Repo::with_initial_commit();
+    let superproject = Repo::with_initial_commit();
+    let submodule = add_submodule(&superproject, &library);
+    fs::write(submodule.join("tracked.txt"), "one\nchanged\n").unwrap();
+
+    let output = obelus(daemon.root(), &submodule, &["review", "--title", "Library"]);
+
+    assert_eq!(filed_group(&daemon, &output), submodule);
+}
+
+#[test]
+fn groups_a_linked_worktree_of_a_submodule_under_the_submodule_checkout() {
+    let daemon = TestDaemon::start();
+    let library = Repo::with_initial_commit();
+    let superproject = Repo::with_initial_commit();
+    let submodule = add_submodule(&superproject, &library);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let worktree = fs::canonicalize(elsewhere.path())
+        .unwrap()
+        .join("library-feature");
+    git_in(
+        &submodule,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feature",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    fs::write(worktree.join("feature.txt"), "feature work\n").unwrap();
+
+    let output = obelus(
+        daemon.root(),
+        &worktree,
+        &["review", "--title", "Library feature"],
+    );
+
+    assert_eq!(filed_group(&daemon, &output), submodule);
+}
+
+#[test]
+fn groups_a_worktree_of_a_bare_repository_by_the_worktree() {
+    let daemon = TestDaemon::start();
+    let repo = Repo::with_initial_commit();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = fs::canonicalize(elsewhere.path()).unwrap();
+    let bare = elsewhere.join("project.git");
+    let worktree = elsewhere.join("main");
+    repo.git(&[
+        "clone",
+        "--quiet",
+        "--bare",
+        repo.path().to_str().unwrap(),
+        bare.to_str().unwrap(),
+    ]);
+    git_in(
+        &bare,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            worktree.to_str().unwrap(),
+            "main",
+        ],
+    );
+    fs::write(worktree.join("tracked.txt"), "one\nchanged\n").unwrap();
+
+    let output = obelus(daemon.root(), &worktree, &["review", "--title", "Main"]);
+
+    assert_eq!(filed_group(&daemon, &output), worktree);
 }
 
 #[test]
