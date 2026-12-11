@@ -1,10 +1,10 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Pixels, ScrollDelta, TestAppContext, Window,
-    point, px,
+    AnyWindowHandle, App, AppContext, ElementId, MouseButton, Pixels, ScrollDelta, TestAppContext,
+    Window, point, px,
 };
 use obelus_app::Config;
 use obelus_app::test_support::{choose_verdict, listed_titles};
@@ -126,7 +126,20 @@ fn act(
 }
 
 fn click_block(cx: &mut TestAppContext, window: AnyWindowHandle, block: usize) {
-    act(cx, window, |window, cx| window.click(("block", block), cx));
+    let centre = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let target = window.find(("block", block));
+            assert!(target.visible(), "block {block} is not visible to click");
+            let centre = target.bounds().center();
+            window.pointer_move(centre, None, cx);
+            window.pointer_down(centre, MouseButton::Left, cx);
+            centre
+        })
+        .unwrap();
+    act(cx, window, |window, cx| {
+        window.pointer_up(centre, MouseButton::Left, cx)
+    });
     cx.run_until_parked();
 }
 
@@ -1173,5 +1186,25 @@ fn a_block_drawn_as_an_image_and_the_blocks_around_an_undecodable_one_take_comme
                 },
             ],
         })
+    );
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_block_takes_typing_into_its_new_comment_box(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_annotating(&daemon, EVERY_BLOCK, cx);
+
+    click_block(cx, window, PARAGRAPH);
+    act(cx, window, |window, cx| {
+        window
+            .within(("annotation", 0usize))
+            .input("typed straight away", cx);
+    });
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+
+    assert_eq!(
+        decision_json(&daemon, &id)["annotations"][0]["comment"],
+        json!("typed straight away")
     );
 }
