@@ -18,7 +18,9 @@ objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 obelus-client.workspace = true
 obelus-protocol.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

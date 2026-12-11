@@ -8,6 +8,8 @@ obelusPackages:
 let
   cfg = config.programs.obelus;
   logDirectory = "${config.home.homeDirectory}/Library/Logs/obelus";
+  obelusHome = "Library/Application Support/obelus";
+  settingsFormat = pkgs.formats.json { };
   daemonLog = "${logDirectory}/obelusd.log";
 in
 {
@@ -19,6 +21,21 @@ in
       defaultText = lib.literalExpression "obelus.packages.\${system}.default";
       description = "The obelus package providing the CLI and Obelus.app; must expose `daemonPath`.";
     };
+    settings = lib.mkOption {
+      type = lib.types.submodule {
+        options.appearance = lib.mkOption {
+          type = lib.types.enum [
+            "system"
+            "light"
+            "dark"
+          ];
+          default = "system";
+          description = "The appearance Obelus.app opens in unless one is chosen from its View > Appearance menu.";
+        };
+      };
+      default = { };
+      description = "Obelus.app's configured settings, written to config.json in the obelus home. A setting chosen in the app wins over its value here.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -29,6 +46,15 @@ in
         ''
           run mkdir -p ${lib.escapeShellArg logDirectory}
         '';
+
+    home.activation.createObelusHome =
+      lib.hm.dag.entryBetween [ "linkGeneration" ] [ "writeBoundary" ]
+        ''
+          run mkdir -p -m 700 ${lib.escapeShellArg "${config.home.homeDirectory}/${obelusHome}"}
+        '';
+
+    home.file."${obelusHome}/config.json".source =
+      settingsFormat.generate "obelus-config.json" cfg.settings;
 
     launchd.agents.obelusd = {
       enable = true;

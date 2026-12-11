@@ -5,6 +5,7 @@ mod home;
 mod image_references;
 mod image_region;
 mod messages;
+mod owner_only_dir;
 mod path_display;
 mod session;
 mod session_url;
@@ -27,6 +28,7 @@ pub use messages::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
     Response, VersionMismatch,
 };
+pub use owner_only_dir::create_owner_only_dir;
 pub use path_display::{display_path, group_name};
 pub use session::{
     Filing, InvalidSessionId, InvalidTitle, NewSession, Session, SessionId, SessionMetadata,

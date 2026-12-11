@@ -1,17 +1,23 @@
 use std::path::PathBuf;
 
 use anyhow::anyhow;
+use gpui_kit::component::ThemeMode;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Window,
     WindowBounds, WindowOptions, px, size,
 };
 use obelus_protocol::SessionUrl;
 
-use crate::appearance::AppearanceSource;
+use crate::app_menu::{
+    self, CloseWindow, Hide, HideOthers, Minimize, Quit, ShowAll, UseDarkAppearance,
+    UseDefaultAppearance, UseLightAppearance, UseSystemAppearance,
+};
+use crate::appearance::{Appearance, SystemAppearance};
 use crate::config::Config;
 use crate::daemon::Link;
 use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
+use crate::settings::{self, Settings};
 use crate::theme;
 use crate::ui::{self, QueueWindow, unified_title_bar};
 
@@ -20,7 +26,8 @@ struct ObelusApp {
     queue: Entity<SessionQueue>,
     user_home: Option<PathBuf>,
     window: Option<ShownQueueWindow>,
-    appearance: AppearanceSource,
+    system_appearance: SystemAppearance,
+    applies_settings: Option<Subscription>,
     dock_follows_pending_count: Option<Subscription>,
 }
 
@@ -35,8 +42,9 @@ struct ShownQueueWindow {
 pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
     ui::bind_keys(cx);
+    app_menu::bind_keys(cx);
     theme::install_themes(cx);
-    let appearance = AppearanceSource::for_config(config.appearance)?;
+    cx.set_global(Settings::load(&config.home));
     let queue = cx.new(|_| SessionQueue::default());
     let link = Link::follow(
         config.home.socket(),
@@ -49,9 +57,14 @@ pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
         queue,
         user_home: config.user_home.clone(),
         window: None,
-        appearance,
+        system_appearance: SystemAppearance::on_this_thread(),
+        applies_settings: None,
         dock_follows_pending_count: None,
     });
+    handle_app_menu_actions(cx);
+    let applies_settings = cx.observe_global::<Settings>(apply_settings);
+    cx.global_mut::<ObelusApp>().applies_settings = Some(applies_settings);
+    show_app_menus(cx);
     show_queue_window(cx)
 }
 
@@ -68,8 +81,48 @@ pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-fn match_theme_to_appearance(_: &mut Window, cx: &mut App) {
-    let mode = cx.global::<ObelusApp>().appearance.theme_mode();
+fn handle_app_menu_actions(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Minimize, cx| update_active_window(cx, |window| window.minimize_window()));
+    cx.on_action(|_: &CloseWindow, cx| update_active_window(cx, |window| window.remove_window()));
+    cx.on_action(|_: &UseDefaultAppearance, cx| settings::reset::<Appearance>(cx));
+    cx.on_action(|_: &UseSystemAppearance, cx| settings::set::<Appearance>(Appearance::System, cx));
+    cx.on_action(|_: &UseLightAppearance, cx| {
+        settings::set::<Appearance>(Appearance::Fixed(ThemeMode::Light), cx)
+    });
+    cx.on_action(|_: &UseDarkAppearance, cx| {
+        settings::set::<Appearance>(Appearance::Fixed(ThemeMode::Dark), cx)
+    });
+}
+
+fn update_active_window(cx: &mut App, update: impl FnOnce(&mut Window)) {
+    let Some(active) = cx.active_window() else {
+        return;
+    };
+    if let Err(error) = active.update(cx, |_, window, _| update(window)) {
+        tracing::warn!(%error, "the active window closed before a menu action reached it");
+    }
+}
+
+fn show_app_menus(cx: &mut App) {
+    cx.set_menus(app_menu::menus(cx.global::<Settings>()));
+}
+
+fn apply_settings(cx: &mut App) {
+    show_app_menus(cx);
+    match_theme_to_appearance(cx);
+    cx.refresh_windows();
+}
+
+fn match_theme_to_appearance(cx: &mut App) {
+    let appearance = settings::get::<Appearance>(cx);
+    let mode = cx
+        .global::<ObelusApp>()
+        .system_appearance
+        .theme_mode_of(appearance);
     theme::change_mode(mode, cx);
 }
 
@@ -113,9 +166,9 @@ fn show_window(cx: &mut App) -> Result<ShownQueueWindow> {
         ..WindowOptions::default()
     };
     let (handle, view) = gpui_kit::open_window(options, cx, |window, cx| {
-        match_theme_to_appearance(window, cx);
+        match_theme_to_appearance(cx);
         window
-            .observe_window_appearance(match_theme_to_appearance)
+            .observe_window_appearance(|_, cx| match_theme_to_appearance(cx))
             .detach();
         cx.new(|cx| QueueWindow::new(link, queue, user_home, window, cx))
     })?;

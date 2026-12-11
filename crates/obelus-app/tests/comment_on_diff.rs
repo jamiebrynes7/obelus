@@ -1,15 +1,14 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::ThemeMode;
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestEventExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point,
     ScrollDelta, TestAppContext, Window, point, px,
 };
+use obelus_app::Config;
 use obelus_app::test_support::{choose_verdict, listed_titles};
-use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_session, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
@@ -118,7 +117,6 @@ fn open_review(
         home: daemon.home(),
         user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
-        appearance: Appearance::Fixed(ThemeMode::Light),
     };
     let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
     wait_until(cx, window, "the session is listed", |window, _| {

@@ -17,3 +17,4 @@ thiserror.workspace = true
 [dev-dependencies]
 obelus-protocol = { path = ".", features = ["test-support"] }
 serde_json.workspace = true
+tempfile.workspace = true

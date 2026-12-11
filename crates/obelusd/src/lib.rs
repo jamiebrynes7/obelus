@@ -5,7 +5,6 @@ mod daemon;
 mod instance;
 mod notification_center;
 mod notifier;
-mod owner_only_dir;
 mod queue;
 mod session_opener;
 mod store;

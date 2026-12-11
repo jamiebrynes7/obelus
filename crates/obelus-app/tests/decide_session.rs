@@ -3,13 +3,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use obelus_app::Config;
 use obelus_app::test_support::{
     choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles, stage_verdict,
 };
-use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{
     MARKDOWN_SNAPSHOT, annotate_decision, annotate_filing, annotate_session, decided,
@@ -133,7 +132,6 @@ fn start_app_for_user(
         home,
         user_home,
         reconnect_interval: RECONNECT_INTERVAL,
-        appearance: Appearance::Fixed(ThemeMode::Light),
     };
     cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
 }

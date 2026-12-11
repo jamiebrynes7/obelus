@@ -9,18 +9,19 @@ use obelus_app::{AppAssets, Config};
 use obelus_protocol::{Home, user_home};
 
 fn main() -> ExitCode {
-    let config = match Home::from_env() {
-        Ok(home) => Config {
-            user_home: user_home(),
-            ..Config::new(home)
-        },
+    let home = match Home::from_env() {
+        Ok(home) => home,
         Err(error) => {
             logging::install_stderr_logger();
             tracing::error!(%error, "cannot start obelus-app");
             return ExitCode::FAILURE;
         }
     };
-    logging::install_logger(config.home.logs());
+    logging::install_logger(home.logs());
+    let config = Config {
+        user_home: user_home(),
+        ..Config::new(home)
+    };
     let application = gpui_kit::application().with_assets(AppAssets);
     application.on_reopen(|cx| {
         if let Err(error) = obelus_app::show_queue_window(cx) {

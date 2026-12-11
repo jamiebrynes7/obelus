@@ -1,11 +1,10 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::ThemeMode;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use obelus_app::Config;
 use obelus_app::test_support::{choose_verdict, listed_titles, sidebar_statuses};
-use obelus_app::{Appearance, Config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
 use obelus_protocol::{
@@ -39,7 +38,6 @@ fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
         home,
         user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
-        appearance: Appearance::Fixed(ThemeMode::Light),
     };
     cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
 }
