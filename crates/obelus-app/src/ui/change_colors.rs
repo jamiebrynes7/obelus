@@ -8,3 +8,11 @@ pub fn added(theme: &ThemeColor) -> Hsla {
 pub fn removed(theme: &ThemeColor) -> Hsla {
     theme.danger
 }
+
+pub fn modified(theme: &ThemeColor) -> Hsla {
+    theme.warning
+}
+
+pub fn renamed(theme: &ThemeColor) -> Hsla {
+    theme.magenta
+}

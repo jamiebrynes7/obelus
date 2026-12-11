@@ -224,7 +224,7 @@ fn show_done(queue: &SessionQueue, cx: &Context<QueueWindow>) -> Option<AnyEleme
                     .rounded_md()
                     .text_sm()
                     .cursor_pointer()
-                    .hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
+                    .hover(|row| row.bg(theme.list_hover))
                     .child("Done")
                     .child(
                         div()
@@ -354,9 +354,9 @@ fn session_row(
         .rounded_md()
         .text_sm()
         .cursor_pointer()
-        .hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
+        .hover(|row| row.bg(theme.list_hover))
         .when(open_id == Some(&id), |row| {
-            row.bg(theme.sidebar_accent)
+            row.bg(theme.list_active)
                 .text_color(theme.sidebar_accent_foreground)
         })
         .on_click(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)))
