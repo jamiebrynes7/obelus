@@ -4,6 +4,8 @@ use gpui_kit::{
     TestSupportExt, div, prelude::*,
 };
 
+use crate::theme::roles;
+
 pub const LOCATION_ID: &str = "annotation-location";
 
 pub fn recorded_annotation(
@@ -24,6 +26,7 @@ pub fn finished_annotation(
 ) -> AnyElement {
     let comment = SharedString::from(comment.to_owned());
     let theme = cx.theme();
+    let roles = roles(cx);
     div()
         .id(id)
         .role(Role::Note)
@@ -36,7 +39,8 @@ pub fn finished_annotation(
         .rounded_md()
         .border_1()
         .border_color(theme.border)
-        .bg(theme.muted)
+        .bg(roles.card.hsla())
+        .text_color(roles.card_foreground.hsla())
         .map(|card| match (location, actions) {
             (Some(location), actions) => card
                 .child(location_row(location, actions, cx))

@@ -20,7 +20,8 @@ use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
 use crate::ui::session_labels::kind_label;
 use crate::ui::title_bar::{CONTENT_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::{
-    solid_verdict_button_divider, verdict_action, verdict_button_is_filled, verdict_button_variant,
+    solid_verdict_button_divider, verdict_action, verdict_button_has_status_variant,
+    verdict_button_variant,
 };
 
 pub(crate) const VERDICTS_ID: &str = "verdicts";
@@ -181,7 +182,7 @@ fn verdict_menu(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> DropdownBut
         )
         .with_variant(verdict_button_variant(staged))
         .small()
-        .when(verdict_button_is_filled(staged), |split| split.gap_px())
+        .when(verdict_button_has_status_variant(staged), |split| split.gap_px())
         .when_some(solid_verdict_button_divider(staged, cx), |split, divider| {
             split.rounded(cx.theme().radius).bg(divider)
         })

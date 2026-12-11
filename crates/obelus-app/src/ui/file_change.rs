@@ -42,9 +42,9 @@ impl FileChange {
     pub fn color(&self, theme: &ThemeColor) -> Hsla {
         match self {
             Self::Added | Self::Copied { .. } => change_colors::added(theme),
-            Self::Modified => theme.warning,
+            Self::Modified => change_colors::modified(theme),
             Self::Deleted => change_colors::removed(theme),
-            Self::Renamed { .. } => theme.magenta,
+            Self::Renamed { .. } => change_colors::renamed(theme),
         }
     }
 

@@ -43,7 +43,7 @@ pub fn start(config: &Config, cx: &mut App) -> Result<AnyWindowHandle> {
     gpui_kit::init(cx);
     ui::bind_keys(cx);
     app_menu::bind_keys(cx);
-    theme::install_themes(cx);
+    theme::install_palette(&theme::OBELUS, cx);
     cx.set_global(Settings::load(&config.home));
     let queue = cx.new(|_| SessionQueue::default());
     let link = Link::follow(
