@@ -5,8 +5,10 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-05T16:26:27Z
-updated_at: 2026-12-05T16:32:29Z
+updated_at: 2026-12-11T16:58:28Z
 parent: obelus-yzuw
+blocked_by:
+    - obelus-kh84
 ---
 
 Upstream half of obelus-r8yr.
@@ -19,9 +21,11 @@ The upstream row must call `toggle_file_collapsed`, not `set_file_collapsed`. `t
 
 Until the copy is gone, re-diff obelus's `file_header.rs` against gpui's `file_header_bar` on every gpui-kit bump. Check the `old → new` name, `is_single_column` for the line counts, and the `Diff.*File` status labels, which obelus hard-codes in English.
 
-Once it is released, bump gpui-kit and replace obelus's `file_header` with `render_header_suffix` for the reviewed tickbox.
+Once it is on the integration branch, replace obelus's `file_header` with `render_header_suffix` for the reviewed tickbox.
 
-- [ ] Agree with the user how to raise it (issue or PR)
-- [ ] Raised with longbridge/gpui-kit
-- [ ] Released in a gpui-kit version
-- [ ] Bump gpui-kit in obelus and drop crates/obelus-app/src/ui/file_header.rs
+Landed through the gpui-kit fork (docs/gpui-kit-fork.md). Done once the change is on the integration branch and its upstream PR is open; obelus-dea0 tracks the release.
+
+- [ ] Topic branch `diff/<topic>` from upstream `main`, with a test in upstream's suite
+- [ ] Cherry-picked onto the integration branch; obelus's `Cargo.lock` moved to it
+- [ ] Upstream PR opened (agreed with the user first)
+- [ ] Drop crates/obelus-app/src/ui/file_header.rs
