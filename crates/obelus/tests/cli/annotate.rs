@@ -70,7 +70,7 @@ fn files_the_document_and_prints_its_id() {
 }
 
 #[test]
-fn groups_by_the_git_toplevel_of_the_working_directory() {
+fn groups_by_the_repository_checkout_of_the_working_directory() {
     let daemon = TestDaemon::start();
     let repo = tempfile::tempdir().unwrap();
     let git_init = Command::new("git")

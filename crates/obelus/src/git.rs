@@ -15,7 +15,24 @@ const INHERITED_REPOSITORY_OVERRIDES: [&str; 7] = [
 ];
 
 pub fn resolve_group(working_dir: &Path) -> PathBuf {
-    toplevel(working_dir).unwrap_or_else(|_| working_dir.to_path_buf())
+    let Ok(toplevel) = toplevel(working_dir) else {
+        return working_dir.to_path_buf();
+    };
+    main_checkout(&toplevel).unwrap_or(toplevel)
+}
+
+fn main_checkout(worktree: &Path) -> Option<PathBuf> {
+    let common_dir = Git::new(worktree)
+        .line(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .map(PathBuf::from)
+        .ok()?;
+    if let Ok(configured_worktree) = toplevel(&common_dir) {
+        return Some(configured_worktree);
+    }
+    if common_dir.file_name()? != ".git" {
+        return None;
+    }
+    common_dir.parent().map(Path::to_path_buf)
 }
 
 fn toplevel(dir: &Path) -> Result<PathBuf, GitError> {
