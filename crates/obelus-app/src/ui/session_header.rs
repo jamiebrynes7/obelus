@@ -25,6 +25,7 @@ use crate::ui::verdict::{
 
 pub(crate) const VERDICTS_ID: &str = "verdicts";
 pub(crate) const DECIDE_ID: &str = "decide";
+pub(crate) const SESSION_TITLE_ID: &str = "session-title";
 
 pub fn session_header(
     session: &SessionSummary,
@@ -103,7 +104,7 @@ fn identity(
         .min_w_0()
         .child(
             div()
-                .id("session-title")
+                .id(SESSION_TITLE_ID)
                 .test_support()
                 .aria_label(title.clone())
                 .truncate()

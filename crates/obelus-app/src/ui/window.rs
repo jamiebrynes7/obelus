@@ -91,6 +91,7 @@ impl QueueWindow {
                 .retain(|id, _| queue.read(cx).is_pending(id));
             this.follow_open_session_out_of_pending(cx);
             this.close_open_session_once_pruned(cx);
+            this.list_an_open_decided_session_under_done(cx);
             cx.notify();
         });
         let rerender_as_time_passes = cx.spawn(async move |this, cx| {
@@ -133,6 +134,7 @@ impl QueueWindow {
         if !self.open_session.open(id.clone()) {
             return;
         }
+        self.list_an_open_decided_session_under_done(cx);
         cx.notify();
         let link = self.link.read(cx);
         let connected_before_fetch = link.times_connected();
@@ -710,15 +712,22 @@ impl QueueWindow {
 
     pub fn show_in_sidebar(&mut self, view: SidebarView, cx: &mut Context<Self>) {
         self.sidebar_view = view;
-        let returns_to_pending_with_a_decided_session_open = view == SidebarView::Pending
-            && self
-                .open_session
-                .open_id()
-                .is_some_and(|open| self.queue.read(cx).decision(open).is_some());
-        if returns_to_pending_with_a_decided_session_open {
+        if view == SidebarView::Pending && self.open_session_is_decided(cx) {
             self.close_open_session();
         }
         cx.notify();
+    }
+
+    fn list_an_open_decided_session_under_done(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_view == SidebarView::Pending && self.open_session_is_decided(cx) {
+            self.show_in_sidebar(SidebarView::Done, cx);
+        }
+    }
+
+    fn open_session_is_decided(&self, cx: &App) -> bool {
+        self.open_session
+            .open_id()
+            .is_some_and(|open| self.queue.read(cx).decision(open).is_some())
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

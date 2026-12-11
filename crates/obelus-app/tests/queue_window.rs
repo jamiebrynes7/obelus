@@ -8,11 +8,12 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, Pixels, TestAppContext, Window, point, px, size};
 use obelus_app::Config;
 use obelus_app::test_support::{
-    listed_pending_groups, listed_row, listed_titles, sidebar_statuses,
+    listed_pending_groups, listed_row, listed_titles, open_session_title, open_url_of,
+    sidebar_statuses,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
-use obelus_protocol::{Home, SessionId, SessionUrl};
+use obelus_protocol::{Home, SessionId};
 use obelusd::test_support::TestDaemon;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -391,18 +392,6 @@ fn showing_the_queue_window_before_the_app_starts_is_an_error(cx: &mut TestAppCo
 
     assert!(shown.is_err());
     assert!(cx.windows().is_empty());
-}
-
-fn open_url_of(cx: &mut TestAppContext, id: SessionId) {
-    let url = SessionUrl::of(id).to_string();
-    cx.update(|cx| obelus_app::open_session_url(&url, cx))
-        .unwrap();
-}
-
-fn open_session_title(window: &Window) -> Option<String> {
-    window
-        .try_find("session-title")
-        .and_then(|title| title.label().map(str::to_owned))
 }
 
 #[gpui_kit::test]
