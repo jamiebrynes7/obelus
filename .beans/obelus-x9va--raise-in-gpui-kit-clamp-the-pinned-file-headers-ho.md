@@ -3,9 +3,12 @@
 title: 'Raise in gpui-kit: clamp the pinned file header''s horizontal pin'
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-05T15:49:28Z
-updated_at: 2026-12-05T15:49:28Z
+updated_at: 2026-12-11T16:58:07Z
 parent: obelus-yzuw
+blocked_by:
+    - obelus-kh84
 ---
 
 Upstream half of obelus-m69u.
@@ -14,6 +17,8 @@ In gpui-component 0.12.0 (and on longbridge/gpui-kit main as of 2026-12-05), `He
 
 Fix: clamp `pin` to the strip's scrollable range [0, content width - viewport], as `split_offset` already does a few lines above. Add an upstream test: pin a header, swipe sideways by more than the overflow, and assert that the pinned bar's left edge does not move in the frame painted right after the event.
 
-- [ ] Agree with the user how to raise it (issue or PR)
-- [ ] Raised with longbridge/gpui-kit
-- [ ] Released in a gpui-kit version
+Landed through the gpui-kit fork (docs/gpui-kit-fork.md). Done once the change is on the integration branch and its upstream PR is open; obelus-dea0 tracks the release.
+
+- [ ] Topic branch `diff/<topic>` from upstream `main`, with a test in upstream's suite
+- [ ] Cherry-picked onto the integration branch; obelus's `Cargo.lock` moved to it
+- [ ] Upstream PR opened (agreed with the user first)
