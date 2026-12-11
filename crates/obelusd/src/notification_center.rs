@@ -6,11 +6,11 @@ use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
 
 use block2::{DynBlock, RcBlock};
-use obelus_protocol::{SessionSummary, SessionUrl, display_path};
+use obelus_protocol::{SessionId, SessionSummary, SessionUrl, display_path};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
     UNNotificationContent, UNNotificationDefaultActionIdentifier, UNNotificationRequest,
@@ -37,7 +37,7 @@ impl NotificationCenter {
             .map(|_| Self { user_home })
     }
 
-    pub fn remove_delivered(&self) {
+    pub fn withdraw_all_delivered(&self) {
         UNUserNotificationCenter::currentNotificationCenter().removeAllDeliveredNotifications();
     }
 
@@ -142,6 +142,28 @@ impl Notifier for NotificationCenter {
             ),
         }
     }
+
+    fn session_decided(&self, session: &SessionSummary) {
+        withdraw_delivered(&session.metadata.id);
+    }
+
+    fn session_pruned(&self, id: &SessionId) {
+        withdraw_delivered(id);
+    }
+}
+
+fn withdraw_delivered(id: &SessionId) {
+    UNUserNotificationCenter::currentNotificationCenter()
+        .removeDeliveredNotificationsWithIdentifiers(&banner_identifiers_of(id));
+    tracing::debug!(session = %id, "withdrew any delivered notification");
+}
+
+fn banner_identifier_of(id: &SessionId) -> String {
+    id.to_string()
+}
+
+fn banner_identifiers_of(id: &SessionId) -> Retained<NSArray<NSString>> {
+    NSArray::from_retained_slice(&[NSString::from_str(&banner_identifier_of(id))])
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -157,7 +179,7 @@ impl Banner {
     fn for_session(session: &SessionSummary, user_home: Option<&Path>) -> Self {
         let filing = &session.metadata.filing;
         Self {
-            identifier: session.metadata.id.to_string(),
+            identifier: banner_identifier_of(&session.metadata.id),
             title: filing.title.as_str().to_owned(),
             body: display_path(&filing.group, user_home),
             thread: filing.group.display().to_string(),
@@ -325,6 +347,21 @@ mod tests {
         assert_eq!(
             click(&request.content()),
             ["obelus://session/ob-abc123".parse().unwrap()]
+        );
+    }
+
+    #[test]
+    fn a_withdrawal_names_the_request_identifier_its_banner_was_posted_under() {
+        let session = summary(
+            "ob-abc123",
+            "2026-12-06T10:00:00Z",
+            annotate_filing("Spec for review", "/Users/me/src/obelus"),
+        );
+        let request = Banner::for_session(&session, None).request();
+
+        assert_eq!(
+            banner_identifiers_of(&session.metadata.id).to_vec(),
+            [request.identifier()]
         );
     }
 

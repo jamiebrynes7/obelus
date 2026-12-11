@@ -81,7 +81,7 @@ fn notifier(notification_center: Option<&Arc<NotificationCenter>>) -> Arc<dyn No
 }
 
 fn route_clicks(notification_center: &NotificationCenter) -> ClickRouting {
-    notification_center.remove_delivered();
+    notification_center.withdraw_all_delivered();
     notification_center.route_clicks_to(Arc::new(WorkspaceSessionOpener))
 }
 
