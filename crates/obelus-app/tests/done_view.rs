@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_app::test_support::{choose_verdict, listed_titles, sidebar_statuses};
+use obelus_app::test_support::{
+    choose_verdict, listed_titles, open_session_title, open_url_of, sidebar_statuses,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
 use obelus_protocol::{
@@ -114,6 +116,18 @@ fn back_to_pending(cx: &mut TestAppContext, window: AnyWindowHandle) {
         );
         window.click("back-to-pending", cx);
     });
+}
+
+fn approve(daemon: &TestDaemon, id: &SessionId) {
+    decide(
+        daemon,
+        id,
+        Ruling {
+            verdict: Verdict::Approved,
+            comment: None,
+            annotations: Vec::new(),
+        },
+    );
 }
 
 fn annotation(anchor: Anchor, comment: &str) -> Annotation {
@@ -280,15 +294,7 @@ fn a_decided_doc_without_annotations_opens_with_its_comments_collapsed_and_says_
 ) {
     let daemon = TestDaemon::start();
     let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
-    decide(
-        &daemon,
-        &decided,
-        Ruling {
-            verdict: Verdict::Approved,
-            comment: None,
-            annotations: Vec::new(),
-        },
-    );
+    approve(&daemon, &decided);
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the decided session is offered", |window, _| {
         shown(window, "show-done")
@@ -403,15 +409,7 @@ fn a_decided_diff_taller_than_its_viewport_opens_at_its_first_file_header(cx: &m
             attachments: Vec::new(),
         },
     );
-    decide(
-        &daemon,
-        &decided,
-        Ruling {
-            verdict: Verdict::Approved,
-            comment: None,
-            annotations: Vec::new(),
-        },
-    );
+    approve(&daemon, &decided);
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "nothing to review is shown", |window, _| {
         shown(window, "nothing-to-review") && shown(window, "show-done")
@@ -584,15 +582,7 @@ fn leaving_done_closes_the_decided_session_it_had_open(cx: &mut TestAppContext) 
     let daemon = TestDaemon::start();
     file(&daemon, annotate_session("Waiting", "/repos/alpha"));
     let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
-    decide(
-        &daemon,
-        &decided,
-        Ruling {
-            verdict: Verdict::Approved,
-            comment: None,
-            annotations: Vec::new(),
-        },
-    );
+    approve(&daemon, &decided);
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the decided session is offered", |window, _| {
         shown(window, "show-done")
@@ -621,15 +611,7 @@ fn a_pending_session_stays_open_across_a_visit_to_done(cx: &mut TestAppContext) 
     let daemon = TestDaemon::start();
     let waiting = file(&daemon, annotate_session("Waiting", "/repos/alpha"));
     let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
-    decide(
-        &daemon,
-        &decided,
-        Ruling {
-            verdict: Verdict::Approved,
-            comment: None,
-            annotations: Vec::new(),
-        },
-    );
+    approve(&daemon, &decided);
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the waiting session is listed", |window, _| {
         listed_titles(window) == ["Waiting"] && shown(window, "show-done")
@@ -661,15 +643,7 @@ fn a_pending_session_stays_open_across_a_visit_to_done(cx: &mut TestAppContext) 
 fn done_offers_its_sessions_to_select_while_nothing_is_pending(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
-    decide(
-        &daemon,
-        &decided,
-        Ruling {
-            verdict: Verdict::Approved,
-            comment: None,
-            annotations: Vec::new(),
-        },
-    );
+    approve(&daemon, &decided);
     let window = start_app(daemon.home(), cx);
     wait_until(
         cx,
@@ -709,15 +683,7 @@ fn done_offers_its_sessions_to_select_while_nothing_is_pending(cx: &mut TestAppC
 fn leaving_done_with_nothing_pending_says_nothing_is_left_to_review(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
-    decide(
-        &daemon,
-        &decided,
-        Ruling {
-            verdict: Verdict::Approved,
-            comment: None,
-            annotations: Vec::new(),
-        },
-    );
+    approve(&daemon, &decided);
     let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the decided session is offered", |window, _| {
         shown(window, "show-done")
@@ -741,6 +707,70 @@ fn leaving_done_with_nothing_pending_says_nothing_is_left_to_review(cx: &mut Tes
             listed_titles(window).is_empty()
                 && shown(window, "nothing-to-review")
                 && !labelled(window, "Approved")
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn a_decided_session_opened_by_url_is_listed_under_done(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    file(&daemon, annotate_session("Waiting", "/repos/alpha"));
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    approve(&daemon, &decided);
+    let window = start_app(daemon.home(), cx);
+    wait_until(
+        cx,
+        window,
+        "the pending sessions are listed",
+        |window, _| listed_titles(window) == ["Waiting"] && shown(window, "show-done"),
+    );
+
+    open_url_of(cx, decided);
+
+    wait_until(
+        cx,
+        window,
+        "the decided session is open and listed under done",
+        |window, _| {
+            open_session_title(window).as_deref() == Some("Plan")
+                && labelled(window, "Approved")
+                && listed_titles(window) == ["Plan"]
+                && shown(window, "back-to-pending")
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn a_decided_session_opened_by_url_before_the_queue_arrives_is_listed_under_done(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    file(&daemon, annotate_session("Waiting", "/repos/alpha"));
+    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
+    approve(&daemon, &decided);
+    let window = start_app(daemon.home(), cx);
+    let queue_arrived = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            shown(window, "show-done")
+        })
+        .unwrap();
+    assert!(
+        !queue_arrived,
+        "the queue arrived before the url was opened"
+    );
+
+    open_url_of(cx, decided);
+
+    wait_until(
+        cx,
+        window,
+        "the decided session is open and listed under done",
+        |window, _| {
+            open_session_title(window).as_deref() == Some("Plan")
+                && labelled(window, "Approved")
+                && listed_titles(window) == ["Plan"]
+                && shown(window, "back-to-pending")
         },
     );
 }
