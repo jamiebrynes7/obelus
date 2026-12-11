@@ -429,6 +429,20 @@ fn creating_a_session_notifies_the_reviewer() {
 }
 
 #[test]
+fn deciding_a_session_reaches_the_notifier() {
+    let daemon = TestDaemon::start();
+    let (_pending, decided) = file_pending_and_decided(&daemon);
+
+    let notified: Vec<_> = daemon
+        .notifier()
+        .wait_for_decided(1)
+        .into_iter()
+        .map(|session| session.metadata.id)
+        .collect();
+    assert_eq!(notified, [decided]);
+}
+
+#[test]
 fn a_filed_session_is_pending_until_decided() {
     let daemon = TestDaemon::start();
     let mut connection = connect(&daemon);
@@ -666,6 +680,16 @@ fn subscribers_are_told_when_a_running_daemon_prunes_a_decided_session() {
     let mut client = connect(&daemon);
     client.handshake();
     assert_eq!(listed_sessions(&mut client), [pending]);
+}
+
+#[test]
+fn pruning_a_session_reaches_the_notifier() {
+    let daemon = TestDaemon::start_pruning_every(std::time::Duration::from_millis(20));
+    let (_pending, decided) = file_pending_and_decided(&daemon);
+
+    daemon.clock().set(BEYOND_RETENTION.parse().unwrap());
+
+    assert_eq!(daemon.notifier().wait_for_pruned(1), [decided]);
 }
 
 fn image_declarations(names: &[&str]) -> Vec<AttachmentDeclaration> {

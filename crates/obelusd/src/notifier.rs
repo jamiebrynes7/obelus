@@ -1,16 +1,20 @@
 use std::sync::Arc;
 
-use obelus_protocol::{Event, SessionSummary};
+use obelus_protocol::{Event, SessionId, SessionSummary};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 pub trait Notifier: Send + Sync {
     fn session_created(&self, session: &SessionSummary);
+    fn session_decided(&self, session: &SessionSummary);
+    fn session_pruned(&self, id: &SessionId);
 }
 
 pub struct SilentNotifier;
 
 impl Notifier for SilentNotifier {
     fn session_created(&self, _session: &SessionSummary) {}
+    fn session_decided(&self, _session: &SessionSummary) {}
+    fn session_pruned(&self, _id: &SessionId) {}
 }
 
 impl dyn Notifier {
@@ -21,24 +25,29 @@ impl dyn Notifier {
     async fn notify_until_closed(self: Arc<Self>, mut events: broadcast::Receiver<Event>) {
         loop {
             match events.recv().await {
-                Ok(Event::Created { session }) => Arc::clone(&self).notify_created(session).await,
-                Ok(Event::Decided { .. } | Event::Pruned { .. }) => {}
+                Ok(event) => Arc::clone(&self).notify_off_runtime(event).await,
                 Err(RecvError::Lagged(missed)) => {
-                    tracing::warn!(
-                        missed,
-                        "notifier fell behind, skipping created notifications"
-                    );
+                    tracing::warn!(missed, "notifier fell behind, skipping notifications");
                 }
                 Err(RecvError::Closed) => return,
             }
         }
     }
 
-    async fn notify_created(self: Arc<Self>, session: SessionSummary) {
-        let id = session.metadata.id.clone();
-        let notified = tokio::task::spawn_blocking(move || self.session_created(&session)).await;
+    async fn notify_off_runtime(self: Arc<Self>, event: Event) {
+        let (id, kind) = match &event {
+            Event::Created { session } => (session.metadata.id.clone(), "a created session"),
+            Event::Decided { session } => (session.metadata.id.clone(), "a decided session"),
+            Event::Pruned { id } => (id.clone(), "a pruned session"),
+        };
+        let notified = tokio::task::spawn_blocking(move || match &event {
+            Event::Created { session } => self.session_created(session),
+            Event::Decided { session } => self.session_decided(session),
+            Event::Pruned { id } => self.session_pruned(id),
+        })
+        .await;
         if let Err(error) = notified {
-            tracing::error!(session = %id, %error, "notifier failed on a created session");
+            tracing::error!(session = %id, %error, "notifier failed on {kind}");
         }
     }
 }
@@ -54,7 +63,7 @@ mod tests {
 
     use obelus_protocol::Home;
     use obelus_protocol::SessionMetadata;
-    use obelus_protocol::test_support::annotate_session;
+    use obelus_protocol::test_support::{annotate_decision, annotate_session};
     use tempfile::TempDir;
     use tokio::runtime::Runtime;
 
@@ -128,6 +137,10 @@ mod tests {
             let stored = queue.get(&session.metadata.id).unwrap().summary;
             self.read_back.lock().unwrap().send(stored).unwrap();
         }
+
+        fn session_decided(&self, _session: &SessionSummary) {}
+
+        fn session_pruned(&self, _id: &SessionId) {}
     }
 
     #[test]
@@ -161,6 +174,10 @@ mod tests {
         fn session_created(&self, _session: &SessionSummary) {
             let _released_or_abandoned = self.gate.lock().unwrap().recv();
         }
+
+        fn session_decided(&self, _session: &SessionSummary) {}
+
+        fn session_pruned(&self, _id: &SessionId) {}
     }
 
     #[test]
@@ -193,6 +210,10 @@ mod tests {
             assert!(called_before, "notifier failed on its first session");
             self.notified.lock().unwrap().send(session.clone()).unwrap();
         }
+
+        fn session_decided(&self, _session: &SessionSummary) {}
+
+        fn session_pruned(&self, _id: &SessionId) {}
     }
 
     #[test]
@@ -219,5 +240,53 @@ mod tests {
                 decision: None,
             }
         );
+    }
+
+    struct PanicsOnDecidedAndPrunedNotifier {
+        created: Mutex<Sender<SessionId>>,
+    }
+
+    impl Notifier for PanicsOnDecidedAndPrunedNotifier {
+        fn session_created(&self, session: &SessionSummary) {
+            self.created
+                .lock()
+                .unwrap()
+                .send(session.metadata.id.clone())
+                .unwrap();
+        }
+
+        fn session_decided(&self, session: &SessionSummary) {
+            panic!("notifier failed on deciding {}", session.metadata.id);
+        }
+
+        fn session_pruned(&self, id: &SessionId) {
+            panic!("notifier failed on pruning {id}");
+        }
+    }
+
+    #[test]
+    fn a_notifier_panicking_on_decided_and_pruned_sessions_does_not_stop_later_notifications() {
+        let (created, notifications) = mpsc::channel();
+        let notified = queue_notifying(Arc::new(PanicsOnDecidedAndPrunedNotifier {
+            created: Mutex::new(created),
+        }));
+        let queue = &notified.queue;
+        let decided = create_without_hanging(queue, "First");
+        assert_eq!(notifications.recv_timeout(PATIENCE).unwrap(), decided.id);
+
+        queue
+            .decide(
+                &decided.id,
+                annotate_decision("2026-12-11T10:00:00Z").ruling,
+            )
+            .expect("decide stores the decision");
+        queue.prune_decided_longer_ago_than(Duration::ZERO);
+        assert!(
+            queue.get(&decided.id).is_err(),
+            "the decided session was pruned"
+        );
+        let later = create_without_hanging(queue, "Second");
+
+        assert_eq!(notifications.recv_timeout(PATIENCE).unwrap(), later.id);
     }
 }
