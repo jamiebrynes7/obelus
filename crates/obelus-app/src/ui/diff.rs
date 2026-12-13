@@ -286,12 +286,7 @@ impl ReviewDiff {
             .files()
             .iter()
             .find(|file| file.path() == lines.path())?;
-        LineAnchor::of(lines, file).filter(|anchor| self.carries_every_line_of(anchor, cx))
-    }
-
-    fn carries_every_line_of(&self, anchor: &LineAnchor, cx: &App) -> bool {
-        let diff = self.state.read(cx);
-        anchor.every_line().all(|line| diff.has_line(&line))
+        LineAnchor::of(lines, file, |line| diff.has_line(line))
     }
 
     fn select_lines(&self, lines: DiffLineRange, cx: &mut App) {
@@ -436,14 +431,12 @@ fn annotated_diff(
 }
 
 fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyElement {
-    let files = review.state.read(cx).files();
+    let state = review.state.read(cx);
     let mut placed = Vec::new();
     let mut unplaced = Vec::new();
     for (index, annotation) in decision.ruling.annotations.iter().enumerate() {
         let id = ElementId::from(("recorded-annotation", index));
-        match LineAnchor::of_recorded(annotation, files)
-            .filter(|anchor| review.carries_every_line_of(anchor, cx))
-        {
+        match LineAnchor::of_recorded(annotation, state.files(), |line| state.has_line(line)) {
             Some(anchor) => placed.push((id, anchor, annotation.comment.clone())),
             None => unplaced.push(recorded_annotation(
                 id,
