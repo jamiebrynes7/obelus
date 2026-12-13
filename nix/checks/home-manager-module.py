@@ -3,7 +3,7 @@ import os
 import plistlib
 import sys
 
-generation, package, daemon_path, home_directory = sys.argv[1:5]
+generation, package, daemon_path, app_path, home_directory = sys.argv[1:6]
 home_path = os.path.join(generation, "home-path")
 
 cli = os.path.join(home_path, "bin", "obelus")
@@ -46,6 +46,24 @@ assert create_home != -1, "activation does not create the obelus home readable o
 assert (
     link_generation != -1 and create_home < link_generation
 ), "activation links the generation before it creates the obelus home"
+
+lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+installed_app = os.path.join(package, app_path)
+sweep_start = activation.find(f"for bundle in /nix/store/*/{app_path}; do")
+sweep_guard = activation.find(
+    f'if [ -d "$bundle" ] && [ ! -L "$bundle" ] && [ "$bundle" != {installed_app} ]; then'
+)
+tolerated_unregister = activation.find(
+    f'run {lsregister} -u "$bundle" || warnEcho "obelus: failed to unregister superseded $bundle"'
+)
+register_installed = activation.find(f"run {lsregister} -f {installed_app}\n")
+assert sweep_start != -1, "activation does not look for superseded Obelus.app bundles in the store"
+assert (
+    sweep_start < sweep_guard < tolerated_unregister
+), "activation does not unregister only the existing, non-symlinked store Obelus.app bundles other than the installed one, warning on failure"
+assert (
+    register_installed > tolerated_unregister
+), "activation does not register the installed Obelus.app, failing the switch if it cannot, after unregistering superseded ones"
 
 config_path = os.path.join(
     generation, "home-files", "Library", "Application Support", "obelus", "config.json"

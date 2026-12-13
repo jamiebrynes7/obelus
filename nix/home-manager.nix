@@ -11,6 +11,8 @@ let
   obelusHome = "Library/Application Support/obelus";
   settingsFormat = pkgs.formats.json { };
   daemonLog = "${logDirectory}/obelusd.log";
+  lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+  installedApp = "${cfg.package}/${cfg.package.appPath}";
 in
 {
   options.programs.obelus = {
@@ -19,7 +21,7 @@ in
       type = lib.types.package;
       default = obelusPackages.${pkgs.stdenv.hostPlatform.system}.default;
       defaultText = lib.literalExpression "obelus.packages.\${system}.default";
-      description = "The obelus package providing the CLI and Obelus.app; must expose `daemonPath`.";
+      description = "The obelus package providing the CLI and Obelus.app; must expose `appPath` and `daemonPath`.";
     };
     settings = lib.mkOption {
       type = lib.types.submodule {
@@ -52,6 +54,15 @@ in
         ''
           run mkdir -p -m 700 ${lib.escapeShellArg "${config.home.homeDirectory}/${obelusHome}"}
         '';
+
+    home.activation.registerObelusApp = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      for bundle in /nix/store/*/${lib.escapeShellArg cfg.package.appPath}; do
+        if [ -d "$bundle" ] && [ ! -L "$bundle" ] && [ "$bundle" != ${lib.escapeShellArg installedApp} ]; then
+          run ${lsregister} -u "$bundle" || warnEcho "obelus: failed to unregister superseded $bundle"
+        fi
+      done
+      run ${lsregister} -f ${lib.escapeShellArg installedApp}
+    '';
 
     home.file."${obelusHome}/config.json".source =
       settingsFormat.generate "obelus-config.json" cfg.settings;

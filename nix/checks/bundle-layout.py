@@ -69,9 +69,13 @@ def verified_identifier(binary, directory, path):
     return binary[identifier_start : binary.index(b"\0", identifier_start)].decode()
 
 
-package, bundle_identifier, daemon_path = sys.argv[1], sys.argv[2], sys.argv[3]
+package, bundle_identifier, daemon_path, app_path = sys.argv[1:5]
+assert (
+    app_path == "Applications/Obelus.app"
+), f"the home-manager module finds superseded builds to unregister by appPath, so it cannot move: {app_path}"
 daemon = os.path.join(package, daemon_path)
 contents = os.path.dirname(os.path.dirname(daemon))
+assert contents == os.path.join(package, app_path, "Contents"), f"obelusd is not in the bundle at appPath: {daemon}"
 
 with open(os.path.join(contents, "Info.plist"), "rb") as handle:
     info = plistlib.load(handle)
