@@ -66,6 +66,7 @@ craneLib.buildPackage (
     '';
     passthru = {
       inherit bundleIdentifier;
+      appPath = appBundle;
       daemonPath = "${appBundle}/${daemonInBundle}";
     };
     meta.mainProgram = "obelus";

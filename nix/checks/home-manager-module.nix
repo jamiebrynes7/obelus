@@ -24,6 +24,7 @@ pkgs.runCommandLocal "home-manager-module-check" { nativeBuildInputs = [ pkgs.py
     ${homeConfiguration.activationPackage} \
     ${obelus} \
     ${obelus.daemonPath} \
+    ${obelus.appPath} \
     ${homeConfiguration.config.home.homeDirectory}
   touch $out
 ''
