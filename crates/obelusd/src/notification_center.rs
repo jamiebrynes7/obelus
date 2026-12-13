@@ -131,16 +131,7 @@ impl Notifier for NotificationCenter {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let banner = Banner::for_session(session, self.user_home.as_deref());
         let posted = post(&center, &banner);
-        let authorization = describe_authorization(&center);
-        match posted {
-            Ok(()) => tracing::info!(session = %id, %authorization, "posted a notification"),
-            Err(error) => tracing::warn!(
-                session = %id,
-                %error,
-                %authorization,
-                "failed to post a notification"
-            ),
-        }
+        log_post_outcome(id, posted, &describe_authorization(&center));
     }
 
     fn session_decided(&self, session: &SessionSummary) {
@@ -149,6 +140,18 @@ impl Notifier for NotificationCenter {
 
     fn session_pruned(&self, id: &SessionId) {
         withdraw_delivered(id);
+    }
+}
+
+fn log_post_outcome(id: &SessionId, posted: Result<(), PostError>, authorization: &str) {
+    match posted {
+        Ok(()) => tracing::info!(session = %id, %authorization, "posted a notification"),
+        Err(error) => tracing::warn!(
+            session = %id,
+            %error,
+            %authorization,
+            "failed to post a notification"
+        ),
     }
 }
 
@@ -307,6 +310,7 @@ mod tests {
     use obelus_protocol::test_support::{annotate_filing, summary};
 
     use super::*;
+    use crate::test_support::logged_by;
 
     #[derive(Default)]
     struct RecordingOpener {
@@ -437,6 +441,31 @@ mod tests {
                 "ephemeral",
                 "unknown-9"
             ]
+        );
+    }
+
+    #[test]
+    fn a_post_is_logged_in_the_shape_the_notification_smoke_script_waits_for() {
+        let id = SessionId::try_from("ob-abc123".to_owned()).unwrap();
+        let authorized = AuthorizationStatus(UNAuthorizationStatus::Authorized).to_string();
+
+        let log = logged_by(|| log_post_outcome(&id, Ok(()), &authorized));
+
+        assert!(
+            log.contains("posted a notification session=ob-abc123 authorization=authorized"),
+            "{log}"
+        );
+    }
+
+    #[test]
+    fn a_failed_post_is_logged_in_the_shape_the_notification_smoke_script_waits_for() {
+        let id = SessionId::try_from("ob-abc123".to_owned()).unwrap();
+
+        let log = logged_by(|| log_post_outcome(&id, Err(PostError::NotAllowed), "denied"));
+
+        assert!(
+            log.contains("failed to post a notification session=ob-abc123 "),
+            "{log}"
         );
     }
 }
