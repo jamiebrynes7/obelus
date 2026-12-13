@@ -21,7 +21,11 @@ pub struct LineAnchor {
 }
 
 impl LineAnchor {
-    pub fn of(range: &DiffLineRange, file: &DiffFile) -> Option<Self> {
+    pub fn of(
+        range: &DiffLineRange,
+        file: &DiffFile,
+        has_line: impl Fn(&DiffLinePosition) -> bool,
+    ) -> Option<Self> {
         let lines = if range.side() == range.end_side() {
             let span = range.start().min(range.end())..=range.start().max(range.end());
             let lines = side_lines(file, range.side(), span)?;
@@ -37,24 +41,35 @@ impl LineAnchor {
                 new: lines_spanned_on(DiffSide::Modified)?,
             }
         };
-        Self::on(file, lines, String::new())
+        Self::on(file, lines, String::new(), has_line)
     }
 
-    pub fn of_recorded(annotation: &Annotation, files: &[DiffFile]) -> Option<Self> {
+    pub fn of_recorded(
+        annotation: &Annotation,
+        files: &[DiffFile],
+        has_line: impl Fn(&DiffLinePosition) -> bool,
+    ) -> Option<Self> {
         let Anchor::Diff(lines) = &annotation.anchor else {
             return None;
         };
         let file = files.iter().find(|file| names(file, lines))?;
-        Self::on(file, lines.clone(), annotation.quote.clone())
+        Self::on(file, lines.clone(), annotation.quote.clone(), has_line)
     }
 
-    fn on(file: &DiffFile, lines: DiffLines, quote: String) -> Option<Self> {
-        Some(Self {
+    fn on(
+        file: &DiffFile,
+        lines: DiffLines,
+        quote: String,
+        has_line: impl Fn(&DiffLinePosition) -> bool,
+    ) -> Option<Self> {
+        let anchor = Self {
             shown_as: file.path().clone(),
             last_line: last_line_of(&lines, file)?,
             lines,
             quote,
-        })
+        };
+        let carried = anchor.every_line().all(|line| has_line(&line));
+        carried.then_some(anchor)
     }
 
     pub fn quoting(self, quoted_lines: &str) -> Self {
@@ -563,11 +578,15 @@ mod tests {
             .with_end_side(to.side())
     }
 
+    fn refuses_no_line(_: &DiffLinePosition) -> bool {
+        true
+    }
+
     #[test]
     fn a_range_on_the_new_side_anchors_the_new_path_its_lines_and_quote() {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 6, 4);
 
-        let anchor = LineAnchor::of(&range, &renamed_file())
+        let anchor = LineAnchor::of(&range, &renamed_file(), refuses_no_line)
             .unwrap()
             .quoting("D\ne\nf\n");
 
@@ -590,7 +609,7 @@ mod tests {
     fn a_range_on_the_old_side_of_a_renamed_file_anchors_the_old_path() {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4);
 
-        let anchor = LineAnchor::of(&range, &renamed_file())
+        let anchor = LineAnchor::of(&range, &renamed_file(), refuses_no_line)
             .unwrap()
             .quoting("d\r\n");
 
@@ -613,7 +632,7 @@ mod tests {
     fn only_the_final_line_ending_is_left_out_of_the_quote() {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 1, 2);
 
-        let anchor = LineAnchor::of(&range, &renamed_file())
+        let anchor = LineAnchor::of(&range, &renamed_file(), refuses_no_line)
             .unwrap()
             .quoting("a\n\n");
 
@@ -622,7 +641,12 @@ mod tests {
 
     #[test]
     fn a_range_from_removed_to_added_lines_anchors_both_sides() {
-        let anchor = LineAnchor::of(&across(old_line(4), new_line(7)), &socket_file()).unwrap();
+        let anchor = LineAnchor::of(
+            &across(old_line(4), new_line(7)),
+            &socket_file(),
+            refuses_no_line,
+        )
+        .unwrap();
 
         assert_eq!(
             anchor.annotated(String::new()).anchor,
@@ -640,9 +664,17 @@ mod tests {
 
     #[test]
     fn a_range_dragged_up_across_sides_anchors_the_same_lines_in_patch_order() {
-        let downward = LineAnchor::of(&across(old_line(4), new_line(7)), &socket_file());
+        let downward = LineAnchor::of(
+            &across(old_line(4), new_line(7)),
+            &socket_file(),
+            refuses_no_line,
+        );
 
-        let upward = LineAnchor::of(&across(new_line(7), old_line(4)), &socket_file());
+        let upward = LineAnchor::of(
+            &across(new_line(7), old_line(4)),
+            &socket_file(),
+            refuses_no_line,
+        );
 
         assert_eq!(upward, downward);
         assert_eq!(upward.unwrap().last_line(), &new_line(7));
@@ -650,7 +682,12 @@ mod tests {
 
     #[test]
     fn a_context_line_in_a_range_across_sides_counts_on_the_new_side() {
-        let anchor = LineAnchor::of(&across(new_line(3), old_line(5)), &socket_file()).unwrap();
+        let anchor = LineAnchor::of(
+            &across(new_line(3), old_line(5)),
+            &socket_file(),
+            refuses_no_line,
+        )
+        .unwrap();
 
         assert_eq!(
             anchor.annotated(String::new()).anchor,
@@ -667,7 +704,7 @@ mod tests {
         let range = DiffLineRange::new("src/new.rs", DiffSide::Original, 4, 4)
             .with_end_side(DiffSide::Modified);
 
-        let anchor = LineAnchor::of(&range, &renamed_file()).unwrap();
+        let anchor = LineAnchor::of(&range, &renamed_file(), refuses_no_line).unwrap();
 
         assert_eq!(
             anchor.location(),
@@ -678,14 +715,23 @@ mod tests {
     #[test]
     fn a_range_across_sides_ending_on_a_line_the_patch_lacks_anchors_nothing() {
         assert_eq!(
-            LineAnchor::of(&across(old_line(4), new_line(30)), &socket_file()),
+            LineAnchor::of(
+                &across(old_line(4), new_line(30)),
+                &socket_file(),
+                refuses_no_line
+            ),
             None
         );
     }
 
     #[test]
     fn every_line_of_an_anchor_across_sides_covers_both_ranges() {
-        let anchor = LineAnchor::of(&across(old_line(5), new_line(5)), &socket_file()).unwrap();
+        let anchor = LineAnchor::of(
+            &across(old_line(5), new_line(5)),
+            &socket_file(),
+            refuses_no_line,
+        )
+        .unwrap();
 
         assert_eq!(
             anchor.every_line().collect::<Vec<_>>(),
@@ -698,7 +744,8 @@ mod tests {
         let patch = "diff --git a/src/socket.rs b/src/socket.rs\n--- a/src/socket.rs\n+++ b/src/socket.rs\n@@ -1,3 +1,2 @@\n-a\n b\n-c\n+C\n";
         let file = DiffFile::parse(patch).unwrap().remove(0);
 
-        let anchor = LineAnchor::of(&across(old_line(1), new_line(2)), &file).unwrap();
+        let anchor =
+            LineAnchor::of(&across(old_line(1), new_line(2)), &file, refuses_no_line).unwrap();
 
         assert_eq!(
             anchor.location(),
@@ -736,11 +783,16 @@ mod tests {
             (across(old_line(4), new_line(7)), &files[1]),
             (across(new_line(3), old_line(5)), &files[1]),
         ] {
-            let anchor = LineAnchor::of(&range, file).unwrap().quoting("q");
+            let anchor = LineAnchor::of(&range, file, refuses_no_line)
+                .unwrap()
+                .quoting("q");
 
             let recorded = anchor.annotated("why".to_owned());
 
-            assert_eq!(LineAnchor::of_recorded(&recorded, &files), Some(anchor));
+            assert_eq!(
+                LineAnchor::of_recorded(&recorded, &files, refuses_no_line),
+                Some(anchor)
+            );
         }
     }
 
@@ -753,7 +805,33 @@ mod tests {
         };
 
         assert_eq!(
-            LineAnchor::of_recorded(&annotation, &[renamed_file()]),
+            LineAnchor::of_recorded(&annotation, &[renamed_file()], refuses_no_line),
+            None
+        );
+    }
+
+    #[test]
+    fn a_range_with_a_line_the_diff_does_not_carry_anchors_nothing() {
+        let range = DiffLineRange::new("src/new.rs", DiffSide::Modified, 4, 6);
+        let uncarried = DiffLinePosition::new("src/new.rs", DiffSide::Modified, 5);
+
+        assert_eq!(
+            LineAnchor::of(&range, &renamed_file(), |line| *line != uncarried),
+            None
+        );
+    }
+
+    #[test]
+    fn a_recorded_annotation_on_a_line_the_diff_does_not_carry_anchors_nothing() {
+        let annotation = Annotation {
+            anchor: Anchor::Diff(DiffLines::New(file_lines("src/new.rs", 4, 6))),
+            quote: "D\ne\nf".to_owned(),
+            comment: "outside every hunk".to_owned(),
+        };
+        let uncarried = DiffLinePosition::new("src/new.rs", DiffSide::Modified, 5);
+
+        assert_eq!(
+            LineAnchor::of_recorded(&annotation, &[renamed_file()], |line| *line != uncarried),
             None
         );
     }
@@ -767,7 +845,7 @@ mod tests {
         };
 
         assert_eq!(
-            LineAnchor::of_recorded(&annotation, &[renamed_file()]),
+            LineAnchor::of_recorded(&annotation, &[renamed_file()], refuses_no_line),
             None
         );
     }
