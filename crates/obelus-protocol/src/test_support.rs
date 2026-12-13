@@ -1,10 +1,12 @@
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 
 use crate::{
-    Anchor, Annotation, Decision, DiffLines, DiffStat, FileLines, Filing, LineRange, NewSession,
-    Ruling, SessionId, SessionMetadata, SessionSummary, Subject, Title, Verdict,
+    Anchor, Annotation, AttachmentDetails, Decision, DiffLines, DiffStat, FileLines, Filing,
+    LineRange, NewSession, Ruling, SessionId, SessionMetadata, SessionSummary, Subject, Title,
+    Verdict,
 };
 
 pub const MARKDOWN_SNAPSHOT: &str = "# Doc\n";
@@ -131,6 +133,14 @@ pub fn lines(first: u32, last: u32) -> LineRange {
 
 fn timestamp(timestamp: &str) -> Timestamp {
     timestamp.parse().expect("fixture timestamp is a timestamp")
+}
+
+pub fn image_details(width: u32, height: u32) -> AttachmentDetails {
+    let dimension = |pixels| NonZeroU32::new(pixels).expect("fixture image has area");
+    AttachmentDetails::Image {
+        width: dimension(width),
+        height: dimension(height),
+    }
 }
 
 pub fn png_header(width: u32, height: u32) -> Vec<u8> {

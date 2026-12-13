@@ -1,10 +1,10 @@
 use std::fs;
 use std::process::Command;
 
-use obelus_protocol::test_support::{gif_header, png_header};
+use obelus_protocol::test_support::{gif_header, image_details, png_header};
 use obelus_protocol::{
-    Attachment, AttachmentDetails, AttachmentKind, DaemonHello, Home, MAX_REQUEST_BYTES,
-    PROTOCOL_VERSION, SessionId, Subject, VersionMismatch,
+    Attachment, AttachmentKind, DaemonHello, Home, MAX_REQUEST_BYTES, PROTOCOL_VERSION, SessionId,
+    Subject, VersionMismatch,
 };
 
 use crate::support::{
@@ -288,7 +288,7 @@ fn filing_with_no_obelus_home_to_find_the_daemon_is_a_usage_error() {
 fn image(name: &str, width: u32, height: u32) -> Attachment {
     Attachment {
         name: name.to_owned(),
-        details: AttachmentDetails::Image { width, height },
+        details: image_details(width, height),
     }
 }
 
@@ -369,13 +369,14 @@ fn unusable_local_images_exit_1_listing_every_one_and_file_nothing() {
         r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#,
     )
     .unwrap();
+    fs::write(workdir.path().join("flat.png"), png_header(0, 480)).unwrap();
     fs::create_dir(workdir.path().join("folder.png")).unwrap();
     let mut huge = png_header(1, 1);
     huge.resize(MAX_REQUEST_BYTES / 4 * 3 + 1, 0);
     fs::write(workdir.path().join("huge.png"), huge).unwrap();
     fs::write(
         workdir.path().join("doc.md"),
-        "![ok](good.png) ![gone](missing.png) ![svg](vector.svg) ![dir](folder.png) ![big](huge.png) ![empty]() ![query only](?raw=true)\n",
+        "![ok](good.png) ![gone](missing.png) ![svg](vector.svg) ![flat](flat.png) ![dir](folder.png) ![big](huge.png) ![empty]() ![query only](?raw=true)\n",
     )
     .unwrap();
 
@@ -388,12 +389,13 @@ fn unusable_local_images_exit_1_listing_every_one_and_file_nothing() {
     assert_eq!(output.status.code(), Some(1));
     let message = stderr(&output);
     assert!(
-        message.contains("cannot file doc.md: 6 of its local images cannot be attached"),
+        message.contains("cannot file doc.md: 7 of its local images cannot be attached"),
         "{message}"
     );
     for expected in [
         "missing.png: missing",
         "vector.svg: unsupported format",
+        "flat.png: image without area: 0x480 pixels",
         "folder.png: unreadable",
         "huge.png: too large",
         "\"\": empty image path",

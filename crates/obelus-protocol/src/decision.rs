@@ -361,7 +361,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{annotate_decision, file_lines, review_decision};
+    use crate::test_support::{annotate_decision, file_lines, image_details, review_decision};
 
     fn no_attachments(_: &str) -> Option<AttachmentDetails> {
         None
@@ -433,12 +433,7 @@ mod tests {
         let annotate = Subject::Annotate {
             path: PathBuf::from("/repo/doc.md"),
         };
-        let attached = |name: &str| {
-            (name == "shots/queue.png").then_some(AttachmentDetails::Image {
-                width: 640,
-                height: 480,
-            })
-        };
+        let attached = |name: &str| (name == "shots/queue.png").then_some(image_details(640, 480));
 
         assert_eq!(
             region_anchor("shots/queue.png", [600, 0, 40, 480]).fit(&annotate, attached),

@@ -56,7 +56,8 @@ of attached content can be added later.
   attachments with the same bytes, and a region comment on one is not shown on the others.
 - obelusd reads each image attachment's format and pixel dimensions from its header with the
   **`imagesize`** crate (a new dependency). It refuses an attachment that is not PNG, JPEG, GIF
-  or WebP. The CLI uses the same crate to refuse a bad reference before filing.
+  or WebP, or whose width or height is 0: an attached image always has area, so no consumer
+  re-checks it. The CLI uses the same crate to refuse a bad reference before filing.
 - There is no total size cap per session. Each `attach` is one request line, so it sits under
   the existing 16 MiB `MAX_REQUEST_BYTES`: about 12 MiB of image once base64-encoded. The CLI
   checks this before sending and reports an oversized image as a bad reference.
@@ -94,6 +95,12 @@ Added to the session directory, leaving `session.json` and its format unchanged:
 <root>/sessions/<id>/attachments.json      # manifest: name → {kind, file, width, height}
 <root>/sessions/<id>/attachments/<n>       # bytes, named by index
 ```
+
+An image's `width` and `height` are at least 1, in the manifest and on the wire alike. The rule
+arrived after format version 1 and protocol version 5 without bumping either: a manifest holding
+a 0 dimension is unreadable, and its session is logged and skipped like any other unreadable
+manifest. Only a zero-area image filed before the rule can produce one, which is rare enough not
+to warrant a format migration.
 
 A session directory without `attachments.json` (every session filed before this) loads with no
 attachments. A session whose manifest cannot be parsed, or names a file that is missing, is

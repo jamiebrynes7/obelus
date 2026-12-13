@@ -119,13 +119,13 @@ impl ShownDoc {
             return None;
         };
         let details = *self.annotated.attachments.get(&*image.name)?;
-        Lightbox::of(
+        Some(Lightbox::of(
             block,
             image.clone(),
             in_doc_order,
             Arc::clone(drawn),
             details,
-        )
+        ))
     }
 
     pub fn step_lightbox(&mut self, direction: StepDirection) -> bool {

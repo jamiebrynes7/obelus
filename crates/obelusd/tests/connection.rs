@@ -3,13 +3,13 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
 use obelus_protocol::test_support::{
-    annotate_decision, annotate_session, gif_header, png_header, review_decision, review_session,
-    session_id,
+    annotate_decision, annotate_session, gif_header, image_details, png_header, review_decision,
+    review_session, session_id,
 };
 use obelus_protocol::{
-    Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind,
-    DaemonHello, ErrorCode, Event, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request,
-    Response, Ruling, SessionId, Verdict, VersionMismatch,
+    Attachment, AttachmentData, AttachmentDeclaration, AttachmentKind, DaemonHello, ErrorCode,
+    Event, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, Response, Ruling,
+    SessionId, Verdict, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
@@ -788,17 +788,11 @@ fn create_attach_commit_publishes_the_session_with_its_attachments() {
         [
             Attachment {
                 name: "b.gif".to_owned(),
-                details: AttachmentDetails::Image {
-                    width: 3,
-                    height: 2
-                },
+                details: image_details(3, 2),
             },
             Attachment {
                 name: "shots/queue.png".to_owned(),
-                details: AttachmentDetails::Image {
-                    width: 640,
-                    height: 480
-                },
+                details: image_details(640, 480),
             },
         ]
     );
@@ -975,6 +969,24 @@ fn an_attachment_whose_bytes_are_not_a_usable_image_is_unusable_content() {
     assert_eq!(
         filer.attach(&staged, "b.svg", png_header(1, 1)),
         Response::Attached
+    );
+}
+
+#[test]
+fn an_attachment_whose_image_has_no_area_is_unusable_content() {
+    let daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let staged = filer.stage(&["b.png"]);
+
+    let (code, message) = expect_error(filer.attach(&staged, "b.png", png_header(0, 480)));
+
+    assert_eq!(code, ErrorCode::UnusableContent, "{message}");
+    assert!(
+        message.contains(
+            "attachment \"b.png\" is not a usable image: image without area: 0x480 pixels"
+        ),
+        "{message}"
     );
 }
 

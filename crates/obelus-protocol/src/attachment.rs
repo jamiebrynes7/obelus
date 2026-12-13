@@ -1,4 +1,5 @@
 use std::fmt;
+use std::num::NonZeroU32;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -29,7 +30,10 @@ pub struct AttachmentDeclaration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AttachmentDetails {
-    Image { width: u32, height: u32 },
+    Image {
+        width: NonZeroU32,
+        height: NonZeroU32,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +42,8 @@ pub enum UnusableAttachment {
     UnsupportedFormat,
     #[error("corrupt image: {0}")]
     Corrupt(String),
+    #[error("image without area: {width}x{height} pixels")]
+    WithoutArea { width: u32, height: u32 },
 }
 
 impl AttachmentDetails {
@@ -83,10 +89,11 @@ fn inspect_image(bytes: &[u8]) -> Result<AttachmentDetails, UnusableAttachment> 
             UnusableAttachment::Corrupt(format!("a dimension of {pixels} pixels is too large"))
         })
     };
-    Ok(AttachmentDetails::Image {
-        width: dimension(size.width)?,
-        height: dimension(size.height)?,
-    })
+    let (width, height) = (dimension(size.width)?, dimension(size.height)?);
+    let (Some(width), Some(height)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else {
+        return Err(UnusableAttachment::WithoutArea { width, height });
+    };
+    Ok(AttachmentDetails::Image { width, height })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,7 +160,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::test_support::{gif_header, jpeg_header, png_header, webp_header};
+    use crate::test_support::{gif_header, image_details, jpeg_header, png_header, webp_header};
 
     #[test]
     fn an_attachment_kind_reads_as_its_wire_name() {
@@ -182,10 +189,7 @@ mod tests {
     fn an_attachment_lists_its_name_kind_and_dimensions() {
         let attachment = Attachment {
             name: "shots/queue.png".to_owned(),
-            details: AttachmentDetails::Image {
-                width: 640,
-                height: 480,
-            },
+            details: image_details(640, 480),
         };
 
         let json = serde_json::to_value(&attachment).unwrap();
@@ -241,10 +245,7 @@ mod tests {
         ] {
             assert_eq!(
                 AttachmentDetails::inspect(AttachmentKind::Image, &header),
-                Ok(AttachmentDetails::Image {
-                    width: 640,
-                    height: 480
-                }),
+                Ok(image_details(640, 480)),
                 "{format}"
             );
         }
@@ -276,6 +277,35 @@ mod tests {
                 AttachmentDetails::inspect(AttachmentKind::Image, bytes),
                 Err(UnusableAttachment::UnsupportedFormat),
                 "{bytes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_image_without_area_is_unusable() {
+        for (header, width, height) in [
+            (png_header(0, 480), 0, 480),
+            (png_header(640, 0), 640, 0),
+            (jpeg_header(0, 480), 0, 480),
+            (gif_header(640, 0), 640, 0),
+        ] {
+            assert_eq!(
+                AttachmentDetails::inspect(AttachmentKind::Image, &header),
+                Err(UnusableAttachment::WithoutArea { width, height }),
+                "{width}x{height}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_attachment_without_area_is_rejected_on_the_wire() {
+        for (width, height) in [(0, 480), (640, 0)] {
+            assert!(
+                serde_json::from_value::<Attachment>(
+                    json!({"name": "a.png", "kind": "image", "width": width, "height": height})
+                )
+                .is_err(),
+                "{width}x{height}"
             );
         }
     }

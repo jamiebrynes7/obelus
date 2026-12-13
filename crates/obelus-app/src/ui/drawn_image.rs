@@ -96,9 +96,9 @@ fn drawn_image(
         .test_support()
         .aria_label(alt.clone())
         .flex_none()
-        .w(natural_width(width, scale_factor))
+        .w(natural_width(width.get(), scale_factor))
         .max_w_full()
-        .aspect_ratio(width as f32 / height.max(1) as f32)
+        .aspect_ratio(width.get() as f32 / height.get() as f32)
         .rounded_sm()
         .overflow_hidden();
     match drawn.load {
