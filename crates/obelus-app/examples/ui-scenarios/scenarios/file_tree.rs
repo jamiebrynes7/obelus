@@ -1,6 +1,5 @@
 use std::time::Duration;
 
-use anyhow::Context;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, MouseButton, Role, Window};
 use obelus_app::test_support::listed_titles;
@@ -11,6 +10,9 @@ use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
 const ACROSS_FOLDERS_PATCH: &str = include_str!("../../../tests/fixtures/across-folders.patch");
+const ACROSS_FOLDERS_FIRST_FILE: &str = "crates/cli/src/connect.rs";
+const ACROSS_FOLDERS_LEADING_FILES_REVIEWED: [&str; 2] =
+    [ACROSS_FOLDERS_FIRST_FILE, "crates/daemon/src/main.rs"];
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
 const PAST_TICK_ANIMATION: Duration = Duration::from_secs(1);
 const MIGRATION_ROW: &str = "rename_session_snapshot_columns_to_patch.rs, modified";
@@ -69,10 +71,20 @@ pub const SCENARIOS: &[Scenario] = &[
 ];
 
 fn review_file_tree(harness: &mut Harness) -> anyhow::Result<()> {
-    review_files(harness, ACROSS_FOLDERS_PATCH.to_owned(), 9)
+    review_files(
+        harness,
+        ACROSS_FOLDERS_PATCH.to_owned(),
+        ACROSS_FOLDERS_FIRST_FILE,
+        9,
+    )
 }
 
-fn review_files(harness: &mut Harness, patch: String, tree_items: usize) -> anyhow::Result<()> {
+fn review_files(
+    harness: &mut Harness,
+    patch: String,
+    first_file: &str,
+    tree_items: usize,
+) -> anyhow::Result<()> {
     let id = harness.file(NewSession {
         filing: review_filing("Report a socket obelusd cannot bind", "/repos/obelus"),
         snapshot: patch,
@@ -85,10 +97,9 @@ fn review_files(harness: &mut Harness, patch: String, tree_items: usize) -> anyh
     harness.update_window(|window, cx| {
         window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
     })?;
+    let collapse_label = format!("Collapse {first_file}");
     harness.wait_until("the diff and its file tree are shown", |window, _| {
-        window
-            .try_find_by_label("Collapse crates/daemon/src/socket.rs")
-            .is_some()
+        window.try_find_by_label(&collapse_label).is_some()
             && window.find_all_by_role(Role::TreeItem).len() == tree_items
     })
 }
@@ -102,7 +113,7 @@ fn added_file(path: &str, lines: usize) -> String {
 
 fn review_file_tree_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
     review_file_tree(harness)?;
-    for path in ["crates/cli/src/connect.rs", "crates/daemon/src/main.rs"] {
+    for path in ACROSS_FOLDERS_LEADING_FILES_REVIEWED {
         harness.update_window(|window, cx| {
             let tickbox = window
                 .find_by_label(&format!("Reviewed {path}"))
@@ -125,9 +136,10 @@ fn review_file_tree_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> 
 fn split_diff_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
     review_file_tree_files_reviewed(harness)?;
     harness.update_window(|window, cx| window.click("split-diff", cx))?;
+    let first_file_left_unreviewed = ("diff-file", ACROSS_FOLDERS_LEADING_FILES_REVIEWED.len());
     harness.wait_until("the diff is shown in split mode", |window, _| {
         window
-            .within(("diff-file", 0usize))
+            .within(first_file_left_unreviewed)
             .within(("old", 0usize))
             .try_find(("line", 0usize))
             .is_some()
@@ -137,15 +149,18 @@ fn split_diff_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
 fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
     let taller_than_the_window =
         ACROSS_FOLDERS_PATCH.to_owned() + &added_file("crates/daemon/src/bind_error.rs", 40);
-    review_files(harness, taller_than_the_window, 10)?;
-    let readme_header_top = |window: &Window| {
-        window
-            .try_find_by_label("Collapse README.md")
-            .map(|header| header.bounds().top())
-    };
-    let unscrolled = harness
-        .update_window(|window, _| readme_header_top(window))?
-        .context("README.md's header is in view before it is selected")?;
+    review_files(
+        harness,
+        taller_than_the_window,
+        ACROSS_FOLDERS_FIRST_FILE,
+        10,
+    )?;
+    let readme_header_shown =
+        |window: &Window| window.try_find_by_label("Collapse README.md").is_some();
+    anyhow::ensure!(
+        !harness.update_window(|window, _| readme_header_shown(window))?,
+        "README.md's header is already in view before it is selected"
+    );
     harness.update_window(|window, cx| {
         let readme = window
             .find_all_by_role(Role::TreeItem)
@@ -157,8 +172,8 @@ fn review_file_tree_file_selected(harness: &mut Harness) -> anyhow::Result<()> {
         window.pointer_down(readme, MouseButton::Left, cx);
         window.pointer_up(readme, MouseButton::Left, cx);
     })?;
-    harness.wait_until("the diff is scrolled toward README.md", |window, _| {
-        readme_header_top(window).is_some_and(|top| top < unscrolled)
+    harness.wait_until("the diff is scrolled to README.md", |window, _| {
+        readme_header_shown(window)
     })
 }
 
