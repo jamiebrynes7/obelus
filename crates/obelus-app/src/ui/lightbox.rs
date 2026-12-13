@@ -140,12 +140,8 @@ impl Lightbox {
         in_doc_order: usize,
         drawn: Arc<Image>,
         details: AttachmentDetails,
-    ) -> Option<Self> {
-        let AttachmentDetails::Image { width, height } = details;
-        if width == 0 || height == 0 {
-            return None;
-        }
-        Some(Self {
+    ) -> Self {
+        Self {
             block,
             image,
             in_doc_order,
@@ -159,7 +155,7 @@ impl Lightbox {
             panning_from: None,
             drawing: None,
             pointer: None,
-        })
+        }
     }
 
     pub fn block(&self) -> usize {
@@ -185,7 +181,7 @@ impl Lightbox {
 
     fn aspect_ratio(&self) -> f32 {
         let AttachmentDetails::Image { width, height } = self.details;
-        width as f32 / height as f32
+        width.get() as f32 / height.get() as f32
     }
 
     pub fn stepped_to(&self, mut stepped: Lightbox) -> Lightbox {
@@ -310,8 +306,7 @@ impl Lightbox {
         if dragged.width < CLICK_SLOP && dragged.height < CLICK_SLOP {
             return Release::Clicked(drawing.from);
         }
-        pixel_region_of(drawing.from, drawing.to, self.details)
-            .map_or(Release::Nothing, Release::Drew)
+        Release::Drew(pixel_region_of(drawing.from, drawing.to, self.details))
     }
 
     fn live_panning_from(&self, mode: LightboxMode) -> Option<Point<Pixels>> {
@@ -824,12 +819,12 @@ mod tests {
     use std::path::Path;
 
     use gpui_kit::px;
-    use obelus_protocol::test_support::png_header;
+    use obelus_protocol::test_support::{image_details, png_header};
 
     use super::*;
     use crate::content::MarkdownDoc;
 
-    fn opened(width: u32, height: u32) -> Option<Lightbox> {
+    fn opened(width: u32, height: u32) -> Lightbox {
         Lightbox::of(
             1,
             DocImage {
@@ -842,7 +837,7 @@ mod tests {
                 gpui_kit::ImageFormat::Png,
                 png_header(width, height),
             )),
-            AttachmentDetails::Image { width, height },
+            image_details(width, height),
         )
     }
 
@@ -863,14 +858,8 @@ mod tests {
         assert_eq!(stepped(1, StepDirection::Next, &[2, 3]), None);
     }
 
-    #[test]
-    fn an_image_without_area_does_not_open() {
-        assert!(opened(0, 10).is_none());
-        assert!(opened(10, 0).is_none());
-    }
-
     fn shown_in(stage: Bounds<Pixels>, width: u32, height: u32) -> Lightbox {
-        let lightbox = opened(width, height).expect("an image with both dimensions opens");
+        let lightbox = opened(width, height);
         lightbox.stage.set(Some(stage));
         lightbox
     }

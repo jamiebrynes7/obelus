@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use obelus_protocol::AttachmentDetails;
@@ -56,7 +57,10 @@ struct AttachmentRecord {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum AttachmentDetailsRecord {
-    Image { width: u32, height: u32 },
+    Image {
+        width: NonZeroU32,
+        height: NonZeroU32,
+    },
 }
 
 impl AttachmentManifest {
@@ -142,13 +146,14 @@ impl From<AttachmentDetailsRecord> for AttachmentDetails {
 
 #[cfg(test)]
 mod tests {
+    use obelus_protocol::test_support::image_details;
     use serde_json::json;
 
     use super::*;
 
     fn image(width: u32, height: u32, file: usize) -> StoredAttachment {
         StoredAttachment {
-            details: AttachmentDetails::Image { width, height },
+            details: image_details(width, height),
             file,
         }
     }
@@ -190,6 +195,16 @@ mod tests {
         assert!(matches!(
             AttachmentManifest::try_from(&json[..]),
             Err(UnreadableAttachmentManifest::UnknownFormatVersion(2))
+        ));
+    }
+
+    #[test]
+    fn an_image_without_area_is_unreadable() {
+        let json = br#"{"format_version": 1, "attachments": {"a.png": {"kind": "image", "file": "attachments/0", "width": 0, "height": 1}}}"#;
+
+        assert!(matches!(
+            AttachmentManifest::try_from(&json[..]),
+            Err(UnreadableAttachmentManifest::Malformed(_))
         ));
     }
 

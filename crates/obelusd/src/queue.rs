@@ -131,7 +131,9 @@ mod tests {
 
     use jiff::{SignedDuration, Timestamp};
     use obelus_protocol::Home;
-    use obelus_protocol::test_support::{annotate_decision, annotate_session, png_header};
+    use obelus_protocol::test_support::{
+        annotate_decision, annotate_session, image_details, png_header,
+    };
     use obelus_protocol::{AttachmentDeclaration, AttachmentDetails};
     use tokio::sync::broadcast::error::TryRecvError;
 
@@ -263,10 +265,7 @@ mod tests {
             assert_eq!(data.as_bytes(), image.as_slice());
             assert_eq!(
                 AttachmentDetails::inspect(kind, data.as_bytes()).unwrap(),
-                AttachmentDetails::Image {
-                    width: 4,
-                    height: 3
-                }
+                image_details(4, 3)
             );
         });
     }

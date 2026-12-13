@@ -1,11 +1,13 @@
+use std::num::NonZeroU32;
+
 use crate::attachment::AttachmentDetails;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PixelRegion {
     x: u32,
     y: u32,
-    width: u32,
-    height: u32,
+    width: NonZeroU32,
+    height: NonZeroU32,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -21,35 +23,41 @@ impl TryFrom<[u32; 4]> for PixelRegion {
     type Error = InvalidPixelRegion;
 
     fn try_from([x, y, width, height]: [u32; 4]) -> Result<Self, Self::Error> {
-        if width == 0 || height == 0 {
+        let (Some(region_width), Some(region_height)) =
+            (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
             return Err(InvalidPixelRegion {
                 x,
                 y,
                 width,
                 height,
             });
-        }
-        Ok(Self {
-            x,
-            y,
-            width,
-            height,
-        })
+        };
+        Ok(Self::new(x, y, region_width, region_height))
     }
 }
 
 impl From<PixelRegion> for [u32; 4] {
     fn from(region: PixelRegion) -> Self {
-        [region.x, region.y, region.width, region.height]
+        [region.x, region.y, region.width.get(), region.height.get()]
     }
 }
 
 impl PixelRegion {
+    pub fn new(x: u32, y: u32, width: NonZeroU32, height: NonZeroU32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
     pub fn fits_within(&self, details: AttachmentDetails) -> bool {
         let AttachmentDetails::Image { width, height } = details;
-        let reaches = |start: u32, extent: u32| u64::from(start) + u64::from(extent);
-        reaches(self.x, self.width) <= u64::from(width)
-            && reaches(self.y, self.height) <= u64::from(height)
+        let reaches = |start: u32, extent: NonZeroU32| u64::from(start) + u64::from(extent.get());
+        reaches(self.x, self.width) <= u64::from(width.get())
+            && reaches(self.y, self.height) <= u64::from(height.get())
     }
 }
 
@@ -62,6 +70,7 @@ pub struct ImageRegion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::image_details;
 
     #[test]
     fn a_region_has_area() {
@@ -72,10 +81,7 @@ mod tests {
 
     #[test]
     fn a_region_fits_an_image_only_when_it_stays_within_both_dimensions() {
-        let image = AttachmentDetails::Image {
-            width: 640,
-            height: 480,
-        };
+        let image = image_details(640, 480);
         let fits = |region: [u32; 4]| PixelRegion::try_from(region).unwrap().fits_within(image);
 
         assert!(fits([0, 0, 640, 480]));

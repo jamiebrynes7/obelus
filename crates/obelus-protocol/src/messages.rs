@@ -117,12 +117,10 @@ mod tests {
     use super::*;
     use crate::test_support::{
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_decision, annotate_filing, annotate_session,
-        decided, png_header, review_decision, review_filing, review_session, session_id, summary,
+        decided, image_details, png_header, review_decision, review_filing, review_session,
+        session_id, summary,
     };
-    use crate::{
-        Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind,
-        Verdict,
-    };
+    use crate::{Attachment, AttachmentData, AttachmentDeclaration, AttachmentKind, Verdict};
 
     #[test]
     fn hello_has_its_wire_shape() {
@@ -324,10 +322,7 @@ mod tests {
             description: None,
             attachments: vec![Attachment {
                 name: "shots/queue.png".to_owned(),
-                details: AttachmentDetails::Image {
-                    width: 640,
-                    height: 480,
-                },
+                details: image_details(640, 480),
             }],
         };
 
@@ -473,10 +468,7 @@ mod tests {
                     description: None,
                     attachments: vec![Attachment {
                         name: "shots/queue.png".to_owned(),
-                        details: AttachmentDetails::Image {
-                            width: 640,
-                            height: 480,
-                        },
+                        details: image_details(640, 480),
                     }],
                 },
             },
