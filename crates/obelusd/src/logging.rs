@@ -3,15 +3,13 @@ use std::io::{self, IsTerminal};
 use std::panic::{self, PanicHookInfo};
 use std::thread;
 
+use obelusd::log_subscriber;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::util::SubscriberInitExt;
 
 pub fn install_logger() {
-    tracing_subscriber::fmt()
-        .with_env_filter(log_filter())
-        .with_ansi(io::stderr().is_terminal())
-        .with_writer(io::stderr)
-        .init();
+    log_subscriber(log_filter(), io::stderr().is_terminal(), io::stderr).init();
     install_panic_hook();
     log_start();
 }
@@ -52,47 +50,24 @@ fn log_panic(info: &PanicHookInfo<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, Write};
+    use std::io::Write;
     use std::panic;
-    use std::sync::{Arc, Mutex};
     use std::thread;
+
+    use obelusd::test_support::CapturedLog;
 
     use super::install_panic_hook;
 
-    #[derive(Clone, Default)]
-    struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
-
-    impl SharedBuffer {
-        fn contents(&self) -> String {
-            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-        }
-    }
-
-    impl Write for SharedBuffer {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
     #[test]
     fn a_panic_is_logged_with_its_context_before_the_previous_hook_runs() {
-        let buffer = SharedBuffer::default();
+        let log = CapturedLog::default();
         let original_hook = panic::take_hook();
-        let recorder = buffer.clone();
+        let recorder = log.clone();
         panic::set_hook(Box::new(move |_| {
             recorder.clone().write_all(b"previous hook ran\n").unwrap();
         }));
         install_panic_hook();
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
+        let subscriber = log.subscriber();
 
         let outcome = thread::Builder::new()
             .name("panic-probe".into())
@@ -107,7 +82,7 @@ mod tests {
         panic::set_hook(original_hook);
 
         assert!(outcome.is_err());
-        let log = buffer.contents();
+        let log = log.contents();
         assert!(log.contains("ERROR"), "{log}");
         assert!(log.contains("panic=\"the probe gave up\""), "{log}");
         assert!(log.contains(file!()), "{log}");

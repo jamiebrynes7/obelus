@@ -53,12 +53,20 @@ logged() {
   grep -qE "$1" "$log" 2>/dev/null
 }
 
+last_exit_code() {
+  local job
+  job="$(launchctl print "$domain/$label" 2>/dev/null)" || return 0
+  grep -qx $'\tstate = not running' <<<"$job" || return 1
+  sed -n $'s/^\tlast exit code = //p' <<<"$job"
+}
+
 wait_for() {
   local what="$1" patience="$2"
   shift 2
   local deadline=$((SECONDS + patience))
+  local exit_code
   until "$@"; do
-    ! logged "cannot start obelusd" || fail "obelusd did not start"
+    ! exit_code="$(last_exit_code)" || fail "obelusd exited (last exit code: ${exit_code:-unknown})"
     ((SECONDS < deadline)) || fail "timed out after ${patience}s waiting for $what"
     sleep 1
   done
