@@ -12,7 +12,7 @@ use obelus_protocol::{
 
 use crate::content::DocImage;
 use crate::ui::QueueWindow;
-use crate::ui::annotation::DocSpot;
+use crate::ui::annotation::DocRef;
 use crate::ui::image_regions::{OutlinedRegions, fractions_of, region_outline};
 
 const UNDECODABLE: &str = "the image could not be decoded";
@@ -60,7 +60,7 @@ pub struct DrawnImage<'a> {
 }
 
 pub fn drawn_image_row<'a>(
-    spot: DocSpot,
+    doc_ref: DocRef,
     images: impl IntoIterator<Item = DrawnImage<'a>>,
     outlined: &OutlinedRegions,
     scale_factor: f32,
@@ -72,7 +72,7 @@ pub fn drawn_image_row<'a>(
         .flex_wrap()
         .gap_2()
         .children(images.into_iter().enumerate().map(|(index, drawn)| {
-            let regions = outlined.on(spot.block, &drawn.image.name).collect();
+            let regions = outlined.on(doc_ref.block, &drawn.image.name).collect();
             drawn_image(index, drawn, regions, scale_factor, cx)
         }))
 }

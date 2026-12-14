@@ -14,14 +14,14 @@ pub struct DocImage {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum SpotImages {
+pub enum ImagesRef {
     #[default]
     None,
     Standalone(Vec<DocImage>),
     InText(Vec<DocImage>),
 }
 
-impl SpotImages {
+impl ImagesRef {
     pub fn all(&self) -> &[DocImage] {
         match self {
             Self::None => &[],
@@ -30,12 +30,12 @@ impl SpotImages {
     }
 }
 
-pub(super) fn spot_images<'a>(
+pub(super) fn images_ref<'a>(
     container: &'a Node,
     source: &str,
     definitions: &ImageDefinitions<'a>,
     is_attached: &dyn Fn(&str) -> bool,
-) -> SpotImages {
+) -> ImagesRef {
     let mut images = Vec::new();
     let mut only_images = true;
     for child in container.children().into_iter().flatten() {
@@ -56,9 +56,9 @@ pub(super) fn spot_images<'a>(
         }
     }
     match (images.is_empty(), only_images) {
-        (true, _) => SpotImages::None,
-        (false, true) => SpotImages::Standalone(images),
-        (false, false) => SpotImages::InText(images),
+        (true, _) => ImagesRef::None,
+        (false, true) => ImagesRef::Standalone(images),
+        (false, false) => ImagesRef::InText(images),
     }
 }
 
@@ -77,12 +77,12 @@ fn alt_of(image: &Node) -> &str {
 
 const IN_TEXT_MARK: &str = "🖼\u{FE0F}";
 
-pub(super) fn with_images_as_alt_text(rendered: &str, images: &SpotImages) -> String {
+pub(super) fn with_images_as_alt_text(rendered: &str, images: &ImagesRef) -> String {
     let root = to_mdast(rendered, &ParseOptions::gfm())
         .expect("markdown parses without error unless MDX is enabled");
     let in_text: &[DocImage] = match images {
-        SpotImages::InText(in_text) => in_text,
-        SpotImages::None | SpotImages::Standalone(_) => &[],
+        ImagesRef::InText(in_text) => in_text,
+        ImagesRef::None | ImagesRef::Standalone(_) => &[],
     };
     let mut found = Vec::new();
     collect_images(&root, &mut found);
@@ -123,14 +123,14 @@ fn collect_images<'a>(node: &'a Node, into: &mut Vec<&'a Node>) {
 mod tests {
     use super::*;
 
-    fn images_in(markdown: &str) -> SpotImages {
+    fn images_in(markdown: &str) -> ImagesRef {
         let root = to_mdast(markdown, &ParseOptions::gfm()).unwrap();
         let definitions = ImageDefinitions::of(&root);
         let paragraph = &root.children().unwrap()[0];
-        spot_images(paragraph, markdown, &definitions, &|_| true)
+        images_ref(paragraph, markdown, &definitions, &|_| true)
     }
 
-    fn named(images: &SpotImages) -> Vec<(String, String, String)> {
+    fn named(images: &ImagesRef) -> Vec<(String, String, String)> {
         images
             .all()
             .iter()
@@ -146,14 +146,14 @@ mod tests {
 
     fn standalone_in(markdown: &str) -> Vec<(String, String, String)> {
         match images_in(markdown) {
-            standalone @ SpotImages::Standalone(_) => named(&standalone),
+            standalone @ ImagesRef::Standalone(_) => named(&standalone),
             _ => Vec::new(),
         }
     }
 
     fn in_text(markdown: &str) -> Vec<String> {
         match images_in(markdown) {
-            SpotImages::InText(images) => {
+            ImagesRef::InText(images) => {
                 images.iter().map(|image| image.name.to_string()).collect()
             }
             _ => Vec::new(),
@@ -199,7 +199,7 @@ mod tests {
             in_text("Badge: [![badge](a.png)](https://x.test)\n"),
             Vec::<String>::new()
         );
-        assert_eq!(images_in("Plain text\n"), SpotImages::None);
+        assert_eq!(images_in("Plain text\n"), ImagesRef::None);
     }
 
     #[test]
@@ -207,16 +207,16 @@ mod tests {
         assert_eq!(
             with_images_as_alt_text(
                 "See ![a *bold* alt](a.png) and ![ref][r]\n\n[r]: b.png",
-                &SpotImages::None
+                &ImagesRef::None
             ),
             "See a bold alt and ref\n\n[r]: b.png"
         );
         assert_eq!(
-            with_images_as_alt_text("[![badge](a.png)](https://x.test)", &SpotImages::None),
+            with_images_as_alt_text("[![badge](a.png)](https://x.test)", &ImagesRef::None),
             "[badge](https://x.test)"
         );
         assert_eq!(
-            with_images_as_alt_text("No images", &SpotImages::None),
+            with_images_as_alt_text("No images", &ImagesRef::None),
             "No images"
         );
     }

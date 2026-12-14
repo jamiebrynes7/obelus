@@ -15,7 +15,7 @@ use obelus_protocol::{PixelRegion, SessionId, Verdict};
 use crate::content::{LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocSpot, DraftAnchor};
+use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocRef, DraftAnchor};
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
 use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
@@ -520,10 +520,10 @@ impl QueueWindow {
         self.annotating_selections_of = Some((state.entity_id(), subscription));
     }
 
-    pub fn annotate_spot(&mut self, spot: DocSpot, window: &mut Window, cx: &mut Context<Self>) {
-        let anchor = self
-            .shown_doc()
-            .and_then(|shown| DocAnchor::of(spot, &shown.annotated().doc, &shown.annotated().path));
+    pub fn annotate_ref(&mut self, doc_ref: DocRef, window: &mut Window, cx: &mut Context<Self>) {
+        let anchor = self.shown_doc().and_then(|shown| {
+            DocAnchor::of(doc_ref, &shown.annotated().doc, &shown.annotated().path)
+        });
         let Some(anchor) = anchor else {
             return;
         };

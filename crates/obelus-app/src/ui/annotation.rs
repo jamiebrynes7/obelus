@@ -191,12 +191,12 @@ pub struct CellAt {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DocSpot {
+pub struct DocRef {
     pub block: usize,
     pub cell: Option<CellAt>,
 }
 
-impl DocSpot {
+impl DocRef {
     pub fn block(block: usize) -> Self {
         Self { block, cell: None }
     }
@@ -211,18 +211,18 @@ impl DocSpot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocAnchor {
-    spot: DocSpot,
+    doc_ref: DocRef,
     span: FileSpan,
     quote: String,
 }
 
 impl DocAnchor {
-    pub fn of(spot: DocSpot, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
-        let anchored = doc.blocks().get(spot.block)?;
+    pub fn of(doc_ref: DocRef, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
+        let anchored = doc.blocks().get(doc_ref.block)?;
         let lines = commentable_lines(anchored)?;
-        let Some(CellAt { row, position }) = spot.cell else {
+        let Some(CellAt { row, position }) = doc_ref.cell else {
             return Some(Self {
-                spot,
+                doc_ref,
                 span: FileSpan::from(FileLines {
                     file: file.to_owned(),
                     lines,
@@ -232,7 +232,7 @@ impl DocAnchor {
         };
         let cell = anchored.table.as_ref()?.cell(row, position)?;
         Some(Self {
-            spot,
+            doc_ref,
             span: cell_span(cell, file)?,
             quote: cell.source.to_string(),
         })
@@ -247,7 +247,7 @@ impl DocAnchor {
     ) -> Option<Self> {
         let lines = commentable_lines(doc.blocks().get(block)?)?;
         Some(Self {
-            spot: DocSpot::block(block),
+            doc_ref: DocRef::block(block),
             span: FileSpan::narrowed_to_image_region(
                 FileLines {
                     file: file.to_owned(),
@@ -269,27 +269,27 @@ impl DocAnchor {
         if recorded.lines().file != file {
             return None;
         }
-        let spot = match recorded.columns() {
+        let doc_ref = match recorded.columns() {
             None => doc
                 .blocks()
                 .iter()
                 .position(|block| commentable_lines(block) == Some(recorded.lines().lines))
-                .map(DocSpot::block)?,
+                .map(DocRef::block)?,
             Some(_) => cell_spanning(recorded, doc, file)?,
         };
         Some(Self {
-            spot,
+            doc_ref,
             span: recorded.clone(),
             quote: annotation.quote.clone(),
         })
     }
 
     pub fn block(&self) -> usize {
-        self.spot.block
+        self.doc_ref.block
     }
 
-    pub fn spot(&self) -> DocSpot {
-        self.spot
+    pub fn doc_ref(&self) -> DocRef {
+        self.doc_ref
     }
 
     pub fn image_region(&self) -> Option<&ImageRegion> {
@@ -297,8 +297,8 @@ impl DocAnchor {
     }
 
     pub fn location(&self, doc: &MarkdownDoc) -> Option<SharedString> {
-        let cell = self.spot.cell?;
-        let table = doc.blocks().get(self.spot.block)?.table.as_ref()?;
+        let cell = self.doc_ref.cell?;
+        let table = doc.blocks().get(self.doc_ref.block)?.table.as_ref()?;
         Some(cell_location(table, cell))
     }
 
@@ -311,7 +311,7 @@ impl DocAnchor {
     }
 }
 
-fn cell_spanning(recorded: &FileSpan, doc: &MarkdownDoc, file: &Path) -> Option<DocSpot> {
+fn cell_spanning(recorded: &FileSpan, doc: &MarkdownDoc, file: &Path) -> Option<DocRef> {
     doc.blocks()
         .iter()
         .enumerate()
@@ -325,11 +325,11 @@ fn cell_spanning(recorded: &FileSpan, doc: &MarkdownDoc, file: &Path) -> Option<
                     cells
                         .iter()
                         .enumerate()
-                        .map(move |(position, cell)| (DocSpot::cell(block, row, position), cell))
+                        .map(move |(position, cell)| (DocRef::cell(block, row, position), cell))
                 })
         })
         .find(|(_, cell)| cell_span(cell, file).as_ref() == Some(recorded))
-        .map(|(spot, _)| spot)
+        .map(|(doc_ref, _)| doc_ref)
 }
 
 fn cell_span(cell: &Cell, file: &Path) -> Option<FileSpan> {
@@ -858,7 +858,7 @@ mod tests {
         let annotations: Vec<_> = (0..doc.blocks().len())
             .map(|block| {
                 DocAnchor::of(
-                    DocSpot::block(block),
+                    DocRef::block(block),
                     &doc,
                     Path::new("/repos/alpha/plan.md"),
                 )
@@ -897,7 +897,7 @@ mod tests {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let file = Path::new("/repos/alpha/plan.md");
         for block in 0..doc.blocks().len() {
-            let anchor = DocAnchor::of(DocSpot::block(block), &doc, file).unwrap();
+            let anchor = DocAnchor::of(DocRef::block(block), &doc, file).unwrap();
 
             let recorded = anchor.annotated("why".to_owned());
 
@@ -941,11 +941,11 @@ mod tests {
         let doc = MarkdownDoc::parse("Before.\n\n---\n");
 
         assert_eq!(
-            DocAnchor::of(DocSpot::block(1), &doc, Path::new("doc.md")),
+            DocAnchor::of(DocRef::block(1), &doc, Path::new("doc.md")),
             None
         );
         assert_eq!(
-            DocAnchor::of(DocSpot::block(2), &doc, Path::new("doc.md")),
+            DocAnchor::of(DocRef::block(2), &doc, Path::new("doc.md")),
             None
         );
     }
@@ -961,7 +961,7 @@ mod tests {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
 
         let annotation = DocAnchor::of(
-            DocSpot::cell(TABLE, 1, 1),
+            DocRef::cell(TABLE, 1, 1),
             &doc,
             Path::new("/repos/alpha/plan.md"),
         )
@@ -981,13 +981,13 @@ mod tests {
     fn a_recorded_annotation_on_a_cell_anchors_that_cell_of_its_table() {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let file = Path::new("/repos/alpha/plan.md");
-        for spot in [
-            DocSpot::cell(TABLE, 0, 0),
-            DocSpot::cell(TABLE, 0, 1),
-            DocSpot::cell(TABLE, 1, 0),
-            DocSpot::cell(TABLE, 1, 1),
+        for doc_ref in [
+            DocRef::cell(TABLE, 0, 0),
+            DocRef::cell(TABLE, 0, 1),
+            DocRef::cell(TABLE, 1, 0),
+            DocRef::cell(TABLE, 1, 1),
         ] {
-            let anchor = DocAnchor::of(spot, &doc, file).unwrap();
+            let anchor = DocAnchor::of(doc_ref, &doc, file).unwrap();
 
             let recorded = anchor.annotated("why".to_owned());
 
@@ -1005,9 +1005,9 @@ mod tests {
             comment: "lost".to_owned(),
         };
 
-        assert_eq!(DocAnchor::of(DocSpot::cell(TABLE, 2, 0), &doc, file), None);
-        assert_eq!(DocAnchor::of(DocSpot::cell(TABLE, 0, 2), &doc, file), None);
-        assert_eq!(DocAnchor::of(DocSpot::cell(1, 0, 0), &doc, file), None);
+        assert_eq!(DocAnchor::of(DocRef::cell(TABLE, 2, 0), &doc, file), None);
+        assert_eq!(DocAnchor::of(DocRef::cell(TABLE, 0, 2), &doc, file), None);
+        assert_eq!(DocAnchor::of(DocRef::cell(1, 0, 0), &doc, file), None);
         assert_eq!(
             DocAnchor::of_recorded(
                 &recorded(narrowed("/repos/alpha/plan.md", 14, [10, 11])),
@@ -1044,14 +1044,14 @@ mod tests {
     fn a_cell_is_located_by_its_column_header_and_its_row_below_the_header() {
         let doc = MarkdownDoc::parse(EVERY_BLOCK);
         let file = Path::new("/repos/alpha/plan.md");
-        let location = |spot| DocAnchor::of(spot, &doc, file).unwrap().location(&doc);
+        let location = |doc_ref| DocAnchor::of(doc_ref, &doc, file).unwrap().location(&doc);
 
         assert_eq!(
             [
-                location(DocSpot::cell(TABLE, 0, 1)),
-                location(DocSpot::cell(TABLE, 1, 0)),
-                location(DocSpot::cell(TABLE, 1, 1)),
-                location(DocSpot::block(TABLE)),
+                location(DocRef::cell(TABLE, 0, 1)),
+                location(DocRef::cell(TABLE, 1, 0)),
+                location(DocRef::cell(TABLE, 1, 1)),
+                location(DocRef::block(TABLE)),
             ],
             [
                 Some("Owner · header".into()),
@@ -1065,7 +1065,7 @@ mod tests {
     #[test]
     fn a_cell_under_a_blank_header_is_located_by_its_column_number() {
         let doc = MarkdownDoc::parse("| Step |   |\n| --- | --- |\n| Cut | Ada |\n");
-        let anchor = DocAnchor::of(DocSpot::cell(0, 1, 1), &doc, Path::new("doc.md")).unwrap();
+        let anchor = DocAnchor::of(DocRef::cell(0, 1, 1), &doc, Path::new("doc.md")).unwrap();
 
         assert_eq!(anchor.location(&doc), Some("column 2 · row 1".into()));
     }
@@ -1076,9 +1076,9 @@ mod tests {
         PixelRegion::try_from(region).unwrap()
     }
 
-    fn image_in(doc: &MarkdownDoc, spot: DocSpot) -> DocImage {
-        let block = &doc.blocks()[spot.block];
-        match spot.cell {
+    fn image_in(doc: &MarkdownDoc, doc_ref: DocRef) -> DocImage {
+        let block = &doc.blocks()[doc_ref.block];
+        match doc_ref.cell {
             None => block.images.all()[0].clone(),
             Some(CellAt { row, position }) => block
                 .table
@@ -1096,14 +1096,20 @@ mod tests {
     fn a_region_of_an_image_anchors_the_lines_of_the_block_holding_it_and_quotes_the_image() {
         let doc = MarkdownDoc::parse(IMAGES);
         let file = Path::new("/repos/alpha/shots.md");
-        let on_region = |spot: DocSpot| {
-            let image = image_in(&doc, spot);
-            DocAnchor::on_image_region(spot.block, &image, region([40, 120, 300, 80]), &doc, file)
-                .unwrap()
+        let on_region = |doc_ref: DocRef| {
+            let image = image_in(&doc, doc_ref);
+            DocAnchor::on_image_region(
+                doc_ref.block,
+                &image,
+                region([40, 120, 300, 80]),
+                &doc,
+                file,
+            )
+            .unwrap()
         };
 
-        let standalone = on_region(DocSpot::block(1));
-        let in_a_cell = on_region(DocSpot::cell(2, 1, 1));
+        let standalone = on_region(DocRef::block(1));
+        let in_a_cell = on_region(DocRef::cell(2, 1, 1));
 
         let expected = |lines: [u32; 2], image: &str, quote: &str| Annotation {
             anchor: Anchor::File(FileSpan::narrowed_to_image_region(
@@ -1123,19 +1129,19 @@ mod tests {
             standalone.annotated("why".to_owned()),
             expected([3, 3], "shots/queue.png", "![the queue](shots/queue.png)")
         );
-        assert_eq!(standalone.spot(), DocSpot::block(1));
+        assert_eq!(standalone.doc_ref(), DocRef::block(1));
         assert_eq!(
             in_a_cell.annotated("why".to_owned()),
             expected([5, 7], "shots/new.png", "![new][n]")
         );
-        assert_eq!(in_a_cell.spot(), DocSpot::block(2));
+        assert_eq!(in_a_cell.doc_ref(), DocRef::block(2));
     }
 
     #[test]
     fn a_recorded_annotation_on_an_image_region_anchors_the_block_holding_the_image() {
         let doc = MarkdownDoc::parse(IMAGES);
         let file = Path::new("/repos/alpha/shots.md");
-        let image = image_in(&doc, DocSpot::block(1));
+        let image = image_in(&doc, DocRef::block(1));
         let anchor =
             DocAnchor::on_image_region(1, &image, region([0, 0, 1, 1]), &doc, file).unwrap();
 
