@@ -7,7 +7,7 @@ use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::ImageDefinitions;
 
-use crate::content::doc_image::{DocImage, SpotImages, spot_images, with_images_as_alt_text};
+use crate::content::doc_image::{DocImage, ImagesRef, images_ref, with_images_as_alt_text};
 use crate::content::markdown_table::Table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub struct Block {
     pub rendered: Arc<str>,
     pub nesting: usize,
     pub table: Option<Table>,
-    pub images: SpotImages,
+    pub images: ImagesRef,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +299,7 @@ pub(super) fn rendered_for_display<'a>(
     nodes: impl IntoIterator<Item = &'a Node>,
     body: &str,
     definitions: &Definitions,
-    images: &SpotImages,
+    images: &ImagesRef,
 ) -> String {
     with_images_as_alt_text(
         &rendered_with_its_definitions(nodes, body, definitions),
@@ -372,9 +372,9 @@ impl Block {
         let first_line = position_of(node).start.line;
         let images = match node {
             Node::Paragraph(_) => {
-                spot_images(node, source, &definitions.images, definitions.is_attached)
+                images_ref(node, source, &definitions.images, definitions.is_attached)
             }
-            _ => SpotImages::None,
+            _ => ImagesRef::None,
         };
         Self {
             kind: BlockKind::of(node),
@@ -419,11 +419,11 @@ impl Block {
                 own_text,
                 &dedented(verbatim, indent_of(item, source)),
                 definitions,
-                &SpotImages::None,
+                &ImagesRef::None,
             )),
             nesting,
             table: None,
-            images: SpotImages::None,
+            images: ImagesRef::None,
         }
     }
 }
@@ -626,8 +626,8 @@ mod tests {
 
     fn image_names(block: &Block) -> Vec<&str> {
         match &block.images {
-            SpotImages::Standalone(images) => images.iter().map(|image| &*image.name).collect(),
-            SpotImages::None | SpotImages::InText(_) => Vec::new(),
+            ImagesRef::Standalone(images) => images.iter().map(|image| &*image.name).collect(),
+            ImagesRef::None | ImagesRef::InText(_) => Vec::new(),
         }
     }
 
@@ -638,7 +638,7 @@ mod tests {
             &|name| name == "logo.png",
         );
 
-        assert_eq!(doc.blocks()[0].images, SpotImages::None);
+        assert_eq!(doc.blocks()[0].images, ImagesRef::None);
         assert_eq!(&*doc.blocks()[0].rendered, "queue");
         assert_eq!(doc.blocks()[1].images.all().len(), 1);
         assert_eq!(&*doc.blocks()[1].images.all()[0].name, "logo.png");
@@ -665,7 +665,7 @@ mod tests {
             ]
         );
         assert_eq!(&*doc.blocks()[0].images.all()[0].alt, "queue");
-        assert!(matches!(doc.blocks()[1].images, SpotImages::InText(_)));
+        assert!(matches!(doc.blocks()[1].images, ImagesRef::InText(_)));
     }
 
     #[test]

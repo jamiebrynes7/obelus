@@ -1,7 +1,7 @@
 use gpui_kit::SharedString;
 
-use crate::content::{BlockKind, DocImage, MarkdownDoc, SpotImages};
-use crate::ui::annotation::{DocAnchor, DocSpot};
+use crate::content::{BlockKind, DocImage, ImagesRef, MarkdownDoc};
+use crate::ui::annotation::{DocAnchor, DocRef};
 
 const HEADER_CELL_SEPARATOR: &str = " · ";
 
@@ -14,10 +14,10 @@ pub enum Excerpt {
 pub fn excerpt(
     anchor: &DocAnchor,
     doc: &MarkdownDoc,
-    first_rendered_line: impl Fn(DocSpot) -> Option<String>,
+    first_rendered_line: impl Fn(DocRef) -> Option<String>,
 ) -> Excerpt {
-    let spot = anchor.spot();
-    let Some(block) = doc.blocks().get(spot.block) else {
+    let doc_ref = anchor.doc_ref();
+    let Some(block) = doc.blocks().get(doc_ref.block) else {
         return Excerpt::Text("Block".into());
     };
     if let Some(region) = anchor.image_region() {
@@ -31,7 +31,7 @@ pub fn excerpt(
             None => region.image.clone().into(),
         });
     }
-    if let Some(at) = spot.cell {
+    if let Some(at) = doc_ref.cell {
         let cell = block
             .table
             .as_ref()
@@ -41,12 +41,14 @@ pub fn excerpt(
         {
             return Excerpt::Image(image_name(image));
         }
-        return text_or(first_rendered_line(spot), "Table cell");
+        return text_or(first_rendered_line(doc_ref), "Table cell");
     }
     if let Some(table) = &block.table {
         let header = table.rows.first().map(|cells| {
             (0..cells.len())
-                .filter_map(|position| first_rendered_line(DocSpot::cell(spot.block, 0, position)))
+                .filter_map(|position| {
+                    first_rendered_line(DocRef::cell(doc_ref.block, 0, position))
+                })
                 .collect::<Vec<_>>()
                 .join(HEADER_CELL_SEPARATOR)
         });
@@ -55,13 +57,13 @@ pub fn excerpt(
     if let Some(image) = standalone_image(&block.images) {
         return Excerpt::Image(image_name(image));
     }
-    text_or(first_rendered_line(spot), kind_name(block.kind))
+    text_or(first_rendered_line(doc_ref), kind_name(block.kind))
 }
 
-fn standalone_image(images: &SpotImages) -> Option<&DocImage> {
+fn standalone_image(images: &ImagesRef) -> Option<&DocImage> {
     match images {
-        SpotImages::Standalone(images) => images.first(),
-        SpotImages::None | SpotImages::InText(_) => None,
+        ImagesRef::Standalone(images) => images.first(),
+        ImagesRef::None | ImagesRef::InText(_) => None,
     }
 }
 
@@ -109,18 +111,18 @@ mod tests {
 
     const FILE: &str = "/repos/alpha/doc.md";
 
-    fn anchor(spot: DocSpot, doc: &MarkdownDoc) -> DocAnchor {
-        DocAnchor::of(spot, doc, Path::new(FILE)).unwrap()
+    fn anchor(doc_ref: DocRef, doc: &MarkdownDoc) -> DocAnchor {
+        DocAnchor::of(doc_ref, doc, Path::new(FILE)).unwrap()
     }
 
-    fn shown(texts: &[(DocSpot, &str)]) -> impl Fn(DocSpot) -> Option<String> {
-        let texts: HashMap<DocSpot, String> = texts
+    fn shown(texts: &[(DocRef, &str)]) -> impl Fn(DocRef) -> Option<String> {
+        let texts: HashMap<DocRef, String> = texts
             .iter()
-            .map(|(spot, text)| (*spot, (*text).to_owned()))
+            .map(|(doc_ref, text)| (*doc_ref, (*text).to_owned()))
             .collect();
-        move |spot| {
+        move |doc_ref| {
             texts
-                .get(&spot)
+                .get(&doc_ref)
                 .and_then(|text| first_non_blank_line(text))
                 .map(str::to_owned)
         }
@@ -136,9 +138,9 @@ mod tests {
 
         assert_eq!(
             excerpt(
-                &anchor(DocSpot::block(0), &doc),
+                &anchor(DocRef::block(0), &doc),
                 &doc,
-                shown(&[(DocSpot::block(0), "Decide them\nand then ship")]),
+                shown(&[(DocRef::block(0), "Decide them\nand then ship")]),
             ),
             text("Decide them")
         );
@@ -150,9 +152,9 @@ mod tests {
 
         assert_eq!(
             excerpt(
-                &anchor(DocSpot::block(0), &doc),
+                &anchor(DocRef::block(0), &doc),
                 &doc,
-                shown(&[(DocSpot::block(0), "\n  \nfn main() {}\n")]),
+                shown(&[(DocRef::block(0), "\n  \nfn main() {}\n")]),
             ),
             text("fn main() {}")
         );
@@ -162,17 +164,17 @@ mod tests {
     fn a_cell_shows_its_text_and_a_whole_table_its_header_cells() {
         let doc = MarkdownDoc::parse("| Step | Owner |\n| ---- | ----- |\n| Cut  | Ada   |\n");
         let rendered = &[
-            (DocSpot::cell(0, 0, 0), "Step"),
-            (DocSpot::cell(0, 0, 1), "Owner"),
-            (DocSpot::cell(0, 1, 1), "Ada"),
+            (DocRef::cell(0, 0, 0), "Step"),
+            (DocRef::cell(0, 0, 1), "Owner"),
+            (DocRef::cell(0, 1, 1), "Ada"),
         ];
 
         assert_eq!(
-            excerpt(&anchor(DocSpot::cell(0, 1, 1), &doc), &doc, shown(rendered)),
+            excerpt(&anchor(DocRef::cell(0, 1, 1), &doc), &doc, shown(rendered)),
             text("Ada")
         );
         assert_eq!(
-            excerpt(&anchor(DocSpot::block(0), &doc), &doc, shown(rendered)),
+            excerpt(&anchor(DocRef::block(0), &doc), &doc, shown(rendered)),
             text("Step · Owner")
         );
     }
@@ -182,11 +184,11 @@ mod tests {
         let doc = MarkdownDoc::parse("![The queue](queue.png)\n\n![](bare.png)\n");
 
         assert_eq!(
-            excerpt(&anchor(DocSpot::block(0), &doc), &doc, shown(&[])),
+            excerpt(&anchor(DocRef::block(0), &doc), &doc, shown(&[])),
             Excerpt::Image("The queue".into())
         );
         assert_eq!(
-            excerpt(&anchor(DocSpot::block(1), &doc), &doc, shown(&[])),
+            excerpt(&anchor(DocRef::block(1), &doc), &doc, shown(&[])),
             Excerpt::Image("bare.png".into())
         );
     }
@@ -196,7 +198,7 @@ mod tests {
         let doc = MarkdownDoc::parse("| Shot |\n| ---- |\n| ![The queue](queue.png) |\n");
 
         assert_eq!(
-            excerpt(&anchor(DocSpot::cell(0, 1, 0), &doc), &doc, shown(&[])),
+            excerpt(&anchor(DocRef::cell(0, 1, 0), &doc), &doc, shown(&[])),
             Excerpt::Image("The queue".into())
         );
     }
@@ -221,23 +223,23 @@ mod tests {
     }
 
     #[test]
-    fn a_spot_with_no_rendered_text_shows_its_kind() {
+    fn a_ref_with_no_rendered_text_shows_its_kind() {
         let doc = MarkdownDoc::parse("```\n```\n\n| A |\n| - |\n| b |\n");
 
         assert_eq!(
             excerpt(
-                &anchor(DocSpot::block(0), &doc),
+                &anchor(DocRef::block(0), &doc),
                 &doc,
-                shown(&[(DocSpot::block(0), "  \n")])
+                shown(&[(DocRef::block(0), "  \n")])
             ),
             text("Code block")
         );
         assert_eq!(
-            excerpt(&anchor(DocSpot::block(1), &doc), &doc, shown(&[])),
+            excerpt(&anchor(DocRef::block(1), &doc), &doc, shown(&[])),
             text("Table")
         );
         assert_eq!(
-            excerpt(&anchor(DocSpot::cell(1, 1, 0), &doc), &doc, shown(&[])),
+            excerpt(&anchor(DocRef::cell(1, 1, 0), &doc), &doc, shown(&[])),
             text("Table cell")
         );
     }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use markdown::mdast::{AlignKind, Node};
 use markdown::{ParseOptions, to_mdast};
 
-use crate::content::doc_image::{SpotImages, spot_images};
+use crate::content::doc_image::{ImagesRef, images_ref};
 use crate::content::markdown::{Definitions, plain_text, position_of, rendered_for_display};
 
 const HEADER_ROW: usize = 0;
@@ -35,7 +35,7 @@ pub struct Cell {
     pub source: Arc<str>,
     pub accessible_name: Arc<str>,
     pub rendered: Arc<str>,
-    pub images: SpotImages,
+    pub images: ImagesRef,
 }
 
 impl Table {
@@ -109,7 +109,7 @@ impl Cell {
             }
         };
         let first_column = column_at(source, start.offset);
-        let images = spot_images(cell, source, &definitions.images, definitions.is_attached);
+        let images = images_ref(cell, source, &definitions.images, definitions.is_attached);
         Self {
             line: start.line,
             columns: first_column..=first_column + text.chars().count().saturating_sub(1),
@@ -235,8 +235,8 @@ mod tests {
             .map(|cell| cell.images.all().iter().map(|image| &*image.name).collect())
             .collect();
         assert_eq!(carried, [vec!["queue.png"], vec!["icon.png"], vec![]]);
-        assert!(matches!(table.rows[0][0].images, SpotImages::Standalone(_)));
-        assert!(matches!(table.rows[0][1].images, SpotImages::InText(_)));
+        assert!(matches!(table.rows[0][0].images, ImagesRef::Standalone(_)));
+        assert!(matches!(table.rows[0][1].images, ImagesRef::InText(_)));
     }
 
     #[test]

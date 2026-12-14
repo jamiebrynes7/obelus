@@ -8,9 +8,9 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{BlockKind, CellAlignment, MarkdownDoc, RowPlace, SpotImages, Table};
+use crate::content::{BlockKind, CellAlignment, ImagesRef, MarkdownDoc, RowPlace, Table};
 use crate::ui::QueueWindow;
-use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocSpot, recorded_location};
+use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocRef, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::comments_column::{EmptyHint, ListedCard, comments_column};
 use crate::ui::content::{ContentColumns, OpenDecision};
@@ -19,7 +19,7 @@ use crate::ui::drawn_image::drawn_image_row;
 use crate::ui::excerpt::{Excerpt, excerpt};
 use crate::ui::finished_annotation::recorded_annotation;
 use crate::ui::image_regions::{OutlinedRegions, RecordedRegion, recorded_regions};
-use crate::ui::shown_doc::{ShownDoc, SpotContent};
+use crate::ui::shown_doc::{ContentRef, ShownDoc};
 use crate::ui::table_of_contents::table_of_contents;
 
 const READING_WIDTH: Pixels = px(720.);
@@ -83,8 +83,8 @@ fn drafted_cards<'a>(
 }
 
 fn excerpt_of(anchor: &DocAnchor, shown: &ShownDoc, cx: &App) -> Excerpt {
-    excerpt(anchor, &shown.annotated().doc, |spot| {
-        shown.first_rendered_line(spot, cx)
+    excerpt(anchor, &shown.annotated().doc, |doc_ref| {
+        shown.first_rendered_line(doc_ref, cx)
     })
 }
 
@@ -112,7 +112,7 @@ pub fn annotate_view(
     let (comments, commentable, commenting, outlined) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();
-            let commenting = spots_with_unsaved_comments(draft);
+            let commenting = refs_with_unsaved_comments(draft);
             let cards = drafted_cards(shown, draft).map(|(anchor, annotation)| {
                 let location = anchor.location(doc);
                 let element = div()
@@ -157,7 +157,7 @@ pub fn annotate_view(
     );
     shown.comments_list().forget_all_but(&commented);
     let blocks = (0..doc.blocks().len()).map(|index| {
-        let state = spot_state(commentable, &commenting, DocSpot::block(index));
+        let state = ref_state(commentable, &commenting, DocRef::block(index));
         let previous = index
             .checked_sub(1)
             .map(|previous| doc.blocks()[previous].kind);
@@ -226,12 +226,12 @@ fn doc_row(text: AnyElement) -> Div {
         .child(div().flex_1().min_w_0().max_w(READING_WIDTH).child(text))
 }
 
-fn spots_with_unsaved_comments(draft: &DecisionDraft) -> Vec<DocSpot> {
+fn refs_with_unsaved_comments(draft: &DecisionDraft) -> Vec<DocRef> {
     draft
         .annotations()
         .iter()
         .filter(|annotation| !annotation.is_saved())
-        .filter_map(|annotation| Some(annotation.anchor.on_doc()?.spot()))
+        .filter_map(|annotation| Some(annotation.anchor.on_doc()?.doc_ref()))
         .collect()
 }
 
@@ -242,8 +242,8 @@ enum BlockState {
     Commenting,
 }
 
-fn spot_state(commentable: bool, commenting: &[DocSpot], spot: DocSpot) -> BlockState {
-    match (commentable, commenting.contains(&spot)) {
+fn ref_state(commentable: bool, commenting: &[DocRef], doc_ref: DocRef) -> BlockState {
+    match (commentable, commenting.contains(&doc_ref)) {
         (false, _) => BlockState::ReadOnly,
         (true, false) => BlockState::Commentable,
         (true, true) => BlockState::Commenting,
@@ -296,7 +296,7 @@ fn recorded_cards(
 fn markdown_block(
     shown: &ShownDoc,
     view: BlockView,
-    commenting: &[DocSpot],
+    commenting: &[DocRef],
     outlined: &OutlinedRegions,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
@@ -310,7 +310,7 @@ fn markdown_block(
         BlockState::ReadOnly
     };
     let is_table = block.table.is_some();
-    let draws_images = shown.images_replace_text_at(DocSpot::block(index), &block.images);
+    let draws_images = shown.images_replace_text_at(DocRef::block(index), &block.images);
     let body_claimed_by_finer_targets = is_table || draws_images;
     let cells_commentable = view.commentable && takes_comments;
     div()
@@ -329,7 +329,7 @@ fn markdown_block(
             |block_div| {
                 block_div.cursor_pointer().on_click(cx.listener(
                     move |queue_window, _: &ClickEvent, window, cx| {
-                        queue_window.annotate_spot(DocSpot::block(index), window, cx)
+                        queue_window.annotate_ref(DocRef::block(index), window, cx)
                     },
                 ))
             },
@@ -349,9 +349,9 @@ fn markdown_block(
                     cx,
                 ))
             } else {
-                block_div.children(spot_content(
+                block_div.children(content_ref(
                     shown,
-                    DocSpot::block(index),
+                    DocRef::block(index),
                     &block.images,
                     outlined,
                     CellAlignment::Start,
@@ -381,7 +381,7 @@ fn markdown_block(
                 cx,
             ))
         })
-        .children(spot_outline(
+        .children(ref_outline(
             framed_state(state, body_claimed_by_finer_targets),
             BLOCK_GROUP,
             "commenting-block",
@@ -390,7 +390,7 @@ fn markdown_block(
         ))
         .when(view.pointed_out, |block_div| {
             block_div.child(
-                spot_frame(-OUTLINE_OUTSET)
+                ref_frame(-OUTLINE_OUTSET)
                     .id("pointed-out-block")
                     .test_support()
                     .border_2()
@@ -407,7 +407,7 @@ fn framed_state(state: BlockState, body_claimed_by_finer_targets: bool) -> Block
     }
 }
 
-fn spot_outline(
+fn ref_outline(
     state: BlockState,
     group: &'static str,
     commenting_id: &'static str,
@@ -418,7 +418,7 @@ fn spot_outline(
     match state {
         BlockState::ReadOnly => None,
         BlockState::Commentable => Some(
-            spot_frame(outset)
+            ref_frame(outset)
                 .border_color(transparent_black())
                 .group_hover(group, |hovered| {
                     hovered
@@ -428,7 +428,7 @@ fn spot_outline(
                 .into_any_element(),
         ),
         BlockState::Commenting => Some(
-            spot_frame(outset)
+            ref_frame(outset)
                 .id(commenting_id)
                 .test_support()
                 .border_dashed()
@@ -450,7 +450,7 @@ fn table_grid(
     shown: &ShownDoc,
     table: &Table,
     view: TableView,
-    commenting: &[DocSpot],
+    commenting: &[DocRef],
     outlined: &OutlinedRegions,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
@@ -506,8 +506,8 @@ fn table_grid(
                     let Some(cell) = cells.get(position) else {
                         return cell_box.into_any_element();
                     };
-                    let spot = DocSpot::cell(index, row, position);
-                    let state = spot_state(commentable, commenting, spot);
+                    let doc_ref = DocRef::cell(index, row, position);
+                    let state = ref_state(commentable, commenting, doc_ref);
                     cell_box
                         .role(if is_header {
                             Role::ColumnHeader
@@ -521,20 +521,20 @@ fn table_grid(
                             cell.cursor_pointer().on_click(cx.listener(
                                 move |queue_window, _: &ClickEvent, window, cx| {
                                     cx.stop_propagation();
-                                    queue_window.annotate_spot(spot, window, cx)
+                                    queue_window.annotate_ref(doc_ref, window, cx)
                                 },
                             ))
                         })
-                        .children(spot_content(
+                        .children(content_ref(
                             shown,
-                            spot,
+                            doc_ref,
                             &cell.images,
                             outlined,
                             alignment,
                             scale_factor,
                             cx,
                         ))
-                        .children(spot_outline(
+                        .children(ref_outline(
                             state,
                             CELL_GROUP,
                             "commenting-cell",
@@ -571,7 +571,7 @@ fn comment_on_whole(
                 .on_click(
                     cx.listener(move |queue_window, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        queue_window.annotate_spot(DocSpot::block(block), window, cx)
+                        queue_window.annotate_ref(DocRef::block(block), window, cx)
                     }),
                 ),
         )
@@ -601,7 +601,7 @@ fn commented_mark(block: usize, cx: &Context<QueueWindow>) -> AnyElement {
         .into_any_element()
 }
 
-fn spot_frame(outset: Pixels) -> Div {
+fn ref_frame(outset: Pixels) -> Div {
     div()
         .absolute()
         .top(outset)
@@ -644,10 +644,10 @@ fn role(kind: BlockKind) -> Role {
     }
 }
 
-fn spot_content(
+fn content_ref(
     shown: &ShownDoc,
-    spot: DocSpot,
-    images: &SpotImages,
+    doc_ref: DocRef,
+    images: &ImagesRef,
     outlined: &OutlinedRegions,
     alignment: CellAlignment,
     scale_factor: f32,
@@ -660,16 +660,16 @@ fn spot_content(
             .into_any_element()
     };
     let image_row = |images| {
-        drawn_image_row(spot, images, outlined, scale_factor, cx).map(|row| match alignment {
+        drawn_image_row(doc_ref, images, outlined, scale_factor, cx).map(|row| match alignment {
             CellAlignment::Start => row,
             CellAlignment::Center => row.justify_center(),
             CellAlignment::End => row.justify_end(),
         })
     };
-    Some(match shown.content_at(spot, images)? {
-        SpotContent::Text(text) => text_view(text),
-        SpotContent::Images(images) => image_row(images).into_any_element(),
-        SpotContent::TextAndImages(text, images) => div()
+    Some(match shown.content_at(doc_ref, images)? {
+        ContentRef::Text(text) => text_view(text),
+        ContentRef::Images(images) => image_row(images).into_any_element(),
+        ContentRef::TextAndImages(text, images) => div()
             .flex()
             .flex_col()
             .gap_2()
