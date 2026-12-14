@@ -9,7 +9,9 @@ use obelus_protocol::{
     PixelRegion,
 };
 
-use crate::content::{Block, Cell, DocImage, MarkdownDoc, RowPlace, Table};
+use crate::content::{
+    Block, Cell, CellAt, DocImage, DocRef, MarkdownDoc, Referenced, RowPlace, Table,
+};
 use crate::ui::line_ending::without_final_line_ending;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,31 +186,6 @@ fn path_on(side: DiffSide, file: &DiffFile) -> &SharedString {
     path_on_side.unwrap_or(file.path())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CellAt {
-    pub row: usize,
-    pub position: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DocRef {
-    pub block: usize,
-    pub cell: Option<CellAt>,
-}
-
-impl DocRef {
-    pub fn block(block: usize) -> Self {
-        Self { block, cell: None }
-    }
-
-    pub fn cell(block: usize, row: usize, position: usize) -> Self {
-        Self {
-            block,
-            cell: Some(CellAt { row, position }),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocAnchor {
     doc_ref: DocRef,
@@ -220,7 +197,7 @@ impl DocAnchor {
     pub fn of(doc_ref: DocRef, doc: &MarkdownDoc, file: &Path) -> Option<Self> {
         let anchored = doc.blocks().get(doc_ref.block)?;
         let lines = commentable_lines(anchored)?;
-        let Some(CellAt { row, position }) = doc_ref.cell else {
+        let Referenced::Cell(cell) = doc.resolve(doc_ref)? else {
             return Some(Self {
                 doc_ref,
                 span: FileSpan::from(FileLines {
@@ -230,7 +207,6 @@ impl DocAnchor {
                 quote: anchored.source.to_string(),
             });
         };
-        let cell = anchored.table.as_ref()?.cell(row, position)?;
         Some(Self {
             doc_ref,
             span: cell_span(cell, file)?,
@@ -316,20 +292,13 @@ fn cell_spanning(recorded: &FileSpan, doc: &MarkdownDoc, file: &Path) -> Option<
         .iter()
         .enumerate()
         .filter(|(_, block)| block.kind.takes_comments())
-        .flat_map(|(block, anchored)| {
-            anchored
-                .table
-                .iter()
-                .flat_map(|table| table.rows.iter().enumerate())
-                .flat_map(move |(row, cells)| {
-                    cells
-                        .iter()
-                        .enumerate()
-                        .map(move |(position, cell)| (DocRef::cell(block, row, position), cell))
-                })
+        .flat_map(|(index, block)| block.leaf_refs(index))
+        .find_map(|(doc_ref, referenced)| match referenced {
+            Referenced::Cell(cell) if cell_span(cell, file).as_ref() == Some(recorded) => {
+                Some(doc_ref)
+            }
+            Referenced::Block(_) | Referenced::Cell(_) => None,
         })
-        .find(|(_, cell)| cell_span(cell, file).as_ref() == Some(recorded))
-        .map(|(doc_ref, _)| doc_ref)
 }
 
 fn cell_span(cell: &Cell, file: &Path) -> Option<FileSpan> {
@@ -1077,19 +1046,7 @@ mod tests {
     }
 
     fn image_in(doc: &MarkdownDoc, doc_ref: DocRef) -> DocImage {
-        let block = &doc.blocks()[doc_ref.block];
-        match doc_ref.cell {
-            None => block.images.all()[0].clone(),
-            Some(CellAt { row, position }) => block
-                .table
-                .as_ref()
-                .unwrap()
-                .cell(row, position)
-                .unwrap()
-                .images
-                .all()[0]
-                .clone(),
-        }
+        doc.resolve(doc_ref).unwrap().images().all()[0].clone()
     }
 
     #[test]

@@ -8,6 +8,7 @@ use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::ImageDefinitions;
 
 use crate::content::doc_image::{DocImage, ImagesRef, images_ref, with_images_as_alt_text};
+use crate::content::doc_ref::{CellAt, DocRef, Referenced};
 use crate::content::markdown_table::Table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,26 +74,52 @@ impl MarkdownDoc {
         &self.blocks
     }
 
-    pub fn images_in_order(&self) -> impl Iterator<Item = (usize, &DocImage)> {
+    pub fn leaf_refs(&self) -> impl Iterator<Item = (DocRef, Referenced<'_>)> {
         self.blocks
             .iter()
             .enumerate()
-            .flat_map(|(index, block)| block.images_in_order().map(move |image| (index, image)))
+            .flat_map(|(index, block)| block.leaf_refs(index))
+    }
+
+    pub fn resolve(&self, doc_ref: DocRef) -> Option<Referenced<'_>> {
+        let block = self.blocks.get(doc_ref.block)?;
+        let Some(CellAt { row, position }) = doc_ref.cell else {
+            return Some(Referenced::Block(block));
+        };
+        block
+            .table
+            .as_ref()?
+            .cell(row, position)
+            .map(Referenced::Cell)
+    }
+
+    pub fn images_in_order(&self) -> impl Iterator<Item = (usize, &DocImage)> {
+        self.leaf_refs().flat_map(|(doc_ref, referenced)| {
+            referenced
+                .images()
+                .all()
+                .iter()
+                .map(move |image| (doc_ref.block, image))
+        })
     }
 }
 
 impl Block {
-    fn images_in_order(&self) -> Box<dyn Iterator<Item = &DocImage> + '_> {
-        match &self.table {
-            Some(table) => Box::new(
-                table
-                    .rows
-                    .iter()
-                    .flatten()
-                    .flat_map(|cell| cell.images.all()),
-            ),
-            None => Box::new(self.images.all().iter()),
-        }
+    pub fn leaf_refs(
+        &self,
+        index: usize,
+    ) -> Box<dyn Iterator<Item = (DocRef, Referenced<'_>)> + '_> {
+        let Some(table) = &self.table else {
+            return Box::new(std::iter::once((
+                DocRef::block(index),
+                Referenced::Block(self),
+            )));
+        };
+        Box::new(table.rows.iter().enumerate().flat_map(move |(row, cells)| {
+            cells.iter().enumerate().map(move |(position, cell)| {
+                (DocRef::cell(index, row, position), Referenced::Cell(cell))
+            })
+        }))
     }
 }
 
@@ -609,6 +636,43 @@ mod tests {
                 (3, "g.png"),
             ]
         );
+    }
+
+    #[test]
+    fn a_table_s_leaf_refs_are_its_cells_row_by_row_and_every_other_block_is_its_own() {
+        let doc = MarkdownDoc::parse("Intro\n\n| x | y |\n| - | - |\n| a | b |\n\nOutro\n");
+
+        let refs: Vec<_> = doc
+            .leaf_refs()
+            .map(|(doc_ref, referenced)| (doc_ref, referenced.rendered()))
+            .collect();
+        assert_eq!(
+            refs,
+            [
+                (DocRef::block(0), "Intro"),
+                (DocRef::cell(1, 0, 0), "x"),
+                (DocRef::cell(1, 0, 1), "y"),
+                (DocRef::cell(1, 1, 0), "a"),
+                (DocRef::cell(1, 1, 1), "b"),
+                (DocRef::block(2), "Outro"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ref_resolves_to_its_block_or_cell_and_a_ref_past_the_doc_to_nothing() {
+        let doc = MarkdownDoc::parse("Intro\n\n| x | y |\n| - | - |\n| a | b |\n");
+
+        let rendered = |doc_ref| doc.resolve(doc_ref).map(Referenced::rendered);
+        assert_eq!(rendered(DocRef::block(0)), Some("Intro"));
+        assert_eq!(rendered(DocRef::cell(1, 1, 0)), Some("a"));
+        assert!(matches!(
+            doc.resolve(DocRef::block(1)),
+            Some(Referenced::Block(block)) if block.kind == BlockKind::Table
+        ));
+        assert_eq!(rendered(DocRef::cell(1, 2, 0)), None);
+        assert_eq!(rendered(DocRef::cell(0, 0, 0)), None);
+        assert_eq!(rendered(DocRef::block(2)), None);
     }
 
     #[test]

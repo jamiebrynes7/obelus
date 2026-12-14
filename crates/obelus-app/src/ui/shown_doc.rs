@@ -6,8 +6,7 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::{App, AppContext, Entity, ScrollHandle};
 
-use crate::content::{AnnotatedDoc, DocImage, ImagesRef};
-use crate::ui::annotation::DocRef;
+use crate::content::{AnnotatedDoc, DocImage, DocRef, ImagesRef};
 use crate::ui::comments_column::CommentsList;
 use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
@@ -48,31 +47,16 @@ impl ShownDoc {
         let mut image_loads = HashMap::new();
         let mut first_image_in_doc_order = HashMap::new();
         let mut images_before = 0;
-        let mut show = |doc_ref: DocRef, rendered: &str, images: &ImagesRef, cx: &mut App| {
+        for (doc_ref, referenced) in annotated.doc.leaf_refs() {
+            let images = referenced.images();
             first_image_in_doc_order.insert(doc_ref, images_before);
             images_before += images.all().len();
             for image in images.all() {
                 image_loads.insert(Arc::clone(&image.name), ImageLoad::Loading);
             }
             if !matches!(images, ImagesRef::Standalone(_)) {
-                let text = cx.new(|cx| TextViewState::markdown(rendered, cx));
+                let text = cx.new(|cx| TextViewState::markdown(referenced.rendered(), cx));
                 texts.push((doc_ref, text));
-            }
-        };
-        for (index, block) in annotated.doc.blocks().iter().enumerate() {
-            let Some(table) = &block.table else {
-                show(DocRef::block(index), &block.rendered, &block.images, cx);
-                continue;
-            };
-            for (row, cells) in table.rows.iter().enumerate() {
-                for (position, cell) in cells.iter().enumerate() {
-                    show(
-                        DocRef::cell(index, row, position),
-                        &cell.rendered,
-                        &cell.images,
-                        cx,
-                    );
-                }
             }
         }
         let text_index = texts
@@ -156,15 +140,16 @@ impl ShownDoc {
         self.lightbox.as_ref()
     }
 
-    pub fn images_replace_text_at(&self, doc_ref: DocRef, images: &ImagesRef) -> bool {
-        !images.all().is_empty() && !self.text_index.contains_key(&doc_ref)
+    pub fn images_replace_text_at(&self, doc_ref: DocRef) -> bool {
+        self.annotated
+            .doc
+            .resolve(doc_ref)
+            .is_some_and(|referenced| !referenced.images().all().is_empty())
+            && !self.text_index.contains_key(&doc_ref)
     }
 
-    pub fn content_at<'a>(
-        &'a self,
-        doc_ref: DocRef,
-        images: &'a ImagesRef,
-    ) -> Option<ContentRef<'a>> {
+    pub fn content_at(&self, doc_ref: DocRef) -> Option<ContentRef<'_>> {
+        let images = self.annotated.doc.resolve(doc_ref)?.images();
         let first_image = *self.first_image_in_doc_order.get(&doc_ref)?;
         let Some(index) = self.text_index.get(&doc_ref) else {
             return self

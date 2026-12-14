@@ -8,9 +8,9 @@ use gpui_kit::{
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{BlockKind, CellAlignment, ImagesRef, MarkdownDoc, RowPlace, Table};
+use crate::content::{BlockKind, CellAlignment, DocRef, MarkdownDoc, RowPlace, Table};
 use crate::ui::QueueWindow;
-use crate::ui::annotation::{AnnotationDraft, DocAnchor, DocRef, recorded_location};
+use crate::ui::annotation::{AnnotationDraft, DocAnchor, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::comments_column::{EmptyHint, ListedCard, comments_column};
 use crate::ui::content::{ContentColumns, OpenDecision};
@@ -310,7 +310,7 @@ fn markdown_block(
         BlockState::ReadOnly
     };
     let is_table = block.table.is_some();
-    let draws_images = shown.images_replace_text_at(DocRef::block(index), &block.images);
+    let draws_images = shown.images_replace_text_at(DocRef::block(index));
     let body_claimed_by_finer_targets = is_table || draws_images;
     let cells_commentable = view.commentable && takes_comments;
     div()
@@ -352,7 +352,6 @@ fn markdown_block(
                 block_div.children(content_ref(
                     shown,
                     DocRef::block(index),
-                    &block.images,
                     outlined,
                     CellAlignment::Start,
                     view.scale_factor,
@@ -528,7 +527,6 @@ fn table_grid(
                         .children(content_ref(
                             shown,
                             doc_ref,
-                            &cell.images,
                             outlined,
                             alignment,
                             scale_factor,
@@ -647,7 +645,6 @@ fn role(kind: BlockKind) -> Role {
 fn content_ref(
     shown: &ShownDoc,
     doc_ref: DocRef,
-    images: &ImagesRef,
     outlined: &OutlinedRegions,
     alignment: CellAlignment,
     scale_factor: f32,
@@ -666,7 +663,7 @@ fn content_ref(
             CellAlignment::End => row.justify_end(),
         })
     };
-    Some(match shown.content_at(doc_ref, images)? {
+    Some(match shown.content_at(doc_ref)? {
         ContentRef::Text(text) => text_view(text),
         ContentRef::Images(images) => image_row(images).into_any_element(),
         ContentRef::TextAndImages(text, images) => div()
