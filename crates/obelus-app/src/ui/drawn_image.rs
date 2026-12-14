@@ -10,9 +10,8 @@ use obelus_protocol::{
     AttachmentData, AttachmentDetails, AttachmentKind, ImageEncoding, PixelRegion,
 };
 
-use crate::content::DocImage;
+use crate::content::{DocImage, DocRef};
 use crate::ui::QueueWindow;
-use crate::ui::annotation::DocRef;
 use crate::ui::image_regions::{OutlinedRegions, fractions_of, region_outline};
 
 const UNDECODABLE: &str = "the image could not be decoded";

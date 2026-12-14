@@ -1,7 +1,7 @@
 use gpui_kit::SharedString;
 
-use crate::content::{BlockKind, DocImage, ImagesRef, MarkdownDoc};
-use crate::ui::annotation::{DocAnchor, DocRef};
+use crate::content::{BlockKind, DocImage, DocRef, ImagesRef, MarkdownDoc};
+use crate::ui::annotation::DocAnchor;
 
 const HEADER_CELL_SEPARATOR: &str = " · ";
 
@@ -31,13 +31,10 @@ pub fn excerpt(
             None => region.image.clone().into(),
         });
     }
-    if let Some(at) = doc_ref.cell {
-        let cell = block
-            .table
-            .as_ref()
-            .and_then(|table| table.cell(at.row, at.position));
-        if let Some(cell) = cell
-            && let Some(image) = standalone_image(&cell.images)
+    if doc_ref.cell.is_some() {
+        if let Some(image) = doc
+            .resolve(doc_ref)
+            .and_then(|referenced| standalone_image(referenced.images()))
         {
             return Excerpt::Image(image_name(image));
         }

@@ -12,10 +12,10 @@ use gpui_kit::{
 };
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
-use crate::content::{LoadFailure, OpenSession, Resolved, SessionContent};
+use crate::content::{DocRef, LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
-use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DocRef, DraftAnchor};
+use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
 use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
