@@ -33,6 +33,7 @@ mod recorded_decision;
 mod redraw;
 mod review_description;
 mod reviewed_files;
+mod selection_gestures;
 mod session_header;
 mod session_labels;
 mod shown_content;

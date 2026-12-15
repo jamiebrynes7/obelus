@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use gpui_kit::base::TextSelection;
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffLinePosition, DiffMode};
+use gpui_kit::component::diff::DiffMode;
 use gpui_kit::{
-    App, AppContext, Context, ElementId, Entity, EntityId, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled,
-    Subscription, Task, Window, div, px,
+    App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task,
+    Window, div, px,
 };
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
@@ -29,6 +29,7 @@ use crate::ui::lightbox::{
 use crate::ui::matches::Findable;
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
+use crate::ui::selection_gestures::{LinesSelected, SelectionGestureFollowers};
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
@@ -59,7 +60,6 @@ pub struct QueueWindow {
     navigator_column: NavigatorColumn,
     comments_column: CommentsColumn,
     pointings_started: u64,
-    annotating_selections_of: Option<(EntityId, Subscription)>,
     find_bar: Option<FindBar>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
@@ -121,7 +121,6 @@ impl QueueWindow {
             navigator_column: NavigatorColumn::default(),
             comments_column: CommentsColumn::default(),
             pointings_started: 0,
-            annotating_selections_of: None,
             find_bar: None,
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
@@ -495,31 +494,6 @@ impl QueueWindow {
         .detach();
     }
 
-    fn annotate_selections_of_the_open_diff(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(review) = self.shown_diff() else {
-            self.annotating_selections_of = None;
-            return;
-        };
-        let state = review.state().clone();
-        if self
-            .annotating_selections_of
-            .as_ref()
-            .is_some_and(|(followed, _)| *followed == state.entity_id())
-        {
-            return;
-        }
-        let subscription = cx.subscribe_in(&state, window, |this, state, event, window, cx| {
-            let finished = this
-                .shown_diff_mut()
-                .filter(|review| review.state() == state)
-                .and_then(|review| review.follow_line_number_selection(event, cx));
-            if let Some(anchor) = finished {
-                this.annotate(DraftAnchor::Diff(anchor), window, cx);
-            }
-        });
-        self.annotating_selections_of = Some((state.entity_id(), subscription));
-    }
-
     pub fn annotate_ref(&mut self, doc_ref: DocRef, window: &mut Window, cx: &mut Context<Self>) {
         let anchor = self.shown_doc().and_then(|shown| {
             DocAnchor::of(doc_ref, &shown.annotated().doc, &shown.annotated().path)
@@ -594,40 +568,6 @@ impl QueueWindow {
         let annotated = annotation.id.clone();
         window.focus(&comment, cx);
         Some(annotated)
-    }
-
-    pub fn hover_diff_line(&mut self, line: &DiffLinePosition, cx: &mut Context<Self>) {
-        if let Some(review) = self.shown_diff_mut()
-            && review.marker_moved_to(line, cx)
-        {
-            cx.notify();
-        }
-    }
-
-    pub fn start_marker_selection(
-        &mut self,
-        line: &DiffLinePosition,
-        extending: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(review) = self.shown_diff_mut() {
-            review.start_marker_selection(line, extending, cx);
-        }
-    }
-
-    pub fn abandon_marker_selection(&mut self) {
-        if let Some(review) = self.shown_diff_mut() {
-            review.abandon_marker_selection();
-        }
-    }
-
-    pub fn finish_marker_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let finished = self
-            .shown_diff_mut()
-            .and_then(|review| review.finish_marker_selection(cx));
-        if let Some(anchor) = finished {
-            self.annotate(DraftAnchor::Diff(anchor), window, cx);
-        }
     }
 
     fn shown_doc(&self) -> Option<&ShownDoc> {
@@ -1077,9 +1017,18 @@ impl Render for QueueWindow {
                 cx,
             )
         });
-        self.annotate_selections_of_the_open_diff(window, cx);
         if let Some(review) = self.shown_diff_mut() {
             review.prepare_file_filter(window, cx);
+            review.follow_selection_gestures_once(|selection_gestures| SelectionGestureFollowers {
+                _redraw: cx.observe(selection_gestures, |_, _, cx| cx.notify()),
+                _annotate: cx.subscribe_in(
+                    selection_gestures,
+                    window,
+                    |this, _, LinesSelected(anchor), window, cx| {
+                        this.annotate(DraftAnchor::Diff(anchor.clone()), window, cx);
+                    },
+                ),
+            });
         }
         let decidable = self.decidable_session(cx);
         if let Some(id) = &decidable
