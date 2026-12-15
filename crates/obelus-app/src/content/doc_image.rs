@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
 use markdown::mdast::Node;
-use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::{ImageDefinitions, is_remote_image_reference};
 
-use crate::content::markdown::{escaped, position_of};
+use crate::content::markdown::{escaped, parsed, position_of};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocImage {
@@ -78,8 +77,7 @@ fn alt_of(image: &Node) -> &str {
 const IN_TEXT_MARK: &str = "🖼\u{FE0F}";
 
 pub(super) fn with_images_as_alt_text(rendered: &str, images: &ImagesRef) -> String {
-    let root = to_mdast(rendered, &ParseOptions::gfm())
-        .expect("markdown parses without error unless MDX is enabled");
+    let root = parsed(rendered);
     let in_text: &[DocImage] = match images {
         ImagesRef::InText(in_text) => in_text,
         ImagesRef::None | ImagesRef::Standalone(_) => &[],
@@ -124,7 +122,7 @@ mod tests {
     use super::*;
 
     fn images_in(markdown: &str) -> ImagesRef {
-        let root = to_mdast(markdown, &ParseOptions::gfm()).unwrap();
+        let root = parsed(markdown);
         let definitions = ImageDefinitions::of(&root);
         let paragraph = &root.children().unwrap()[0];
         images_ref(paragraph, markdown, &definitions, &|_| true)

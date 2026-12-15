@@ -1,7 +1,7 @@
 use gpui_kit::component::diff::{DiffFile, DiffMode};
 use gpui_kit::{App, SharedString};
 
-use crate::content::{AnnotatedDoc, SessionContent};
+use crate::content::{AnnotatedDoc, SessionContent, markdown_as_plain_text};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::matches::Findable;
 use crate::ui::reviewed_files::ReviewedFiles;
@@ -25,8 +25,28 @@ pub enum ShownPatch<Diff> {
 }
 
 pub struct ReviewDescription {
-    pub text: SharedString,
+    markdown: SharedString,
+    accessible_name: SharedString,
     pub collapsed: bool,
+}
+
+impl ReviewDescription {
+    fn expanded(markdown: String) -> Self {
+        let accessible_name = markdown_as_plain_text(&markdown);
+        Self {
+            markdown: markdown.into(),
+            accessible_name: accessible_name.into(),
+            collapsed: false,
+        }
+    }
+
+    pub fn markdown(&self) -> &SharedString {
+        &self.markdown
+    }
+
+    pub fn accessible_name(&self) -> &SharedString {
+        &self.accessible_name
+    }
 }
 
 pub type ParsedContent = ShownContent<Vec<DiffFile>, AnnotatedDoc>;
@@ -36,10 +56,7 @@ impl ParsedContent {
         match content {
             SessionContent::Annotate(doc) => Self::Annotate(doc),
             SessionContent::Review { patch, description } => Self::Review {
-                description: description.map(|text| ReviewDescription {
-                    text: text.into(),
-                    collapsed: false,
-                }),
+                description: description.map(ReviewDescription::expanded),
                 patch: match DiffFile::parse(&patch) {
                     Ok(files) if files.is_empty() => ShownPatch::Empty,
                     Ok(files) => ShownPatch::Diff(files),
@@ -193,15 +210,19 @@ mod tests {
         })
     }
 
-    fn description_of(description: Option<&str>) -> Option<(String, bool)> {
+    fn description_of(description: Option<&str>) -> Option<(String, String, bool)> {
         let review = SessionContent::Review {
             patch: TWO_FILES.to_owned(),
             description: description.map(str::to_owned),
         };
         match ParsedContent::parse(review) {
-            ShownContent::Review { description, .. } => {
-                description.map(|description| (description.text.to_string(), description.collapsed))
-            }
+            ShownContent::Review { description, .. } => description.map(|description| {
+                (
+                    description.markdown.to_string(),
+                    description.accessible_name.to_string(),
+                    description.collapsed,
+                )
+            }),
             ShownContent::Annotate(_) => panic!("a review session was shown as a doc"),
         }
     }
@@ -226,7 +247,24 @@ mod tests {
     fn a_review_description_is_shown_expanded_when_the_review_opens() {
         assert_eq!(
             description_of(Some("Start with `queue.rs`.\n")),
-            Some(("Start with `queue.rs`.\n".to_owned(), false))
+            Some((
+                "Start with `queue.rs`.\n".to_owned(),
+                "Start with queue.rs.".to_owned(),
+                false
+            ))
+        );
+    }
+
+    #[test]
+    fn a_review_descriptions_accessible_name_is_its_markdown_as_plain_text() {
+        let markdown =
+            "# Why\n\nStart *here*, then read [the spec](docs/spec.md).\n\n- one\n- two\n";
+
+        let (_, accessible_name, _) = description_of(Some(markdown)).unwrap();
+
+        assert_eq!(
+            accessible_name,
+            "Why Start here, then read the spec. one two"
         );
     }
 

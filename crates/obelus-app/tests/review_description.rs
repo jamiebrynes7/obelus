@@ -10,7 +10,8 @@ use obelus_protocol::test_support::review_session;
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
 
-const DESCRIPTION: &str = "# Why\n\nStart with `a.txt`.\n";
+const DESCRIPTION: &str = "# Why\n\nStart with *`a.txt`*.\n";
+const DESCRIPTION_READ_ALOUD: &str = "Why Start with a.txt.";
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
@@ -103,7 +104,7 @@ fn a_review_shows_its_description_above_the_diff_and_it_collapses(cx: &mut TestA
     open(cx, window, "Described", &id);
 
     wait_until(cx, window, "the description is shown", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
     });
 
     act(cx, window, |window, cx| {
@@ -119,7 +120,7 @@ fn a_review_shows_its_description_above_the_diff_and_it_collapses(cx: &mut TestA
         window.click("toggle-review-description", cx);
     });
     wait_until(cx, window, "the description is shown again", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
             && window.try_find_by_label("Hide description").is_some()
     });
 }
@@ -142,7 +143,7 @@ fn a_collapsed_description_opens_expanded_when_its_review_is_opened_again(cx: &m
     open(cx, window, "First", &first);
 
     wait_until(cx, window, "the description is shown again", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
     });
 }
 
@@ -180,7 +181,7 @@ fn a_decided_review_still_shows_its_description(cx: &mut TestAppContext) {
     open(cx, window, "Described", &id);
 
     wait_until(cx, window, "the description is shown", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
     });
 }
 
@@ -191,7 +192,7 @@ fn clicking_the_description_header_collapses_and_expands_it(cx: &mut TestAppCont
     let window = start_app(&daemon, cx);
     open(cx, window, "Described", &id);
     wait_until(cx, window, "the description is shown", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
     });
 
     act(cx, window, |window, cx| {
@@ -206,7 +207,7 @@ fn clicking_the_description_header_collapses_and_expands_it(cx: &mut TestAppCont
         window.click("review-description-header", cx);
     });
     wait_until(cx, window, "the description is shown again", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
             && window.try_find_by_label("Hide description").is_some()
     });
 }
@@ -218,7 +219,7 @@ fn clicking_the_description_text_leaves_it_shown(cx: &mut TestAppContext) {
     let window = start_app(&daemon, cx);
     open(cx, window, "Described", &id);
     wait_until(cx, window, "the description is shown", |window, _| {
-        shown_description(window).as_deref() == Some(DESCRIPTION)
+        shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
     });
 
     act(cx, window, |window, cx| {
@@ -228,6 +229,9 @@ fn clicking_the_description_text_leaves_it_shown(cx: &mut TestAppContext) {
 
     act(cx, window, |window, cx| {
         window.render_frame(cx);
-        assert_eq!(shown_description(window).as_deref(), Some(DESCRIPTION));
+        assert_eq!(
+            shown_description(window).as_deref(),
+            Some(DESCRIPTION_READ_ALOUD)
+        );
     });
 }

@@ -54,8 +54,7 @@ impl MarkdownDoc {
     }
 
     pub fn parse_with_attachments(source: &str, is_attached: &dyn Fn(&str) -> bool) -> Self {
-        let root = to_mdast(source, &ParseOptions::gfm())
-            .expect("markdown parses without error unless MDX is enabled");
+        let root = parsed(source);
         let mut verbatim = HashMap::new();
         collect_definitions(&root, source, &mut verbatim);
         let definitions = Definitions {
@@ -351,6 +350,23 @@ fn rendered_with_its_definitions<'a>(
         return body.to_owned();
     }
     format!("{body}\n\n{}", in_scope.join("\n"))
+}
+
+pub(super) fn parsed(source: &str) -> Node {
+    to_mdast(source, &ParseOptions::gfm())
+        .expect("markdown parses without error unless MDX is enabled")
+}
+
+pub fn markdown_as_plain_text(source: &str) -> String {
+    parsed(source)
+        .children()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(plain_text)
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(super) fn plain_text(node: &Node) -> String {
