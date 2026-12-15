@@ -22,6 +22,7 @@ use obelus_protocol::{Decision, SessionSummary};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{LineAnchor, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
@@ -343,7 +344,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
     let mut placed = Vec::new();
     let mut unplaced = Vec::new();
     for (index, annotation) in decision.ruling.annotations.iter().enumerate() {
-        let id = ElementId::from(("recorded-annotation", index));
+        let id = ElementId::from(AnnotationId::Recorded(index));
         match LineAnchor::of_recorded(annotation, state.files(), |line| state.has_line(line)) {
             Some(anchor) => placed.push((id, anchor, annotation.comment.clone())),
             None => unplaced.push(recorded_annotation(
@@ -413,14 +414,14 @@ fn drafted_diff(
             .filter_map(|annotation| {
                 let location = annotation.anchor.on_diff()?.location();
                 let card = AnnotationCard::of(annotation, Some(location), cx);
-                Some((annotation.id.clone(), card))
+                Some((ElementId::from(annotation.id), card))
             })
             .collect(),
     );
     diff.annotations(draft.annotations().iter().filter_map(|annotation| {
         let lines = annotation.anchor.on_diff()?;
         Some(DiffAnnotation::line(
-            annotation.id.clone(),
+            annotation.id,
             lines.last_line().clone(),
         ))
     }))

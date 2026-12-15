@@ -1,18 +1,18 @@
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, Axis, ClickEvent, Context, DragMoveEvent, ElementId, Empty, IntoElement,
-    ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Styled, TestSupportExt,
-    Window, div, prelude::*, px, transparent_black,
+    AnyElement, App, Axis, ClickEvent, Context, DragMoveEvent, Empty, IntoElement, ParentElement,
+    Pixels, Render, Role, ScrollHandle, SharedString, Styled, TestSupportExt, Window, div,
+    prelude::*, px, transparent_black,
 };
 
 use crate::ui::QueueWindow;
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::column::column_header;
 use crate::ui::excerpt::Excerpt;
 
@@ -67,19 +67,19 @@ struct ListState {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Revealing {
-    Card(ElementId),
+    Card(AnnotationId),
     FirstOnBlock(usize),
 }
 
 pub struct ListedCard {
     pub block: Option<usize>,
-    pub id: ElementId,
+    pub id: AnnotationId,
     pub excerpt: Excerpt,
     pub element: AnyElement,
 }
 
 impl CommentsList {
-    pub fn reveal(&self, card: ElementId) {
+    pub fn reveal(&self, card: AnnotationId) {
         self.0.borrow_mut().revealing = Some(Revealing::Card(card));
     }
 
@@ -287,7 +287,7 @@ fn listed_card(card: ListedCard, located: bool, cx: &Context<QueueWindow>) -> An
     let theme = cx.theme();
     let excerpt = excerpt_line(card.block, card.excerpt, cx);
     div()
-        .id(ElementId::NamedChild(Arc::new(card.id), "listed".into()))
+        .id(card.id.listed())
         .test_support()
         .flex_none()
         .rounded_md()
@@ -357,7 +357,7 @@ mod tests {
     fn listed(block: Option<usize>, id: usize) -> ListedCard {
         ListedCard {
             block,
-            id: ElementId::from(("annotation", id)),
+            id: AnnotationId::Drafted(id),
             excerpt: Excerpt::Text("excerpt".into()),
             element: Empty.into_any_element(),
         }
@@ -405,17 +405,11 @@ mod tests {
         let comments = [listed(Some(0), 4), listed(Some(2), 1), listed(None, 7)];
 
         assert_eq!(
-            revealed_index(
-                &Revealing::Card(ElementId::from(("annotation", 1usize))),
-                &comments
-            ),
+            revealed_index(&Revealing::Card(AnnotationId::Drafted(1)), &comments),
             Some(1)
         );
         assert_eq!(
-            revealed_index(
-                &Revealing::Card(ElementId::from(("annotation", 9usize))),
-                &comments
-            ),
+            revealed_index(&Revealing::Card(AnnotationId::Drafted(9)), &comments),
             None
         );
     }

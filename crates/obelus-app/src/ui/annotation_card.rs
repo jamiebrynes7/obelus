@@ -5,12 +5,13 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Enter, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, IntoElement, KeyBinding,
-    ParentElement, SharedString, Styled, TestSupportExt, Window, actions, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, Entity, IntoElement, KeyBinding, ParentElement,
+    SharedString, Styled, TestSupportExt, Window, actions, div, prelude::*,
 };
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::AnnotationDraft;
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::finished_annotation::{LOCATION_ID, finished_annotation};
 
 actions!(annotation_card, [LeaveAnnotationComment]);
@@ -61,9 +62,9 @@ impl AnnotationCard {
             comment: annotation.comment.clone(),
             is_saved: annotation.is_saved(),
             can_save: annotation.can_save(cx),
-            save: annotation_listener(annotation.id.clone(), QueueWindow::save_annotation, cx),
+            save: annotation_listener(annotation.id, QueueWindow::save_annotation, cx),
             save_on_secondary_enter: {
-                let id = annotation.id.clone();
+                let id = annotation.id;
                 Rc::new(cx.listener(move |queue_window, enter: &Enter, window, cx| {
                     if enter.secondary {
                         queue_window.save_annotation(&id, window, cx)
@@ -72,10 +73,10 @@ impl AnnotationCard {
                     }
                 }))
             },
-            edit: annotation_listener(annotation.id.clone(), QueueWindow::edit_annotation, cx),
-            cancel: annotation_listener(annotation.id.clone(), QueueWindow::cancel_annotation, cx),
+            edit: annotation_listener(annotation.id, QueueWindow::edit_annotation, cx),
+            cancel: annotation_listener(annotation.id, QueueWindow::cancel_annotation, cx),
             leave: {
-                let id = annotation.id.clone();
+                let id = annotation.id;
                 Rc::new(cx.listener(
                     move |queue_window, _: &LeaveAnnotationComment, window, cx| {
                         queue_window.leave_annotation_comment(&id, window, cx)
@@ -83,7 +84,7 @@ impl AnnotationCard {
                 ))
             },
             remove: annotation_listener(
-                annotation.id.clone(),
+                annotation.id,
                 |queue_window, id, _, cx| queue_window.remove_annotation(id, cx),
                 cx,
             ),
@@ -224,8 +225,8 @@ fn card_action(
 }
 
 fn annotation_listener(
-    id: ElementId,
-    act: fn(&mut QueueWindow, &ElementId, &mut Window, &mut Context<QueueWindow>),
+    id: AnnotationId,
+    act: fn(&mut QueueWindow, &AnnotationId, &mut Window, &mut Context<QueueWindow>),
     cx: &Context<QueueWindow>,
 ) -> ClickHandler {
     Rc::new(

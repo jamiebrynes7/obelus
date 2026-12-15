@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{AnnotationId, listed_titles};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, review_filing};
 use obelus_protocol::{NewSession, SessionId};
@@ -193,7 +193,7 @@ fn an_entry_is_marked_while_its_section_carries_a_comment(cx: &mut TestAppContex
 
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("cancel-annotation", cx)
     });
     wait_until(cx, window, "no entry is marked", |window, _| {

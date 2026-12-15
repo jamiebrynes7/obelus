@@ -8,7 +8,7 @@ use gpui_kit::{
     size,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{choose_verdict, listed_titles};
+use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::test_support::file_lines;
@@ -263,7 +263,7 @@ fn a_reopened_lightbox_places_a_region_card_by_its_measured_height_without_furth
         !is_open(window, cx)
     });
 
-    let card = ("annotation", 0usize);
+    let card = AnnotationId::Drafted(0);
     act(cx, window, |window, cx| {
         click_then_leave_undrawn(window, ("drawn-image", 0usize), cx);
         draw_only_the_frames_the_window_asks_for(window, cx);
@@ -342,7 +342,7 @@ fn deciding_with_an_unsaved_comment_closes_the_lightbox_to_reveal_it(cx: &mut Te
     });
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("annotation-comment", cx);
         window.input("ship it when?", cx);
     });
@@ -389,7 +389,7 @@ fn comment_in_lightbox(cx: &mut TestAppContext, window: AnyWindowHandle, comment
     type_region_comment(cx, window, comment);
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("save-annotation", cx)
     });
 }
@@ -403,7 +403,7 @@ fn type_region_comment(cx: &mut TestAppContext, window: AnyWindowHandle, comment
     );
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("annotation-comment", cx);
         window.input(comment, cx);
     });
@@ -456,7 +456,7 @@ fn a_region_drawn_in_the_lightbox_reaches_the_decision_in_the_images_own_pixels(
                     .within(("block", 1usize))
                     .try_find(("image-region", 0usize))
                     .is_some()
-                && window.try_find(("annotation", 0usize)).is_some()
+                && window.try_find(AnnotationId::Drafted(0)).is_some()
         },
     );
     act(cx, window, |window, cx| {
@@ -509,7 +509,7 @@ fn clicking_a_region_edits_its_comment_and_removing_it_in_the_margin_clears_its_
     );
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("cancel-annotation", cx)
     });
     wait_until(cx, window, "the edit is cancelled", |window, _| {
@@ -523,7 +523,7 @@ fn clicking_a_region_edits_its_comment_and_removing_it_in_the_margin_clears_its_
     });
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("remove-annotation", cx)
     });
     open_lightbox_in(cx, window);
@@ -582,7 +582,7 @@ fn escape_in_a_region_comment_leaves_it_unsaved_and_a_second_escape_closes_the_l
     });
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("save-annotation", cx)
     });
     act(cx, window, |window, cx| {
@@ -645,7 +645,7 @@ fn a_decided_sessions_regions_are_outlined_inline_and_in_a_read_only_lightbox_th
         assert!(lightbox_has(window, "lightbox-zoom"));
         assert!(lightbox_has(window, "lightbox-pan"));
         assert!(!lightbox_has(window, "lightbox-region"));
-        assert!(!lightbox_has(window, ("recorded-annotation", 0usize)));
+        assert!(!lightbox_has(window, AnnotationId::Recorded(0)));
     });
 
     act(cx, window, |window, cx| {
@@ -658,8 +658,8 @@ fn a_decided_sessions_regions_are_outlined_inline_and_in_a_read_only_lightbox_th
         window,
         "the hovered region's comment is shown",
         |window, _| {
-            lightbox_has(window, ("recorded-annotation", 0usize))
-                && window.find_all(("recorded-annotation", 0usize)).len() == 1
+            lightbox_has(window, AnnotationId::Recorded(0))
+                && window.find_all(AnnotationId::Recorded(0)).len() == 1
         },
     );
 
@@ -668,7 +668,7 @@ fn a_decided_sessions_regions_are_outlined_inline_and_in_a_read_only_lightbox_th
         cx,
         window,
         "the comment is hidden once the pointer leaves its region",
-        |window, _| !lightbox_has(window, ("recorded-annotation", 0usize)),
+        |window, _| !lightbox_has(window, AnnotationId::Recorded(0)),
     );
 }
 
@@ -781,7 +781,7 @@ fn the_arrow_keys_in_a_region_comment_move_its_caret_and_leave_the_image_open(
 
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("save-annotation", cx)
     });
     act(cx, window, |window, cx| {

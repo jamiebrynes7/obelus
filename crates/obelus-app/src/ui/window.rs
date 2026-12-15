@@ -6,9 +6,9 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::{
-    App, AppContext, Context, ElementId, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task,
-    Window, div, px,
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task, Window, div,
+    px,
 };
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
@@ -16,6 +16,7 @@ use crate::content::{DocRef, LoadFailure, OpenSession, Resolved, SessionContent}
 use crate::daemon::{Connection, Link};
 use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
 use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
@@ -407,7 +408,7 @@ impl QueueWindow {
                     .and_then(|anchor| lightbox.region_of(anchor))
                     .is_some_and(|region| lightbox.fractions_of(region).contains(&at))
             })
-            .map(|annotation| (annotation.id.clone(), annotation.is_saved()))
+            .map(|annotation| (annotation.id, annotation.is_saved()))
         else {
             return;
         };
@@ -507,7 +508,7 @@ impl QueueWindow {
         self.reveal_in_comments_column(annotated);
     }
 
-    fn reveal_in_comments_column(&mut self, card: ElementId) {
+    fn reveal_in_comments_column(&mut self, card: AnnotationId) {
         if let Some(shown) = self.shown_doc() {
             shown.comments_list().reveal(card);
         }
@@ -559,13 +560,13 @@ impl QueueWindow {
         anchor: DraftAnchor,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<ElementId> {
+    ) -> Option<AnnotationId> {
         let id = self.decidable_session(cx)?;
         let draft = self.decision_drafts.get_mut(&id)?;
         cx.notify();
         let annotation = draft.annotate(anchor, window, cx)?;
         let comment = annotation.comment.focus_handle(cx);
-        let annotated = annotation.id.clone();
+        let annotated = annotation.id;
         window.focus(&comment, cx);
         Some(annotated)
     }
@@ -786,7 +787,7 @@ impl QueueWindow {
 
     fn reveal_annotation(
         &mut self,
-        annotation: &ElementId,
+        annotation: &AnnotationId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -815,7 +816,7 @@ impl QueueWindow {
                         .update(cx, |state, cx| state.scroll_to_line(last_line, cx));
                 }
             }
-            DraftAnchor::Doc(_) => self.reveal_in_comments_column(annotation.clone()),
+            DraftAnchor::Doc(_) => self.reveal_in_comments_column(*annotation),
         }
         window.focus(&comment, cx);
         cx.notify();
@@ -823,7 +824,7 @@ impl QueueWindow {
 
     pub fn save_annotation(
         &mut self,
-        annotation: &ElementId,
+        annotation: &AnnotationId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -836,7 +837,7 @@ impl QueueWindow {
 
     pub fn edit_annotation(
         &mut self,
-        annotation: &ElementId,
+        annotation: &AnnotationId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -852,7 +853,7 @@ impl QueueWindow {
 
     pub fn cancel_annotation(
         &mut self,
-        annotation: &ElementId,
+        annotation: &AnnotationId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -877,7 +878,7 @@ impl QueueWindow {
 
     pub fn leave_annotation_comment(
         &mut self,
-        annotation: &ElementId,
+        annotation: &AnnotationId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -893,7 +894,7 @@ impl QueueWindow {
 
     fn editable_annotation(
         &mut self,
-        annotation: &ElementId,
+        annotation: &AnnotationId,
         cx: &App,
     ) -> Option<&mut AnnotationDraft> {
         let id = self.decidable_session(cx)?;
@@ -902,7 +903,7 @@ impl QueueWindow {
             .annotation_mut(annotation)
     }
 
-    pub fn remove_annotation(&mut self, annotation: &ElementId, cx: &mut Context<Self>) {
+    pub fn remove_annotation(&mut self, annotation: &AnnotationId, cx: &mut Context<Self>) {
         let Some(id) = self.decidable_session(cx) else {
             return;
         };
@@ -1137,7 +1138,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
-    use gpui_kit::{TestAppContext, WindowHandle, point};
+    use gpui_kit::{ElementId, TestAppContext, WindowHandle, point};
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::{
         PATCH_SNAPSHOT, annotate_filing, annotate_session, review_session, session_id, summary,

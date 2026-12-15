@@ -1,6 +1,8 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{Bounds, Pixels, Point, point, px};
 
+use obelus_app::test_support::AnnotationId;
+
 use crate::harness::Harness;
 use crate::scenarios::Scenario;
 use crate::scenarios::drawn_image::{
@@ -107,7 +109,7 @@ fn comment_on_region(
     })?;
     harness.update_window(|window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("annotation-comment", cx);
         window.input(comment, cx);
     })
@@ -125,7 +127,7 @@ fn save_the_sidebar_comment(harness: &mut Harness) -> anyhow::Result<()> {
     comment_on_the_sidebar(harness)?;
     harness.update_window(|window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("save-annotation", cx)
     })?;
     harness.wait_until("the region is outlined in the lightbox", |window, _| {
@@ -153,7 +155,7 @@ fn lightbox_with_a_saved_region_near_the_bottom(harness: &mut Harness) -> anyhow
     )?;
     harness.update_window(|window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("save-annotation", cx)
     })?;
     harness.wait_until(
@@ -166,7 +168,7 @@ fn lightbox_with_a_saved_region_near_the_bottom(harness: &mut Harness) -> anyhow
                 .is_some_and(|_| {
                     let card = window
                         .within("lightbox")
-                        .find(("annotation", 0usize))
+                        .find(AnnotationId::Drafted(0))
                         .bounds();
                     card.bottom() <= stage.bottom() && card.top() >= stage.top()
                 })
@@ -183,7 +185,7 @@ fn lightbox_with_a_saved_region_across_the_image(harness: &mut Harness) -> anyho
     )?;
     harness.update_window(|window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("save-annotation", cx)
     })?;
     harness.wait_until(
@@ -227,6 +229,6 @@ fn doc_image_with_a_region_comment(harness: &mut Harness) -> anyhow::Result<()> 
     harness.wait_until("the region is outlined on the inline image", |window, _| {
         window.try_find("lightbox").is_none()
             && window.try_find(("image-region", 0usize)).is_some()
-            && window.try_find(("annotation", 0usize)).is_some()
+            && window.try_find(AnnotationId::Drafted(0)).is_some()
     })
 }

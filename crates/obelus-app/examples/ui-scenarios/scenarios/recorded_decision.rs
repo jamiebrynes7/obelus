@@ -1,6 +1,6 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role};
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{AnnotationId, listed_titles};
 use obelus_protocol::test_support::{annotate_filing, file_lines, review_filing};
 use obelus_protocol::{
     Anchor, Annotation, DiffLines, FileSpan, ImageRegion, NewSession, PixelRegion, Ruling,
@@ -260,7 +260,7 @@ fn decided_lightbox_hovering_an_image_region(harness: &mut Harness) -> anyhow::R
     harness.wait_until("the hovered region's comment is shown", |window, _| {
         window
             .within("lightbox")
-            .try_find(("recorded-annotation", 0usize))
+            .try_find(AnnotationId::Recorded(0))
             .is_some()
     })
 }
