@@ -12,7 +12,7 @@ use gpui_kit::{
 use crate::ui::QueueWindow;
 use crate::ui::annotation::AnnotationDraft;
 use crate::ui::annotation_id::AnnotationId;
-use crate::ui::finished_annotation::{LOCATION_ID, finished_annotation};
+use crate::ui::finished_annotation::{Frame, LOCATION_ID, finished_annotation};
 
 actions!(annotation_card, [LeaveAnnotationComment]);
 
@@ -91,9 +91,9 @@ impl AnnotationCard {
         }
     }
 
-    pub fn render(&self, editable: bool, cx: &App) -> AnyElement {
+    pub fn render(&self, editable: bool, frame: Frame, cx: &App) -> AnyElement {
         if self.is_saved {
-            self.saved(editable, cx)
+            self.saved(editable, frame, cx)
         } else {
             self.unsaved(editable, cx)
         }
@@ -177,7 +177,7 @@ impl AnnotationCard {
             .into_any_element()
     }
 
-    fn saved(&self, editable: bool, cx: &App) -> AnyElement {
+    fn saved(&self, editable: bool, frame: Frame, cx: &App) -> AnyElement {
         let (edit, remove) = (self.edit.clone(), self.remove.clone());
         let actions = div()
             .flex()
@@ -202,6 +202,7 @@ impl AnnotationCard {
             self.location.clone(),
             self.comment.read(cx).value().as_ref(),
             Some(actions.into_any_element()),
+            frame,
             cx,
         )
     }
