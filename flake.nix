@@ -40,6 +40,8 @@
 
       craneLib = (crane.mkLib pkgs).overrideToolchain buildToolchain;
 
+      appFonts = import ./nix/fonts.nix { inherit pkgs; };
+
       commonArgs = {
         pname = "obelus";
         version = (lib.importTOML ./Cargo.toml).workspace.package.version;
@@ -54,6 +56,7 @@
         strictDeps = true;
         cargoExtraArgs = "--locked --workspace";
         buildInputs = [ pkgs.libiconv ];
+        OBELUS_APP_FONTS = appFonts;
       };
       cargoArtifacts = craneLib.buildDepsOnly (
         commonArgs
@@ -82,6 +85,7 @@
           lib
           craneLib
           commonArgs
+          appFonts
           cargoArtifacts
           ;
       };
@@ -156,6 +160,7 @@
           pkgs.nixfmt
         ];
         RUST_SRC_PATH = "${devToolchain}/lib/rustlib/src/rust/library";
+        OBELUS_APP_FONTS = appFonts;
       };
     };
 }

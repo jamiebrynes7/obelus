@@ -32,9 +32,9 @@ outside the repo, on 2026-11-30:
   `render_frame` until a condition holds, the same pattern as `tests/queue_window.rs`.
 - Output uses scale factor 2.0, light appearance (or dark, with `--appearance dark`) and a
   simulated clock. The window size comes from the app's own `WindowOptions` (960×640, so
-  1920×1280 PNGs). Renders were byte-identical across runs on one machine. They use system
-  fonts, so they will drift across macOS versions; that is acceptable because nothing compares
-  them.
+  1920×1280 PNGs). Renders were byte-identical across runs on one machine. They use the fonts
+  bundled with the app (Inter and JetBrains Mono), so they do not depend on the fonts the
+  system has installed.
 - The render covers gpui content only. There is no native title bar or traffic lights.
 - gpui-kit's `TestWindowExt` drives the UI by element id: `click`, `scroll`, `hover`, `press`,
   `input`, `drag_to`, and others. It finds only elements that carry `.role(...)` or

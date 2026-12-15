@@ -4,6 +4,7 @@
   craneLib,
   commonArgs,
   cargoArtifacts,
+  appFonts,
 }:
 let
   bundleIdentifier = "sh.jb7.Obelus";
@@ -59,6 +60,7 @@ craneLib.buildPackage (
       cp ${infoPlist} $contents/Info.plist
       mkdir -p $contents/Resources
       cp ${appIcon} $contents/Resources/${iconFile}
+      install -D -m444 -t $contents/Resources/FontLicences ${appFonts}/licences/*
     '';
     postFixup = ''
       ${pkgs.darwin.sigtool}/bin/codesign --force --sign - --identifier ${bundleIdentifier} \
