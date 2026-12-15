@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -7,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
-    DiffLinePosition, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    DiffMode, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::tree::{TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
@@ -62,13 +61,8 @@ pub struct ReviewDiff {
     file_changes: Rc<FileChanges>,
     selection_gestures: Entity<SelectionGestures>,
     followers: Option<SelectionGestureFollowers>,
-    matches: Matches<DiffMatch>,
+    matches: Matches<DiffSpanHighlight>,
     _diff_follows_the_selected_file: Subscription,
-}
-
-struct DiffMatch {
-    line: DiffLinePosition,
-    range: Range<usize>,
 }
 
 impl ReviewDiff {
@@ -140,30 +134,34 @@ impl ReviewDiff {
         &self.file_changes
     }
 
-    fn view(&self, header_suffix: Option<HeaderSuffix>, cx: &App) -> Diff {
+    fn view(&self, header_suffix: Option<HeaderSuffix>) -> Diff {
         let state = self.state.clone();
         Diff::new(&self.state)
             .size_full()
             .render_header(move |file, _, cx| file_header(file, &state, header_suffix.as_ref(), cx))
             .change_indicator(DiffChangeIndicator::None)
-            .span_highlights(self.match_highlights(cx))
+            .span_highlights(self.matches.iter().cloned())
     }
 
-    fn match_highlights(&self, cx: &App) -> Vec<DiffSpanHighlight> {
-        let colors = MatchColors::of(cx.theme());
+    #[cfg(test)]
+    pub fn match_backgrounds(&self) -> Vec<Option<gpui_kit::Hsla>> {
         self.matches
             .iter()
-            .enumerate()
-            .map(|(index, found)| {
-                DiffSpanHighlight::new(found.line.clone(), found.range.clone())
-                    .with_background(colors.background(self.matches.is_current(index)))
-            })
+            .map(DiffSpanHighlight::background)
             .collect()
+    }
+
+    fn highlight_every_match(&mut self, cx: &App) {
+        let colors = MatchColors::of(cx.theme());
+        let total = self.matches.count().map_or(0, |count| count.total);
+        for index in 0..total {
+            highlight_match(&mut self.matches, index, colors);
+        }
     }
 
     fn reveal_current_match(&self, cx: &mut App) {
         if let Some(current) = self.matches.current() {
-            let line = current.line.clone();
+            let line = current.position().clone();
             self.state
                 .update(cx, |state, cx| state.scroll_to_line(line, cx));
         }
@@ -238,18 +236,21 @@ impl Findable for ReviewDiff {
                 query
                     .matches_in(text)
                     .into_iter()
-                    .map(move |range| DiffMatch {
-                        line: line.clone(),
-                        range,
-                    })
+                    .map(move |range| DiffSpanHighlight::new(line.clone(), range))
             })
             .collect();
         self.matches = Matches::new(matches);
+        self.highlight_every_match(cx);
         self.reveal_current_match(cx);
     }
 
     fn step(&mut self, direction: StepDirection, cx: &mut App) {
-        self.matches.step(direction);
+        if let Some(stepped) = self.matches.step(direction) {
+            let colors = MatchColors::of(cx.theme());
+            for index in stepped.touched() {
+                highlight_match(&mut self.matches, index, colors);
+            }
+        }
         self.reveal_current_match(cx);
     }
 
@@ -257,9 +258,19 @@ impl Findable for ReviewDiff {
         self.matches = Matches::default();
     }
 
+    fn recolor(&mut self, cx: &mut App) {
+        self.highlight_every_match(cx);
+    }
+
     fn match_count(&self) -> Option<MatchCount> {
         self.matches.count()
     }
+}
+
+fn highlight_match(matches: &mut Matches<DiffSpanHighlight>, index: usize, colors: MatchColors) {
+    matches.restyle(index, |found, is_current| {
+        *found = found.clone().with_background(colors.background(is_current));
+    });
 }
 
 fn in_tree_order(
@@ -335,7 +346,7 @@ fn annotated_diff(
     match decision {
         Some(OpenDecision::Drafting(draft)) => drafted_diff(review, draft, cx),
         Some(OpenDecision::Decided(decision)) => recorded_diff(review, decision, cx),
-        None => review.view(None, cx).into_any_element(),
+        None => review.view(None).into_any_element(),
     }
 }
 
@@ -364,7 +375,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .map(|(id, anchor, comment)| (id, (anchor.location(), comment)))
         .collect();
     let diff = review
-        .view(None, cx)
+        .view(None)
         .annotations(annotations)
         .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
             Some((location, comment)) => {
@@ -406,7 +417,7 @@ fn drafted_diff(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let editable = draft.is_editable();
-    let diff = review.view(Some(reviewed_checkbox_suffix(draft, editable, cx)), cx);
+    let diff = review.view(Some(reviewed_checkbox_suffix(draft, editable, cx)));
     let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
         draft
             .annotations()
@@ -618,4 +629,99 @@ fn raw_patch(source: &SharedString, cx: &App) -> impl IntoElement + use<> {
                 .lines()
                 .map(|line| div().child(SharedString::from(line.to_owned()))),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+    use gpui_kit::component::ThemeMode;
+
+    use gpui_kit::Hsla;
+
+    use super::*;
+    use crate::theme;
+    use crate::ui::find_query::MatchCase;
+
+    const PATCH: &str = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n-old\n+new one\n+new two\n new three\n";
+
+    fn found(cx: &mut App) -> ReviewDiff {
+        let files = DiffFile::parse(PATCH).expect("the patch parses");
+        let mut review = ReviewDiff::new(
+            files,
+            DiffMode::Unified,
+            ShownLines::AroundChanges,
+            &ReviewedFiles::default(),
+            cx,
+        );
+        review.find(&FindQuery::new("new", MatchCase::Ignore), cx);
+        review
+    }
+
+    fn current_at(current: usize, total: usize, cx: &App) -> Vec<Option<Hsla>> {
+        let colors = MatchColors::of(cx.theme());
+        (0..total)
+            .map(|index| Some(colors.background(index == current)))
+            .collect()
+    }
+
+    fn start(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            theme::change_mode(ThemeMode::Light, cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn finding_highlights_every_match_with_the_first_current(cx: &mut TestAppContext) {
+        start(cx);
+        cx.update(|cx| {
+            let review = found(cx);
+            let total = review.match_count().expect("matches are found").total;
+
+            assert!(total > 1);
+            assert_eq!(review.match_backgrounds(), current_at(0, total, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn stepping_moves_the_current_highlight_with_it(cx: &mut TestAppContext) {
+        start(cx);
+        cx.update(|cx| {
+            let mut review = found(cx);
+            let total = review.match_count().expect("matches are found").total;
+
+            review.step(StepDirection::Previous, cx);
+
+            assert_eq!(review.match_backgrounds(), current_at(total - 1, total, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn recoloring_after_a_theme_change_highlights_in_the_new_colours(cx: &mut TestAppContext) {
+        start(cx);
+        cx.update(|cx| {
+            let mut review = found(cx);
+            review.step(StepDirection::Next, cx);
+            let light = review.match_backgrounds();
+
+            theme::change_mode(ThemeMode::Dark, cx);
+            review.recolor(cx);
+
+            let total = review.match_count().expect("matches are found").total;
+            assert_ne!(review.match_backgrounds(), light);
+            assert_eq!(review.match_backgrounds(), current_at(1, total, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn clearing_drops_every_highlight(cx: &mut TestAppContext) {
+        start(cx);
+        cx.update(|cx| {
+            let mut review = found(cx);
+
+            review.clear_matches(cx);
+
+            assert!(review.match_backgrounds().is_empty());
+        });
+    }
 }

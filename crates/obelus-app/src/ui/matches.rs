@@ -19,6 +19,18 @@ impl MatchCount {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stepped {
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Stepped {
+    pub fn touched(self) -> impl Iterator<Item = usize> {
+        std::iter::once(self.from).chain((self.to != self.from).then_some(self.to))
+    }
+}
+
 pub struct Matches<Match> {
     matches: Vec<Match>,
     current: usize,
@@ -38,8 +50,30 @@ impl<Match> Matches<Match> {
         }
     }
 
+    pub fn refound(&self, matches: Vec<Match>) -> Self
+    where
+        Match: PartialEq,
+    {
+        let current = self
+            .current()
+            .and_then(|current| matches.iter().position(|found| found == current))
+            .unwrap_or(0);
+        Self { matches, current }
+    }
+
     pub fn current(&self) -> Option<&Match> {
         self.matches.get(self.current)
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Match> {
+        self.matches.get(index)
+    }
+
+    pub fn restyle(&mut self, index: usize, style: impl FnOnce(&mut Match, bool)) {
+        let is_current = self.is_current(index);
+        if let Some(found) = self.matches.get_mut(index) {
+            style(found, is_current);
+        }
     }
 
     pub fn is_current(&self, index: usize) -> bool {
@@ -57,15 +91,20 @@ impl<Match> Matches<Match> {
         })
     }
 
-    pub fn step(&mut self, direction: StepDirection) {
+    pub fn step(&mut self, direction: StepDirection) -> Option<Stepped> {
         let total = self.matches.len();
         if total == 0 {
-            return;
+            return None;
         }
+        let from = self.current;
         self.current = match direction {
-            StepDirection::Next => (self.current + 1) % total,
-            StepDirection::Previous => (self.current + total - 1) % total,
+            StepDirection::Next => (from + 1) % total,
+            StepDirection::Previous => (from + total - 1) % total,
         };
+        Some(Stepped {
+            from,
+            to: self.current,
+        })
     }
 }
 
@@ -73,9 +112,11 @@ pub trait Findable {
     fn find(&mut self, query: &FindQuery, cx: &mut App);
     fn step(&mut self, direction: StepDirection, cx: &mut App);
     fn clear_matches(&mut self, cx: &mut App);
+    fn recolor(&mut self, cx: &mut App);
     fn match_count(&self) -> Option<MatchCount>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MatchColors {
     current: Hsla,
     other: Hsla,
@@ -141,10 +182,52 @@ mod tests {
     fn nothing_found_has_no_count_and_ignores_steps() {
         let mut found = Matches::<usize>::default();
 
-        found.step(StepDirection::Next);
-
+        assert_eq!(found.step(StepDirection::Next), None);
         assert_eq!(found.count(), None);
         assert_eq!(found.current(), None);
+    }
+
+    #[test]
+    fn a_step_reports_the_match_it_left_and_the_one_it_reached() {
+        let mut found = Matches::new((0..3).collect::<Vec<usize>>());
+
+        assert_eq!(
+            found.step(StepDirection::Previous),
+            Some(Stepped { from: 0, to: 2 })
+        );
+        assert_eq!(
+            found.step(StepDirection::Next),
+            Some(Stepped { from: 2, to: 0 })
+        );
+    }
+
+    #[test]
+    fn a_step_touches_both_matches_it_moved_between_once_each() {
+        let across = Stepped { from: 1, to: 2 };
+        let in_place = Stepped { from: 0, to: 0 };
+
+        assert_eq!(across.touched().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(in_place.touched().collect::<Vec<_>>(), [0]);
+    }
+
+    #[test]
+    fn refinding_keeps_the_current_match_where_it_is_still_found() {
+        let mut found = Matches::new(vec!['a', 'b', 'c']);
+        found.step(StepDirection::Next);
+
+        let refound = found.refound(vec!['x', 'a', 'b', 'c']);
+
+        assert_eq!(refound.current(), Some(&'b'));
+    }
+
+    #[test]
+    fn refinding_starts_over_once_the_current_match_is_gone() {
+        let mut found = Matches::new(vec!['a', 'b']);
+        found.step(StepDirection::Next);
+
+        let refound = found.refound(vec!['a', 'c']);
+
+        assert_eq!(refound.current(), Some(&'a'));
     }
 
     #[test]

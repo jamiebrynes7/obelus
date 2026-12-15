@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::text::{RangeHighlight, TextViewState};
-use gpui_kit::{App, AppContext, Entity, ScrollHandle};
+use gpui_kit::component::text::{RangeHighlight, RenderedText, TextViewState};
+use gpui_kit::{App, AppContext, Entity, ScrollHandle, Subscription};
 
 use crate::content::{AnnotatedDoc, DocImage, DocRef, ImagesRef};
 use crate::ui::comments_column::CommentsList;
@@ -32,6 +32,8 @@ pub struct ShownDoc {
     first_image_in_doc_order: HashMap<DocRef, usize>,
     lightbox: Option<Lightbox>,
     matches: Matches<DocMatch>,
+    searched: HashMap<DocRef, RenderedText>,
+    refind_on_text_change: Option<Vec<Subscription>>,
     pointed_out: Option<PointedOut>,
 }
 
@@ -74,6 +76,8 @@ impl ShownDoc {
             first_image_in_doc_order,
             lightbox: None,
             matches: Matches::default(),
+            searched: HashMap::new(),
+            refind_on_text_change: None,
             pointed_out: None,
         }
     }
@@ -239,24 +243,97 @@ impl ShownDoc {
         &self.comments_list
     }
 
-    fn highlight_matches(&self, cx: &mut App) {
+    pub fn follow_texts_once(
+        &mut self,
+        mut follow: impl FnMut(DocRef, &Entity<TextViewState>) -> Subscription,
+    ) {
+        if self.refind_on_text_change.is_none() {
+            let followers = self
+                .texts
+                .iter()
+                .map(|(doc_ref, text)| follow(*doc_ref, text))
+                .collect();
+            self.refind_on_text_change = Some(followers);
+        }
+    }
+
+    pub fn text_changed_since_searched(&self, doc_ref: DocRef, cx: &App) -> bool {
+        let Some(searched) = self.searched.get(&doc_ref) else {
+            return false;
+        };
+        let Some((_, text)) = self
+            .text_index
+            .get(&doc_ref)
+            .and_then(|&index| self.texts.get(index))
+        else {
+            return false;
+        };
+        *searched != text.read(cx).rendered_text()
+    }
+
+    pub fn find_in_place(&mut self, query: &FindQuery, cx: &mut App) {
+        let matches = self.search(query, cx);
+        self.matches = self.matches.refound(matches);
+        self.highlight_every_text(cx);
+    }
+
+    fn search(&mut self, query: &FindQuery, cx: &App) -> Vec<DocMatch> {
+        let mut matches = Vec::new();
+        self.searched.clear();
+        for (index, (doc_ref, text)) in self.texts.iter().enumerate() {
+            let rendered = text.read(cx).rendered_text();
+            matches.extend(
+                query
+                    .matches_in(rendered.as_str())
+                    .into_iter()
+                    .map(|range| DocMatch { text: index, range }),
+            );
+            self.searched.insert(*doc_ref, rendered);
+        }
+        matches
+    }
+
+    fn highlight_every_text(&self, cx: &mut App) {
         let colors = MatchColors::of(cx.theme());
         let mut by_text: Vec<Vec<RangeHighlight>> = self.texts.iter().map(|_| Vec::new()).collect();
         for (index, found) in self.matches.iter().enumerate() {
             if let Some(highlights) = by_text.get_mut(found.text) {
-                highlights.push(RangeHighlight::new(
-                    found.range.clone(),
-                    colors.background(self.matches.is_current(index)),
-                ));
+                highlights.push(self.highlight_of(index, found, colors));
             }
         }
-        for ((doc_ref, text), highlights) in self.texts.iter().zip(by_text) {
-            text.update(cx, |text, cx| {
-                if let Err(error) = text.set_range_highlights(highlights, cx) {
-                    tracing::warn!(?doc_ref, %error, "failed to highlight what was found in a block");
-                }
-            });
+        for (index, highlights) in by_text.into_iter().enumerate() {
+            self.set_highlights(index, highlights, cx);
         }
+    }
+
+    fn highlight_text(&self, index: usize, cx: &mut App) {
+        let colors = MatchColors::of(cx.theme());
+        let highlights = self
+            .matches
+            .iter()
+            .enumerate()
+            .filter(|(_, found)| found.text == index)
+            .map(|(match_index, found)| self.highlight_of(match_index, found, colors))
+            .collect::<Vec<_>>();
+        self.set_highlights(index, highlights, cx);
+    }
+
+    fn highlight_of(&self, index: usize, found: &DocMatch, colors: MatchColors) -> RangeHighlight {
+        RangeHighlight::new(
+            found.range.clone(),
+            colors.background(self.matches.is_current(index)),
+        )
+    }
+
+    fn set_highlights(&self, index: usize, highlights: Vec<RangeHighlight>, cx: &mut App) {
+        let Some((doc_ref, text)) = self.texts.get(index) else {
+            return;
+        };
+        text.update(cx, |text, cx| {
+            if let Err(error) = text.set_range_highlights(highlights, cx) {
+                tracing::warn!(?doc_ref, %error, "failed to highlight what was found in a block");
+            }
+        });
     }
 
     fn reveal_current_match(&self, cx: &mut App) {
@@ -275,6 +352,7 @@ impl ShownDoc {
     }
 }
 
+#[derive(PartialEq, Eq)]
 struct DocMatch {
     text: usize,
     range: Range<usize>,
@@ -282,37 +360,162 @@ struct DocMatch {
 
 impl Findable for ShownDoc {
     fn find(&mut self, query: &FindQuery, cx: &mut App) {
-        let matches = self
-            .texts
-            .iter()
-            .enumerate()
-            .flat_map(|(index, (_, text))| {
-                let rendered = text.read(cx).rendered_text();
-                query
-                    .matches_in(rendered.as_str())
-                    .into_iter()
-                    .map(move |range| DocMatch { text: index, range })
-            })
-            .collect();
+        let matches = self.search(query, cx);
         self.matches = Matches::new(matches);
-        self.highlight_matches(cx);
+        self.highlight_every_text(cx);
         self.reveal_current_match(cx);
     }
 
     fn step(&mut self, direction: StepDirection, cx: &mut App) {
-        self.matches.step(direction);
-        self.highlight_matches(cx);
+        if let Some(stepped) = self.matches.step(direction) {
+            let texts = stepped
+                .touched()
+                .filter_map(|index| self.matches.get(index).map(|found| found.text))
+                .collect::<BTreeSet<_>>();
+            for index in texts {
+                self.highlight_text(index, cx);
+            }
+        }
         self.reveal_current_match(cx);
     }
 
     fn clear_matches(&mut self, cx: &mut App) {
         self.matches = Matches::default();
+        self.searched.clear();
         for (_, text) in &self.texts {
             text.update(cx, |text, cx| text.clear_range_highlights(cx));
         }
     }
 
+    fn recolor(&mut self, cx: &mut App) {
+        self.highlight_every_text(cx);
+    }
+
     fn match_count(&self) -> Option<MatchCount> {
         self.matches.count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::content::MarkdownDoc;
+    use crate::ui::find_query::MatchCase;
+
+    fn shown(source: &str, cx: &mut App) -> ShownDoc {
+        ShownDoc::new(
+            AnnotatedDoc {
+                path: PathBuf::from("doc.md"),
+                doc: MarkdownDoc::parse(source),
+                attachments: HashMap::new(),
+            },
+            cx,
+        )
+    }
+
+    fn found(source: &str, query: &str, cx: &mut TestAppContext) -> ShownDoc {
+        cx.update(gpui_kit::init);
+        let mut doc = cx.update(|cx| shown(source, cx));
+        cx.run_until_parked();
+        cx.update(|cx| doc.find(&FindQuery::new(query, MatchCase::Ignore), cx));
+        cx.run_until_parked();
+        doc
+    }
+
+    fn notifications_of_each_text(
+        doc: &ShownDoc,
+        cx: &mut App,
+    ) -> Vec<(Rc<Cell<usize>>, Subscription)> {
+        doc.texts
+            .iter()
+            .map(|(_, text)| {
+                let notified = Rc::new(Cell::new(0));
+                let counts = Rc::clone(&notified);
+                let subscription = cx.observe(text, move |_, _| counts.set(counts.get() + 1));
+                (notified, subscription)
+            })
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_step_restyles_only_the_texts_holding_the_matches_it_moved_between(
+        cx: &mut TestAppContext,
+    ) {
+        let mut doc = found("alpha\n\nalpha\n\nalpha\n", "alpha", cx);
+        let notified = cx.update(|cx| notifications_of_each_text(&doc, cx));
+
+        cx.update(|cx| doc.step(StepDirection::Next, cx));
+        cx.run_until_parked();
+
+        let counts: Vec<_> = notified.iter().map(|(count, _)| count.get() > 0).collect();
+        assert_eq!(counts, [true, true, false]);
+    }
+
+    #[gpui_kit::test]
+    fn a_text_changed_after_its_search_is_reported_and_no_other(cx: &mut TestAppContext) {
+        let doc = found("alpha\n\nbeta\n", "gamma", cx);
+        let (first_ref, _) = doc.texts[0].clone();
+        let (second_ref, second) = doc.texts[1].clone();
+
+        second.update(cx, |text, cx| text.set_text("gamma", cx));
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(!doc.text_changed_since_searched(first_ref, cx));
+            assert!(doc.text_changed_since_searched(second_ref, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn recoloring_highlights_every_text_holding_a_match_again(cx: &mut TestAppContext) {
+        let mut doc = found("alpha\n\nbeta\n\nalpha\n", "alpha", cx);
+        let notified = cx.update(|cx| notifications_of_each_text(&doc, cx));
+
+        cx.update(|cx| doc.recolor(cx));
+        cx.run_until_parked();
+
+        assert!(notified[0].0.get() > 0);
+        assert!(notified[2].0.get() > 0);
+    }
+
+    #[gpui_kit::test]
+    fn finding_in_place_keeps_the_current_match_and_does_not_reveal_it(cx: &mut TestAppContext) {
+        let mut doc = found("alpha\n\nalpha\n\nalpha\n", "alpha", cx);
+        cx.update(|cx| doc.step(StepDirection::Next, cx));
+        let (_, first) = doc.texts[0].clone();
+        first.update(cx, |text, cx| text.set_text("beta", cx));
+        cx.run_until_parked();
+        let notified = cx.update(|cx| notifications_of_each_text(&doc, cx));
+
+        cx.update(|cx| doc.find_in_place(&FindQuery::new("alpha", MatchCase::Ignore), cx));
+        cx.run_until_parked();
+
+        assert_eq!(
+            doc.match_count(),
+            Some(MatchCount {
+                current: 0,
+                total: 2
+            })
+        );
+        assert_eq!(doc.matches.current().map(|found| found.text), Some(1));
+        assert!(notified[1].0.get() > 0);
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_reported_changed_once_find_is_cleared(cx: &mut TestAppContext) {
+        let mut doc = found("alpha\n", "alpha", cx);
+        cx.update(|cx| doc.clear_matches(cx));
+        let (first_ref, first) = doc.texts[0].clone();
+
+        first.update(cx, |text, cx| text.set_text("beta", cx));
+        cx.run_until_parked();
+
+        cx.update(|cx| assert!(!doc.text_changed_since_searched(first_ref, cx)));
     }
 }

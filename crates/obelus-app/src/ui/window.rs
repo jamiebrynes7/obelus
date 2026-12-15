@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::base::TextSelection;
-use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::diff::DiffMode;
+use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task, Window, div,
@@ -66,6 +66,7 @@ pub struct QueueWindow {
     _rerender_on_queue_change: Subscription,
     _rerender_as_time_passes: Task<()>,
     _keeps_focus_within_the_window: Subscription,
+    _recolors_found_matches: Subscription,
 }
 
 impl QueueWindow {
@@ -103,6 +104,12 @@ impl QueueWindow {
                 }
             }
         });
+        let recolors_found_matches = cx.observe_global::<Theme>(|this, cx| {
+            if let Some(findable) = this.shown_findable_mut() {
+                findable.recolor(cx);
+                cx.notify();
+            }
+        });
         let pending_order = PendingOrder::of(queue.read(cx));
         let decided_ids = decided_ids(queue.read(cx));
         Self {
@@ -127,6 +134,7 @@ impl QueueWindow {
             _rerender_on_queue_change: rerender_on_queue_change,
             _rerender_as_time_passes: rerender_as_time_passes,
             _keeps_focus_within_the_window: keeps_focus_within_the_window,
+            _recolors_found_matches: recolors_found_matches,
         }
     }
 
@@ -189,6 +197,7 @@ impl QueueWindow {
                 .is_some_and(|decision| decision.has_doc_annotations());
             self.comments_column = self.comments_column.for_opened_session(commented);
         }
+        self.follow_shown_doc_texts(cx);
         self.find_again(cx);
         self.load_doc_images(id, cx);
         if reconnected_during_fetch && self.open_session.id_waiting_for_daemon() == Some(id) {
@@ -743,6 +752,33 @@ impl QueueWindow {
         }
     }
 
+    fn find_again_once_a_text_changed(&mut self, doc_ref: DocRef, cx: &mut Context<Self>) {
+        let Some(query) = self
+            .find_bar
+            .as_ref()
+            .filter(|bar| bar.is_open())
+            .map(|bar| bar.query(cx))
+        else {
+            return;
+        };
+        if let Some(doc) = self.shown_doc_mut()
+            && doc.text_changed_since_searched(doc_ref, cx)
+        {
+            doc.find_in_place(&query, cx);
+            cx.notify();
+        }
+    }
+
+    fn follow_shown_doc_texts(&mut self, cx: &mut Context<Self>) {
+        if let Some(doc) = self.shown_doc_mut() {
+            doc.follow_texts_once(|doc_ref, text| {
+                cx.observe(text, move |this, _, cx| {
+                    this.find_again_once_a_text_changed(doc_ref, cx)
+                })
+            });
+        }
+    }
+
     pub fn step_match(&mut self, direction: StepDirection, cx: &mut Context<Self>) {
         if !self.find_bar.as_ref().is_some_and(FindBar::is_open) {
             return;
@@ -1137,6 +1173,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use gpui_kit::component::ThemeMode;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{ElementId, TestAppContext, WindowHandle, point};
     use obelus_client::{Client, ConnectOptions};
@@ -1152,6 +1189,7 @@ mod tests {
     use super::*;
     use crate::ui::find_query::{FindQuery, MatchCase};
     use crate::ui::matches::MatchCount;
+    use crate::ui::shown_doc::ContentRef;
     use crate::ui::title_bar::{
         CONTENT_TITLE_BAR_ID, SIDEBAR_TITLE_BAR_ID, TITLE_BAR_ROW_HEIGHT, TRAFFIC_LIGHTS_CLEARANCE,
     };
@@ -1904,6 +1942,86 @@ mod tests {
                 assert_eq!(match_count_of_the_shown_content(queue_window), None);
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_theme_change_recolors_what_find_found(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file_review(&daemon, "Found");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        cx.update(|cx| crate::theme::change_mode(ThemeMode::Light, cx));
+        let found_in_light = window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.open_find(window, cx);
+                queue_window
+                    .shown_findable_mut()
+                    .expect("a diff is shown")
+                    .find(&FindQuery::new("new", MatchCase::Ignore), cx);
+                queue_window
+                    .shown_diff()
+                    .expect("a diff is shown")
+                    .match_backgrounds()
+            })
+            .unwrap();
+        assert!(!found_in_light.is_empty());
+
+        cx.update(|cx| crate::theme::change_mode(ThemeMode::Dark, cx));
+        cx.run_until_parked();
+
+        let found_in_dark = window
+            .read_with(cx, |queue_window, _| {
+                queue_window
+                    .shown_diff()
+                    .expect("a diff is shown")
+                    .match_backgrounds()
+            })
+            .unwrap();
+        assert_ne!(found_in_dark, found_in_light);
+    }
+
+    #[gpui_kit::test]
+    fn a_doc_text_changed_while_find_is_open_is_searched_again(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let id = file_doc_with(&daemon, "# Queue\n\nalpha\n");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.open_find(window, cx)
+            })
+            .unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.input("gamma", cx))
+            .unwrap();
+        let paragraph = window
+            .read_with(cx, |queue_window, _| {
+                assert_eq!(match_count_of_the_shown_content(queue_window), None);
+                let doc = queue_window.shown_doc().expect("a doc is shown");
+                let (last, _) = doc.annotated().doc.leaf_refs().last().expect("a paragraph");
+                match doc.content_at(last) {
+                    Some(ContentRef::Text(text)) => text.clone(),
+                    _ => panic!("the paragraph is text"),
+                }
+            })
+            .unwrap();
+
+        paragraph.update(cx, |text, cx| text.set_text("gamma", cx));
+        cx.run_until_parked();
+
+        let count = window
+            .read_with(cx, |queue_window, _| {
+                match_count_of_the_shown_content(queue_window)
+            })
+            .unwrap();
+        assert_eq!(
+            count,
+            Some(MatchCount {
+                current: 0,
+                total: 1
+            })
+        );
     }
 
     #[gpui_kit::test]
