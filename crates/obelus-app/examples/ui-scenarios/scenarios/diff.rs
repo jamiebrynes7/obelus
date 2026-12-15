@@ -1,6 +1,6 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, MouseButton};
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{AnnotationId, listed_titles};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -164,7 +164,7 @@ fn comment_on(
     comment: &str,
 ) -> anyhow::Result<()> {
     open_comment(harness, side, first, last, annotation)?;
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     harness.update_window(|window, cx| {
         window.within(scope.clone()).click("annotation-comment", cx);
         window.input(comment, cx);
@@ -203,7 +203,7 @@ fn drag_line_numbers(
 }
 
 fn wait_for_comment_box(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     harness.wait_until("the comment box is shown", |window, _| {
         window
             .find_all("annotation-comment")
@@ -213,7 +213,7 @@ fn wait_for_comment_box(harness: &mut Harness, annotation: usize) -> anyhow::Res
 }
 
 fn save_comment(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     harness.update_window(|window, cx| {
         window.within(scope.clone()).click("save-annotation", cx);
     })?;

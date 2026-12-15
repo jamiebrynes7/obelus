@@ -1,9 +1,10 @@
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::{App, AppContext, Context, ElementId, Entity, SharedString, Window};
+use gpui_kit::{App, AppContext, Context, Entity, SharedString, Window};
 use obelus_protocol::{Ruling, Verdict};
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DraftAnchor};
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::reviewed_files::ReviewedFiles;
 
 const COMMENT_ROWS: usize = 3;
@@ -30,7 +31,7 @@ pub enum Submission {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsendable {
     AlreadySent,
-    UnsavedAnnotation(ElementId),
+    UnsavedAnnotation(AnnotationId),
 }
 
 impl Submission {
@@ -131,20 +132,20 @@ impl DecisionDraft {
                 .placeholder("Comment")
                 .rows(ANNOTATION_ROWS)
         });
-        let id = ElementId::from(("annotation", self.annotation_ids_issued));
+        let id = AnnotationId::Drafted(self.annotation_ids_issued);
         self.annotation_ids_issued += 1;
         self.annotations
             .push(AnnotationDraft::new(id, anchor, comment));
         self.annotations.last()
     }
 
-    pub fn remove_annotation(&mut self, id: &ElementId) {
+    pub fn remove_annotation(&mut self, id: &AnnotationId) {
         if self.is_editable() {
             self.annotations.retain(|annotation| annotation.id != *id);
         }
     }
 
-    pub fn annotation_mut(&mut self, id: &ElementId) -> Option<&mut AnnotationDraft> {
+    pub fn annotation_mut(&mut self, id: &AnnotationId) -> Option<&mut AnnotationDraft> {
         if !self.is_editable() {
             return None;
         }
@@ -162,7 +163,7 @@ impl DecisionDraft {
             .iter()
             .find(|annotation| annotation.holds_unsaved_work(cx))
         {
-            return Err(Unsendable::UnsavedAnnotation(unsaved.id.clone()));
+            return Err(Unsendable::UnsavedAnnotation(unsaved.id));
         }
         self.submission = Submission::Sending;
         let typed = self.overall_comment.read(cx).value();

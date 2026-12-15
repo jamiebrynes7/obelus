@@ -7,7 +7,7 @@ use gpui_kit::{
     Window, point, px,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{choose_verdict, listed_titles};
+use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, png_header};
 use obelus_protocol::{
@@ -144,7 +144,7 @@ fn click_block(cx: &mut TestAppContext, window: AnyWindowHandle, block: usize) {
 }
 
 fn has_comment_box(window: &Window, annotation: usize) -> bool {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     window
         .find_all("annotation-comment")
         .iter()
@@ -175,7 +175,7 @@ fn type_comment(
 ) {
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", annotation))
+            .within(AnnotationId::Drafted(annotation))
             .click("annotation-comment", cx);
         window.input(comment, cx);
     });
@@ -188,7 +188,9 @@ fn click_in_comment(
     button: &'static str,
 ) {
     act(cx, window, |window, cx| {
-        window.within(("annotation", annotation)).click(button, cx);
+        window
+            .within(AnnotationId::Drafted(annotation))
+            .click(button, cx);
     });
     cx.run_until_parked();
 }
@@ -278,7 +280,9 @@ fn comments_added_edited_and_removed_on_blocks_reach_the_decision_as_last_left(
 
     click_in_comment(cx, window, 1, "edit-annotation");
     act(cx, window, |window, cx| {
-        window.within(("annotation", 1usize)).input(", please", cx);
+        window
+            .within(AnnotationId::Drafted(1))
+            .input(", please", cx);
     });
     click_in_comment(cx, window, 1, "save-annotation");
     click_in_comment(cx, window, 2, "remove-annotation");
@@ -361,7 +365,7 @@ fn a_table_cell_shows_as_being_commented_on_while_its_comment_is_unsaved(cx: &mu
 }
 
 fn location_of(window: &Window, annotation: usize) -> Option<String> {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     window
         .find_all("annotation-location")
         .into_iter()
@@ -391,7 +395,7 @@ fn a_comment_on_a_table_cell_says_which_cell_it_is_on_until_and_once_saved(
         assert_eq!(location_of(window, 0), Some("Owner · row 1".to_owned()));
         assert!(
             window
-                .within(("annotation", 1usize))
+                .within(AnnotationId::Drafted(1))
                 .try_find("annotation-location")
                 .is_none()
         );
@@ -439,7 +443,7 @@ fn each_nested_list_item_takes_its_own_comment_apart_from_its_parent(cx: &mut Te
 
 fn in_comments_column(window: &Window, annotation: usize) -> bool {
     let column = window.find("comments-column").bounds();
-    let card = window.find(("annotation", annotation)).bounds();
+    let card = window.find(AnnotationId::Drafted(annotation)).bounds();
     column.left() <= card.left() && card.right() <= column.right()
 }
 
@@ -630,7 +634,12 @@ fn comments_are_listed_in_the_order_of_their_blocks_whatever_order_they_were_lef
     comment_on(cx, window, CODE, 2, "and the edition");
 
     act(cx, window, |window, _| {
-        let top_of = |annotation: usize| window.find(("annotation", annotation)).bounds().top();
+        let top_of = |annotation: usize| {
+            window
+                .find(AnnotationId::Drafted(annotation))
+                .bounds()
+                .top()
+        };
         assert!(top_of(1) < top_of(0));
         assert!(top_of(0) < top_of(2));
         assert_eq!(comments_heading(window), "Comments · 3");
@@ -751,10 +760,9 @@ fn excerpt_of(window: &Window, annotation: usize) -> String {
         .find_all("comment-excerpt")
         .into_iter()
         .find(|excerpt| {
-            excerpt.path().contains(&ElementId::NamedChild(
-                std::sync::Arc::new(ElementId::from(("annotation", annotation))),
-                "listed".into(),
-            ))
+            excerpt
+                .path()
+                .contains(&AnnotationId::Drafted(annotation).listed())
         })
         .and_then(|excerpt| excerpt.label().map(str::to_owned))
         .unwrap_or_default()
@@ -819,10 +827,7 @@ fn clicking_an_excerpt_scrolls_the_doc_to_its_block_and_points_it_out_for_a_mome
     let click_excerpt = |cx: &mut TestAppContext| {
         act(cx, window, |window, cx| {
             window
-                .within(ElementId::NamedChild(
-                    std::sync::Arc::new(ElementId::from(("annotation", 0usize))),
-                    "listed".into(),
-                ))
+                .within(AnnotationId::Drafted(0).listed())
                 .click("comment-excerpt", cx)
         })
     };
@@ -861,7 +866,7 @@ fn clicking_an_excerpt_scrolls_the_doc_to_its_block_and_points_it_out_for_a_mome
 
 fn comment_in_view(window: &Window, annotation: usize) -> bool {
     let list = window.find("comments-list").bounds();
-    let shown = window.find(("annotation", annotation)).bounds();
+    let shown = window.find(AnnotationId::Drafted(annotation)).bounds();
     list.top() <= shown.top() && shown.bottom() <= list.bottom()
 }
 
@@ -1197,7 +1202,7 @@ fn a_click_on_a_block_takes_typing_into_its_new_comment_box(cx: &mut TestAppCont
     click_block(cx, window, PARAGRAPH);
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .input("typed straight away", cx);
     });
     click_in_comment(cx, window, 0, "save-annotation");

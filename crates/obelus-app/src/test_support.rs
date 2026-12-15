@@ -1,3 +1,4 @@
+pub use crate::ui::annotation_id::AnnotationId;
 pub use crate::ui::test_support::listed_sessions::{
     listed_pending_groups, listed_row, listed_titles, sidebar_statuses,
 };

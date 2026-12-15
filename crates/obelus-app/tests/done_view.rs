@@ -5,7 +5,7 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
 use obelus_app::test_support::{
-    choose_verdict, listed_titles, open_session_title, open_url_of, sidebar_statuses,
+    AnnotationId, choose_verdict, listed_titles, open_session_title, open_url_of, sidebar_statuses,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
@@ -272,10 +272,7 @@ fn a_decided_doc_says_which_table_cell_an_annotation_is_on_and_lists_an_unplaced
 
     act(cx, window, |window, cx| {
         window
-            .within(ElementId::NamedChild(
-                std::sync::Arc::new(ElementId::from(("recorded-annotation", 0usize))),
-                "listed".into(),
-            ))
+            .within(AnnotationId::Recorded(0).listed())
             .click("comment-excerpt", cx)
     });
     cx.run_until_parked();

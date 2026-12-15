@@ -1,8 +1,6 @@
-use std::sync::Arc;
-
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{App, ElementId, Window, point, px};
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{AnnotationId, listed_titles};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::annotate_filing;
 
@@ -295,10 +293,7 @@ fn doc_excerpt_clicked(harness: &mut Harness) -> anyhow::Result<()> {
     save(harness, 0)?;
     harness.update_window(|window, cx| {
         window
-            .within(ElementId::NamedChild(
-                Arc::new(ElementId::from(("annotation", 0usize))),
-                "listed".into(),
-            ))
+            .within(AnnotationId::Drafted(0).listed())
             .click("comment-excerpt", cx);
     })?;
     harness.wait_until("the code block is pointed out", |window, _| {
@@ -307,7 +302,7 @@ fn doc_excerpt_clicked(harness: &mut Harness) -> anyhow::Result<()> {
 }
 
 fn save(harness: &mut Harness, annotation: usize) -> anyhow::Result<()> {
-    let saved = ElementId::from(("annotation", annotation));
+    let saved = ElementId::from(AnnotationId::Drafted(annotation));
     harness.update_window(|window, cx| {
         window.within(saved.clone()).click("save-annotation", cx);
     })?;
@@ -339,7 +334,7 @@ fn comment_on_clicked(
     annotation: usize,
     comment: &str,
 ) -> anyhow::Result<()> {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     harness.update_window(click)?;
     harness.wait_until("the comment box is shown", |window, _| {
         window

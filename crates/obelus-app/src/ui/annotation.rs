@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::{App, ElementId, Entity, SharedString};
+use gpui_kit::{App, Entity, SharedString};
 use obelus_protocol::{
     Anchor, Annotation, ColumnRange, DiffLines, FileLines, FileSpan, ImageRegion, LineRange,
     PixelRegion,
@@ -12,6 +12,7 @@ use obelus_protocol::{
 use crate::content::{
     Block, Cell, CellAt, DocImage, DocRef, MarkdownDoc, Referenced, RowPlace, Table,
 };
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::line_ending::without_final_line_ending;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -439,14 +440,14 @@ pub enum Cancelled {
 }
 
 pub struct AnnotationDraft {
-    pub id: ElementId,
+    pub id: AnnotationId,
     pub anchor: DraftAnchor,
     pub comment: Entity<TextareaState>,
     stage: CommentStage,
 }
 
 impl AnnotationDraft {
-    pub fn new(id: ElementId, anchor: DraftAnchor, comment: Entity<TextareaState>) -> Self {
+    pub fn new(id: AnnotationId, anchor: DraftAnchor, comment: Entity<TextareaState>) -> Self {
         Self {
             id,
             anchor,

@@ -3,7 +3,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, IntoElement, ParentElement, Pixels, Role,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role,
     SharedString, Styled, TestSupportExt, div, prelude::*, px, transparent_black,
 };
 use obelus_protocol::Annotation;
@@ -12,6 +12,7 @@ use crate::content::{BlockKind, CellAlignment, DocRef, MarkdownDoc, RowPlace, Ta
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::comments_column::{EmptyHint, ListedCard, comments_column};
 use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::DecisionDraft;
@@ -116,17 +117,13 @@ pub fn annotate_view(
             let cards = drafted_cards(shown, draft).map(|(anchor, annotation)| {
                 let location = anchor.location(doc);
                 let element = div()
-                    .id(annotation.id.clone())
+                    .id(annotation.id)
                     .test_support()
                     .child(AnnotationCard::of(annotation, location, cx).render(editable, cx))
                     .into_any_element();
                 (
                     Some(anchor.block()),
-                    (
-                        annotation.id.clone(),
-                        excerpt_of(anchor, shown, cx),
-                        element,
-                    ),
+                    (annotation.id, excerpt_of(anchor, shown, cx), element),
                 )
             });
             (
@@ -264,7 +261,7 @@ fn recorded_cards(
     shown: &ShownDoc,
     recorded: &[Annotation],
     cx: &App,
-) -> Vec<(Option<usize>, (ElementId, Excerpt, AnyElement))> {
+) -> Vec<(Option<usize>, (AnnotationId, Excerpt, AnyElement))> {
     let annotated = shown.annotated();
     let lightboxed = shown.lightboxed();
     recorded
@@ -286,8 +283,8 @@ fn recorded_cards(
                 ),
                 None => (None, None, Excerpt::Text(recorded_location(annotation))),
             };
-            let id = ElementId::from(("recorded-annotation", index));
-            let element = recorded_annotation(id.clone(), location, &annotation.comment, cx);
+            let id = AnnotationId::Recorded(index);
+            let element = recorded_annotation(id, location, &annotation.comment, cx);
             Some((block, (id, excerpt, element)))
         })
         .collect()

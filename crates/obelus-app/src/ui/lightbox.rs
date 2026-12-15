@@ -18,6 +18,7 @@ use crate::content::{AnnotatedDoc, DocImage};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor};
 use crate::ui::annotation_card::AnnotationCard;
+use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
 use crate::ui::finished_annotation::recorded_annotation;
 use crate::ui::image_regions::{
@@ -482,7 +483,7 @@ pub fn lightbox(
             .filter_map(|(shown, region)| {
                 let card = match &shown.comment {
                     RegionComment::Drafted(annotation) => RegionCard {
-                        id: annotation.id.clone(),
+                        id: annotation.id.into(),
                         off_stage: if annotation.is_saved() {
                             OffStage::Hide
                         } else {
@@ -495,10 +496,10 @@ pub fn lightbox(
                             return None;
                         }
                         RegionCard {
-                            id: ("recorded-region", recorded.index).into(),
+                            id: AnnotationId::Recorded(recorded.index).child("region"),
                             off_stage: OffStage::Hide,
                             content: recorded_annotation(
-                                ("recorded-annotation", recorded.index),
+                                AnnotationId::Recorded(recorded.index),
                                 None,
                                 recorded.comment,
                                 cx,

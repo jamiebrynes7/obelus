@@ -8,7 +8,7 @@ use gpui_kit::{
     ScrollDelta, TestAppContext, Window, point, px,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{choose_verdict, listed_titles};
+use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_session, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
@@ -213,7 +213,7 @@ fn is_shown(window: &Window, line: Line) -> bool {
 }
 
 fn whole_comment_in_view(window: &Window, annotation: usize) -> bool {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     let within_scope = |id: &'static str, scope: &ElementId| {
         window
             .find_all(id)
@@ -283,7 +283,7 @@ fn select(
 }
 
 fn has_comment_box(window: &Window, annotation: usize) -> bool {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     window
         .find_all("annotation-comment")
         .iter()
@@ -298,7 +298,7 @@ fn type_comment(
 ) {
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", annotation))
+            .within(AnnotationId::Drafted(annotation))
             .click("annotation-comment", cx);
         window.input(comment, cx);
     });
@@ -311,7 +311,9 @@ fn click_in_comment(
     button: &'static str,
 ) {
     act(cx, window, |window, cx| {
-        window.within(("annotation", annotation)).click(button, cx);
+        window
+            .within(AnnotationId::Drafted(annotation))
+            .click(button, cx);
     });
     cx.run_until_parked();
 }
@@ -339,7 +341,7 @@ fn comment_on(
 }
 
 fn saved_comment(window: &Window, annotation: usize) -> Option<String> {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     window
         .find_all("saved-comment")
         .into_iter()
@@ -443,7 +445,7 @@ fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: D
 }
 
 fn comment_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
-    let scope = ElementId::from(("annotation", annotation));
+    let scope = ElementId::from(AnnotationId::Drafted(annotation));
     let row = ElementId::from((last_line.side.row(), last_line.shown_at));
     window
         .find_all("saved-comment")
@@ -721,7 +723,7 @@ fn a_removed_comment_and_a_blank_one_are_left_out_of_the_decision(cx: &mut TestA
 
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .click("remove-annotation", cx);
     });
     wait_until(cx, window, "the removed comment is gone", |window, _| {
@@ -963,7 +965,7 @@ fn a_new_comment_is_unsaved_until_saved_and_then_reads_as_finished(cx: &mut Test
     type_comment(cx, window, 0, "return the error");
 
     act(cx, window, |window, _| {
-        let comment = window.within(("annotation", 0usize));
+        let comment = window.within(AnnotationId::Drafted(0));
         assert_eq!(comment.find("unsaved-comment").label(), Some("Unsaved"));
         assert!(comment.try_find("saved-comment").is_none());
     });
@@ -974,7 +976,7 @@ fn a_new_comment_is_unsaved_until_saved_and_then_reads_as_finished(cx: &mut Test
             saved_comment(window, 0).as_deref(),
             Some("return the error")
         );
-        let comment = window.within(("annotation", 0usize));
+        let comment = window.within(AnnotationId::Drafted(0));
         assert!(comment.try_find("annotation-comment").is_none());
         assert!(comment.try_find("unsaved-comment").is_none());
         assert_eq!(comment.find("edit-annotation").label(), Some("Edit"));
@@ -997,7 +999,9 @@ fn a_reopened_comment_is_sent_as_edited_once_saved_again(cx: &mut TestAppContext
 
     click_in_comment(cx, window, 0, "edit-annotation");
     act(cx, window, |window, cx| {
-        window.within(("annotation", 0usize)).input(", please", cx);
+        window
+            .within(AnnotationId::Drafted(0))
+            .input(", please", cx);
     });
     click_in_comment(cx, window, 0, "save-annotation");
     request_changes(cx, window);
@@ -1024,7 +1028,7 @@ fn cancelling_an_edit_restores_the_saved_comment(cx: &mut TestAppContext) {
     click_in_comment(cx, window, 0, "edit-annotation");
     act(cx, window, |window, cx| {
         window
-            .within(("annotation", 0usize))
+            .within(AnnotationId::Drafted(0))
             .input(" never mind", cx);
     });
     click_in_comment(cx, window, 0, "cancel-annotation");
@@ -1137,7 +1141,7 @@ fn escape_in_a_comment_with_text_leaves_it_unsaved_and_takes_no_more_typing(
         assert!(has_comment_box(window, 0));
         assert_eq!(
             window
-                .within(("annotation", 0usize))
+                .within(AnnotationId::Drafted(0))
                 .find("unsaved-comment")
                 .label(),
             Some("Unsaved")
@@ -1168,7 +1172,7 @@ fn escape_in_a_reopened_comment_cleared_of_text_leaves_it_unsaved_and_takes_no_m
     );
     click_in_comment(cx, window, 0, "edit-annotation");
     act(cx, window, |window, cx| {
-        let mut comment = window.within(("annotation", 0usize));
+        let mut comment = window.within(AnnotationId::Drafted(0));
         comment.press("secondary-a", cx);
         comment.press("backspace", cx);
     });
@@ -1184,7 +1188,7 @@ fn escape_in_a_reopened_comment_cleared_of_text_leaves_it_unsaved_and_takes_no_m
         assert!(has_comment_box(window, 0));
         assert_eq!(
             window
-                .within(("annotation", 0usize))
+                .within(AnnotationId::Drafted(0))
                 .find("unsaved-comment")
                 .label(),
             Some("Unsaved")
@@ -1223,7 +1227,9 @@ fn choosing_a_verdict_with_an_unsaved_comment_takes_the_reviewer_to_it_instead(
                 .iter()
                 .any(|listed| listed == "Socket errors")
         );
-        window.within(("annotation", 1usize)).input(", please", cx);
+        window
+            .within(AnnotationId::Drafted(1))
+            .input(", please", cx);
     });
     click_in_comment(cx, window, 1, "save-annotation");
     request_changes(cx, window);
@@ -1299,7 +1305,7 @@ fn choosing_a_verdict_while_a_reopened_comment_is_cleared_still_takes_the_review
     );
     click_in_comment(cx, window, 0, "edit-annotation");
     act(cx, window, |window, cx| {
-        let mut comment = window.within(("annotation", 0usize));
+        let mut comment = window.within(AnnotationId::Drafted(0));
         comment.press("secondary-a", cx);
         comment.press("backspace", cx);
     });
@@ -1317,7 +1323,7 @@ fn choosing_a_verdict_while_a_reopened_comment_is_cleared_still_takes_the_review
         );
         assert_eq!(
             window
-                .within(("annotation", 0usize))
+                .within(AnnotationId::Drafted(0))
                 .find("unsaved-comment")
                 .label(),
             Some("Unsaved")
@@ -1466,7 +1472,7 @@ fn save_disabled(
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window
-            .within(("annotation", annotation))
+            .within(AnnotationId::Drafted(annotation))
             .find("save-annotation")
             .disabled()
     })
@@ -1504,7 +1510,7 @@ fn save_is_disabled_once_a_reopened_comment_is_cleared(cx: &mut TestAppContext) 
     );
     click_in_comment(cx, window, 0, "edit-annotation");
     act(cx, window, |window, cx| {
-        let mut comment = window.within(("annotation", 0usize));
+        let mut comment = window.within(AnnotationId::Drafted(0));
         comment.press("secondary-a", cx);
         comment.press("backspace", cx);
     });
