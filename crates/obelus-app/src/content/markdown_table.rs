@@ -2,10 +2,11 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use markdown::mdast::{AlignKind, Node};
-use markdown::{ParseOptions, to_mdast};
 
 use crate::content::doc_image::{ImagesRef, images_ref};
-use crate::content::markdown::{Definitions, plain_text, position_of, rendered_for_display};
+use crate::content::markdown::{
+    Definitions, parsed, plain_text, position_of, rendered_for_display,
+};
 
 const HEADER_ROW: usize = 0;
 
@@ -152,8 +153,7 @@ fn as_inline_text(text: &str) -> String {
 }
 
 fn parses_as_one_paragraph(text: &str) -> bool {
-    let root = to_mdast(text, &ParseOptions::gfm())
-        .expect("markdown parses without error unless MDX is enabled");
+    let root = parsed(text);
     matches!(
         root.children().map(Vec::as_slice).unwrap_or_default(),
         [] | [Node::Paragraph(_)]

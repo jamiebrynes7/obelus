@@ -90,7 +90,7 @@ pub fn review_description(
                                 div()
                                     .id("review-description-text")
                                     .test_support()
-                                    .aria_label(description.text.clone())
+                                    .aria_label(description.accessible_name().clone())
                                     .flex_1()
                                     .min_h_0()
                                     .overflow_y_scroll()
@@ -100,7 +100,7 @@ pub fn review_description(
                                     .child(
                                         TextView::markdown(
                                             "review-description-markdown",
-                                            description.text.clone(),
+                                            description.markdown().clone(),
                                         )
                                         .style(headings_near_body_size()),
                                     ),
