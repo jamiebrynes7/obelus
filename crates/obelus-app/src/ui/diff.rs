@@ -6,9 +6,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffChangeIndicator, DiffEvent, DiffFile, DiffGutterMarker,
-    DiffHoverHighlight, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
-    DiffState,
+    Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
+    DiffLinePosition, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::tree::{TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
@@ -31,10 +30,9 @@ use crate::ui::file_header::{HeaderSuffix, file_header};
 use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::find_query::FindQuery;
 use crate::ui::finished_annotation::recorded_annotation;
-use crate::ui::line_number_selection::LineNumberSelection;
-use crate::ui::marker_selection::MarkerSelection;
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::reviewed_files::ReviewedFiles;
+use crate::ui::selection_gestures::{SelectionGestureFollowers, SelectionGestures};
 use crate::ui::step_direction::StepDirection;
 
 const HEADER_SUFFIX_TRAILING_MARGIN: Pixels = px(8.);
@@ -61,8 +59,8 @@ pub struct ReviewDiff {
     file_paths: Rc<[SharedString]>,
     file_filter: Option<FileFilterField>,
     file_changes: Rc<FileChanges>,
-    marker_selection: MarkerSelection,
-    line_number_selection: LineNumberSelection,
+    selection_gestures: Entity<SelectionGestures>,
+    followers: Option<SelectionGestureFollowers>,
     matches: Matches<DiffMatch>,
     _diff_follows_the_selected_file: Subscription,
 }
@@ -98,14 +96,15 @@ impl ReviewDiff {
             state
         });
         let diff_follows_the_selected_file = diff_follows_the_selected_file(&file_tree, &state, cx);
+        let selection_gestures = cx.new(|cx| SelectionGestures::new(&state, cx));
         Self {
             state,
             file_tree,
             file_paths,
             file_filter: None,
             file_changes,
-            marker_selection: MarkerSelection::default(),
-            line_number_selection: LineNumberSelection::default(),
+            selection_gestures,
+            followers: None,
             matches: Matches::default(),
             _diff_follows_the_selected_file: diff_follows_the_selected_file,
         }
@@ -205,102 +204,24 @@ impl ReviewDiff {
             .update(cx, |state, cx| state.scroll_to_file(first, cx));
     }
 
-    pub fn marker_moved_to(&mut self, line: &DiffLinePosition, cx: &mut App) -> bool {
-        if !self.marker_selection.move_marker_to(line) {
-            return false;
-        }
-        self.extend_marker_selection_to(line, cx);
-        true
+    pub fn selection_gestures(&self) -> &Entity<SelectionGestures> {
+        &self.selection_gestures
     }
 
-    pub fn start_marker_selection(
+    pub fn follow_selection_gestures_once(
         &mut self,
-        line: &DiffLinePosition,
-        extending: bool,
-        cx: &mut App,
+        follow: impl FnOnce(&Entity<SelectionGestures>) -> SelectionGestureFollowers,
     ) {
-        let from = extending
-            .then(|| self.state.read(cx).selected_lines())
-            .flatten()
-            .map(|selected| {
-                DiffLinePosition::new(selected.path().clone(), selected.side(), selected.start())
-            })
-            .unwrap_or_else(|| line.clone());
-        self.marker_selection.start(&from);
-        self.extend_marker_selection_to(line, cx);
-    }
-
-    fn extend_marker_selection_to(&mut self, line: &DiffLinePosition, cx: &mut App) {
-        let Some(selected) = self.marker_selection.extend_to(line) else {
-            return;
-        };
-        if self.anchor_of(&selected, cx).is_some() {
-            self.select_lines(selected, cx);
-        } else {
-            let restarted = self.marker_selection.start(line);
-            self.select_lines(restarted, cx);
+        if self.followers.is_none() {
+            self.followers = Some(follow(&self.selection_gestures));
         }
     }
 
-    pub fn finish_marker_selection(&mut self, cx: &App) -> Option<LineAnchor> {
-        if !self.marker_selection.finish() {
-            return None;
-        }
-        self.selected_anchor(cx)
-    }
-
-    pub fn abandon_marker_selection(&mut self) {
-        self.marker_selection.abandon();
-    }
-
-    pub fn follow_line_number_selection(
-        &mut self,
-        event: &DiffEvent,
-        cx: &mut App,
-    ) -> Option<LineAnchor> {
-        if let DiffEvent::SelectionChanged(Some(selected)) = event
-            && self.line_number_selection.is_pressed()
-            && self.anchor_of(selected, cx).is_none()
-        {
-            self.select_lines(restarted_at_its_end(selected), cx);
-        }
-        if !self.line_number_selection.follow(event) {
-            return None;
-        }
-        self.selected_anchor(cx)
-    }
-
-    fn selected_anchor(&self, cx: &App) -> Option<LineAnchor> {
-        let diff = self.state.read(cx);
-        let selected = diff.selected_lines()?;
-        let anchor = self.anchor_of(&selected, cx)?;
-        Some(anchor.quoting(&diff.selected_text(cx)))
-    }
-
-    fn anchor_of(&self, lines: &DiffLineRange, cx: &App) -> Option<LineAnchor> {
-        let diff = self.state.read(cx);
-        if lines.side() != lines.end_side() && diff.mode() != DiffMode::Unified {
-            return None;
-        }
-        let file = diff
-            .files()
-            .iter()
-            .find(|file| file.path() == lines.path())?;
-        LineAnchor::of(lines, file, |line| diff.has_line(line))
-    }
-
-    fn select_lines(&self, lines: DiffLineRange, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.set_selected_lines(Some(lines), cx));
-    }
-
-    fn start_comment_marker(&self) -> DiffGutterMarker {
-        let line = self
-            .marker_selection
-            .marker_line()
-            .cloned()
-            .unwrap_or_else(no_line_keeps_the_marker_lane);
-        DiffGutterMarker::new("start-comment", line)
+    fn start_comment_marker(&self, cx: &App) -> DiffGutterMarker {
+        DiffGutterMarker::new(
+            "start-comment",
+            self.selection_gestures.read(cx).marker_line(),
+        )
     }
 }
 
@@ -376,19 +297,6 @@ fn diff_follows_the_selected_file(
             diff.update(cx, |diff, cx| diff.scroll_to_file(path, cx));
         }
     })
-}
-
-fn restarted_at_its_end(lines: &DiffLineRange) -> DiffLineRange {
-    DiffLineRange::new(
-        lines.path().clone(),
-        lines.end_side(),
-        lines.end(),
-        lines.end(),
-    )
-}
-
-fn no_line_keeps_the_marker_lane() -> DiffLinePosition {
-    DiffLinePosition::new(SharedString::default(), DiffSide::Modified, 0)
 }
 
 pub fn diff(
@@ -520,46 +428,47 @@ fn drafted_diff(
         Some(card) => card.render(editable, cx),
         None => div().into_any_element(),
     })
-    .gutter_markers([review.start_comment_marker()])
+    .gutter_markers([review.start_comment_marker(cx)])
     .render_gutter_marker({
-        let queue_window = cx.weak_entity();
+        let selection_gestures = review.selection_gestures().clone();
         move |marker, _, cx| {
             if editable {
-                start_comment_button(marker, queue_window.clone(), cx).into_any_element()
+                start_comment_button(marker, selection_gestures.clone(), cx).into_any_element()
             } else {
                 div().into_any_element()
             }
         }
     })
     .when(editable, |diff| {
-        let queue_window = cx.weak_entity();
+        let selection_gestures = review.selection_gestures().clone();
         diff.hover_highlight(DiffHoverHighlight::LineNumber)
             .on_line_hover(move |line, _, cx| {
                 if let Some(line) = line {
-                    queue_window
-                        .update(cx, |queue_window, cx| {
-                            queue_window.hover_diff_line(line, cx)
-                        })
-                        .ok();
+                    selection_gestures.update(cx, |selection_gestures, cx| {
+                        selection_gestures.move_marker_to(line, cx)
+                    });
                 }
             })
     })
     .map(|diff| {
-        let finish = |queue_window: &mut QueueWindow,
-                      _: &MouseUpEvent,
-                      window: &mut Window,
-                      cx: &mut Context<QueueWindow>| {
-            queue_window.finish_marker_selection(window, cx)
+        let finish = {
+            let selection_gestures = review.selection_gestures().clone();
+            move |_: &MouseUpEvent, _: &mut Window, cx: &mut App| {
+                selection_gestures.update(cx, SelectionGestures::finish_marker_selection)
+            }
         };
+        let selection_gestures = review.selection_gestures().clone();
         div()
             .size_full()
-            .on_mouse_up(MouseButton::Left, cx.listener(finish))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(finish))
-            .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, _| {
+            .on_mouse_up(MouseButton::Left, finish.clone())
+            .on_mouse_up_out(MouseButton::Left, finish)
+            .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
-                    queue_window.abandon_marker_selection()
+                    selection_gestures.update(cx, |selection_gestures, _| {
+                        selection_gestures.abandon_marker_selection()
+                    })
                 }
-            }))
+            })
             .child(diff)
     })
     .into_any_element()
@@ -618,7 +527,7 @@ fn reviewed_checkbox(
 
 fn start_comment_button(
     marker: &DiffGutterMarker,
-    queue_window: WeakEntity<QueueWindow>,
+    selection_gestures: Entity<SelectionGestures>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let line = marker.position().clone();
@@ -649,11 +558,9 @@ fn start_comment_button(
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             cx.stop_propagation();
             let extending = event.modifiers.shift;
-            queue_window
-                .update(cx, |queue_window, cx| {
-                    queue_window.start_marker_selection(&line, extending, cx)
-                })
-                .ok();
+            selection_gestures.update(cx, |selection_gestures, cx| {
+                selection_gestures.start_marker_selection(&line, extending, cx)
+            });
         })
 }
 
