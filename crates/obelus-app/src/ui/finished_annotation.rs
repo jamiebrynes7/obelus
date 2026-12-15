@@ -8,13 +8,20 @@ use crate::theme::roles;
 
 pub const LOCATION_ID: &str = "annotation-location";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frame {
+    Card,
+    Host,
+}
+
 pub fn recorded_annotation(
     id: impl Into<ElementId>,
     location: Option<SharedString>,
     comment: &str,
+    frame: Frame,
     cx: &App,
 ) -> AnyElement {
-    finished_annotation(id, location, comment, None, cx)
+    finished_annotation(id, location, comment, None, frame, cx)
 }
 
 pub fn finished_annotation(
@@ -22,6 +29,7 @@ pub fn finished_annotation(
     location: Option<SharedString>,
     comment: &str,
     actions: Option<AnyElement>,
+    frame: Frame,
     cx: &App,
 ) -> AnyElement {
     let comment = SharedString::from(comment.to_owned());
@@ -36,11 +44,13 @@ pub fn finished_annotation(
         .flex_col()
         .gap_1()
         .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(theme.border)
-        .bg(roles.card.hsla())
-        .text_color(roles.card_foreground.hsla())
+        .when(frame == Frame::Card, |card| {
+            card.rounded_md()
+                .border_1()
+                .border_color(theme.border)
+                .bg(roles.card.hsla())
+                .text_color(roles.card_foreground.hsla())
+        })
         .map(|card| match (location, actions) {
             (Some(location), actions) => card
                 .child(location_row(location, actions, cx))

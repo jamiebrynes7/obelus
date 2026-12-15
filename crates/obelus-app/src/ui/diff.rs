@@ -29,7 +29,7 @@ use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
 use crate::ui::file_header::{HeaderSuffix, file_header};
 use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::find_query::FindQuery;
-use crate::ui::finished_annotation::recorded_annotation;
+use crate::ui::finished_annotation::{Frame, recorded_annotation};
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::selection_gestures::{SelectionGestureFollowers, SelectionGestures};
@@ -362,6 +362,7 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
                 id,
                 Some(recorded_location(annotation)),
                 &annotation.comment,
+                Frame::Card,
                 cx,
             )),
         }
@@ -378,9 +379,13 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .view(None)
         .annotations(annotations)
         .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-            Some((location, comment)) => {
-                recorded_annotation(annotation.id().clone(), Some(location.clone()), comment, cx)
-            }
+            Some((location, comment)) => recorded_annotation(
+                annotation.id().clone(),
+                Some(location.clone()),
+                comment,
+                Frame::Card,
+                cx,
+            ),
             None => div().into_any_element(),
         });
     div()
@@ -437,7 +442,7 @@ fn drafted_diff(
         ))
     }))
     .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-        Some(card) => card.render(editable, cx),
+        Some(card) => card.render(editable, Frame::Card, cx),
         None => div().into_any_element(),
     })
     .gutter_markers([review.start_comment_marker(cx)])

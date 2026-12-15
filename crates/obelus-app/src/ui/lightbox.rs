@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, ThemeStyled};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, FocusHandle, Image,
     ImageSource, InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
@@ -20,7 +20,7 @@ use crate::ui::annotation::{AnnotationDraft, DocAnchor};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
-use crate::ui::finished_annotation::recorded_annotation;
+use crate::ui::finished_annotation::{Frame, recorded_annotation};
 use crate::ui::image_regions::{
     RecordedRegion, fractions_of, pixel_region_of, recorded_regions, region_on, region_outline,
 };
@@ -489,7 +489,11 @@ pub fn lightbox(
                         } else {
                             OffStage::KeepOnStage
                         },
-                        content: AnnotationCard::of(annotation, None, cx).render(editable, cx),
+                        content: AnnotationCard::of(annotation, None, cx).render(
+                            editable,
+                            Frame::Host,
+                            cx,
+                        ),
                     },
                     RegionComment::Recorded(recorded) => {
                         if under_pointer != Some(recorded.index) {
@@ -502,6 +506,7 @@ pub fn lightbox(
                                 AnnotationId::Recorded(recorded.index),
                                 None,
                                 recorded.comment,
+                                Frame::Host,
                                 cx,
                             ),
                         }
@@ -633,9 +638,7 @@ fn region_card(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .rounded_md()
-                    .bg(theme.background)
-                    .shadow_md()
+                    .popover_style(cx)
                     .when(off_stage == OffStage::KeepOnStage, |unsaved| {
                         unsaved.p_3().border_1().border_color(theme.info)
                     })
