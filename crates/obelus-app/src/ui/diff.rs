@@ -6,14 +6,15 @@ use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
-    DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
 };
 use gpui_kit::component::tree::{TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role, SharedString, Styled, Subscription,
-    TestSupportExt, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role,
+    SharedString, Stateful, Styled, Subscription, TestSupportExt, WeakEntity, Window, div,
+    prelude::*, px,
 };
 
 use obelus_protocol::{Decision, SessionSummary};
@@ -36,6 +37,8 @@ use crate::ui::selection_gestures::{SelectionGestureFollowers, SelectionGestures
 use crate::ui::step_direction::StepDirection;
 
 const HEADER_SUFFIX_TRAILING_MARGIN: Pixels = px(8.);
+const START_COMMENT: &str = "start-comment";
+const COMMENT_ON_SELECTION: &str = "comment-on-selection";
 
 #[derive(Clone, Copy)]
 pub enum ShownLines {
@@ -60,6 +63,7 @@ pub struct ReviewDiff {
     file_filter: Option<FileFilterField>,
     file_changes: Rc<FileChanges>,
     selection_gestures: Entity<SelectionGestures>,
+    start_comment_focus: FocusHandle,
     followers: Option<SelectionGestureFollowers>,
     matches: Matches<DiffSpanHighlight>,
     _diff_follows_the_selected_file: Subscription,
@@ -99,6 +103,7 @@ impl ReviewDiff {
             file_filter: None,
             file_changes,
             selection_gestures,
+            start_comment_focus: cx.focus_handle().tab_stop(true),
             followers: None,
             matches: Matches::default(),
             _diff_follows_the_selected_file: diff_follows_the_selected_file,
@@ -216,11 +221,25 @@ impl ReviewDiff {
         }
     }
 
-    fn start_comment_marker(&self, cx: &App) -> DiffGutterMarker {
-        DiffGutterMarker::new(
-            "start-comment",
-            self.selection_gestures.read(cx).marker_line(),
-        )
+    fn gutter_markers(&self, cx: &App) -> Vec<DiffGutterMarker> {
+        let selection_gestures = self.selection_gestures.read(cx);
+        let keyboard_selection = selection_gestures.keyboard_selection().map(|selected| {
+            DiffGutterMarker::new(
+                COMMENT_ON_SELECTION,
+                DiffLinePosition::new(selected.path().clone(), selected.end_side(), selected.end()),
+            )
+            .with_label(comment_on_lines_label(selected))
+        });
+        let hovered_line = selection_gestures.hovered_line();
+        let hovered = DiffGutterMarker::new(START_COMMENT, hovered_line.clone()).with_label(
+            comment_on_lines_label(&DiffLineRange::new(
+                hovered_line.path().clone(),
+                hovered_line.side(),
+                hovered_line.line(),
+                hovered_line.line(),
+            )),
+        );
+        keyboard_selection.into_iter().chain([hovered]).collect()
     }
 }
 
@@ -440,24 +459,32 @@ fn drafted_diff(
         Some(card) => card.render(editable, cx),
         None => div().into_any_element(),
     })
-    .gutter_markers([review.start_comment_marker(cx)])
+    .gutter_markers(review.gutter_markers(cx))
     .render_gutter_marker({
         let selection_gestures = review.selection_gestures().clone();
+        let focus = review.start_comment_focus.clone();
         move |marker, _, cx| {
-            if editable {
-                start_comment_button(marker, selection_gestures.clone(), cx).into_any_element()
-            } else {
+            if !editable {
                 div().into_any_element()
+            } else if *marker.id() == ElementId::from(COMMENT_ON_SELECTION) {
+                comment_on_selection_button(marker, selection_gestures.clone(), &focus, cx)
+                    .into_any_element()
+            } else {
+                start_comment_button(marker, selection_gestures.clone(), cx).into_any_element()
             }
         }
     })
     .when(editable, |diff| {
         let selection_gestures = review.selection_gestures().clone();
         diff.hover_highlight(DiffHoverHighlight::LineNumber)
-            .on_line_hover(move |line, _, cx| {
-                if let Some(line) = line {
-                    selection_gestures.update(cx, |selection_gestures, cx| {
-                        selection_gestures.move_marker_to(line, cx)
+            .on_line_hover(move |line, window, cx| {
+                let first_in_batch = selection_gestures.update(cx, |selection_gestures, cx| {
+                    selection_gestures.follow_line_hover(line, cx)
+                });
+                if first_in_batch {
+                    let selection_gestures = selection_gestures.clone();
+                    window.defer(cx, move |_, cx| {
+                        selection_gestures.update(cx, SelectionGestures::settle_line_hover)
                     });
                 }
             })
@@ -466,7 +493,7 @@ fn drafted_diff(
         let finish = {
             let selection_gestures = review.selection_gestures().clone();
             move |_: &MouseUpEvent, _: &mut Window, cx: &mut App| {
-                selection_gestures.update(cx, SelectionGestures::finish_marker_selection)
+                selection_gestures.update(cx, SelectionGestures::finish_start_comment_drag)
             }
         };
         let selection_gestures = review.selection_gestures().clone();
@@ -477,7 +504,7 @@ fn drafted_diff(
             .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     selection_gestures.update(cx, |selection_gestures, _| {
-                        selection_gestures.abandon_marker_selection()
+                        selection_gestures.abandon_start_comment_drag()
                     })
                 }
             })
@@ -543,19 +570,42 @@ fn start_comment_button(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let line = marker.position().clone();
+    gutter_button(START_COMMENT, marker, cx)
+        .test_support()
+        .opacity(0.)
+        .group_hover("diff-line", |button| button.opacity(1.))
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            cx.stop_propagation();
+            let extending = event.modifiers.shift;
+            selection_gestures.update(cx, |selection_gestures, cx| {
+                selection_gestures.drag_from_start_comment(&line, extending, cx)
+            });
+        })
+}
+
+fn comment_on_selection_button(
+    marker: &DiffGutterMarker,
+    selection_gestures: Entity<SelectionGestures>,
+    focus: &FocusHandle,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let ring = cx.theme().ring;
+    gutter_button(COMMENT_ON_SELECTION, marker, cx)
+        .test_support()
+        .track_focus(focus)
+        .focus(move |button| button.border_2().border_color(ring))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            selection_gestures.update(cx, SelectionGestures::finish_keyboard_selection)
+        })
+}
+
+fn gutter_button(id: &'static str, marker: &DiffGutterMarker, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     div()
-        .id("start-comment")
-        .test_support()
+        .id(id)
         .role(Role::Button)
-        .aria_label(SharedString::from(format!(
-            "Comment on {} line {}",
-            match line.side() {
-                DiffSide::Original => "old",
-                DiffSide::Modified => "new",
-            },
-            line.line()
-        )))
+        .aria_label(marker.label().clone())
         .size_full()
         .flex()
         .items_center()
@@ -564,16 +614,23 @@ fn start_comment_button(
         .bg(theme.primary)
         .text_color(theme.primary_foreground)
         .cursor_pointer()
-        .opacity(0.)
-        .group_hover("diff-line", |button| button.opacity(1.))
         .child(Icon::new(IconName::Plus).xsmall())
-        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            cx.stop_propagation();
-            let extending = event.modifiers.shift;
-            selection_gestures.update(cx, |selection_gestures, cx| {
-                selection_gestures.start_marker_selection(&line, extending, cx)
-            });
-        })
+}
+
+fn comment_on_lines_label(lines: &DiffLineRange) -> SharedString {
+    let side = match lines.end_side() {
+        DiffSide::Original => "old",
+        DiffSide::Modified => "new",
+    };
+    let (first, last) = (
+        lines.start().min(lines.end()),
+        lines.start().max(lines.end()),
+    );
+    if first == last {
+        SharedString::from(format!("Comment on {side} line {last}"))
+    } else {
+        SharedString::from(format!("Comment on {side} lines {first} to {last}"))
+    }
 }
 
 pub fn unparsed_patch(source: &SharedString, error: &SharedString, cx: &App) -> AnyElement {
