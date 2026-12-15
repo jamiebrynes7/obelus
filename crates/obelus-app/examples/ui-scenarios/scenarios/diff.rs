@@ -8,6 +8,7 @@ use crate::harness::Harness;
 use crate::scenarios::Scenario;
 
 const SOCKET_PATCH: &str = include_str!("../../../tests/fixtures/socket.patch");
+const MAX_TABS_TO_COMMENT_ON_SELECTION: usize = 8;
 const SYNTAX_ROLES_PATCH: &str = include_str!("../../../tests/fixtures/syntax-roles.patch");
 
 pub const SCENARIOS: &[Scenario] = &[
@@ -38,6 +39,10 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "diff-lines-being-picked",
         run: diff_lines_being_picked,
+    },
+    Scenario {
+        name: "diff-lines-selected-from-the-keyboard",
+        run: diff_lines_selected_from_the_keyboard,
     },
     Scenario {
         name: "diff-lines-commented-across-sides",
@@ -147,6 +152,33 @@ fn diff_lines_being_picked(harness: &mut Harness) -> anyhow::Result<()> {
         window.pointer_move(last_line, Some(MouseButton::Left), cx);
     })?;
     harness.wait_until("a frame is rendered mid-pick", |_, _| true)
+}
+
+fn diff_lines_selected_from_the_keyboard(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_session(harness)?;
+    harness.update_window(|window, cx| {
+        window.within(("new", 0usize)).click("source", cx);
+        for _ in 0..3 {
+            window.press("shift-down", cx);
+        }
+    })?;
+    harness.wait_until("the selection offers a comment", |window, _| {
+        window
+            .within(("new", 2usize))
+            .try_find("comment-on-selection")
+            .is_some()
+    })?;
+    harness.update_window(|window, cx| {
+        for _ in 0..MAX_TABS_TO_COMMENT_ON_SELECTION {
+            if window.find("comment-on-selection").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+        }
+    })?;
+    harness.wait_until("the comment-on-selection button has focus", |window, _| {
+        window.find("comment-on-selection").focused() == Some(true)
+    })
 }
 
 fn diff_lines_commented_across_sides(harness: &mut Harness) -> anyhow::Result<()> {

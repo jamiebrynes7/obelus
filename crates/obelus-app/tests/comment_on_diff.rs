@@ -2,7 +2,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::diff::DiffMode;
-use gpui_kit::test::{TestEventExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point,
     ScrollDelta, TestAppContext, Window, point, px,
@@ -21,6 +21,7 @@ const TWO_HUNKS_PATCH: &str = include_str!("fixtures/two-hunks.patch");
 const TWO_HUNKS_SHOWN_ROWS: usize = 10;
 const TWO_HUNKS_SECOND_HUNK_STARTS_AT: usize = 20;
 const TWO_HUNKS_FIRST_HUNK_NEW_LINES: usize = 4;
+const MAX_TABS_TO_COMMENT_ON_SELECTION: usize = 8;
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
 const UI_DEADLINE: Duration = Duration::from_secs(10);
 const UI_POLL: Duration = Duration::from_millis(10);
@@ -246,6 +247,44 @@ fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, line: Line) {
             .try_find("start-comment")
             .is_some()
     });
+}
+
+fn select_first_three_lines_from_the_keyboard(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, |window, cx| {
+        window.within(("new", 0usize)).click("source", cx);
+        for _ in 0..3 {
+            window.press("shift-down", cx);
+        }
+    });
+    wait_until(cx, window, "the selection offers a comment", |window, _| {
+        window
+            .within((Gutter::New.row(), 2usize))
+            .try_find("comment-on-selection")
+            .is_some()
+    });
+}
+
+fn tab_to_comment_on_selection(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    act(cx, window, |window, cx| {
+        for _ in 0..MAX_TABS_TO_COMMENT_ON_SELECTION {
+            if window.find("comment-on-selection").focused() == Some(true) {
+                return;
+            }
+            window.press("tab", cx);
+        }
+        assert_eq!(window.find("comment-on-selection").focused(), Some(true));
+    });
+}
+
+fn assert_first_three_lines_commented(daemon: &TestDaemon, id: &SessionId) {
+    assert_eq!(
+        decision_json(daemon, id)["annotations"],
+        json!([{
+            "new": {"file": "src/socket.rs", "lines": [1, 3]},
+            "quote": "use std::os::unix::net::UnixListener;\nuse std::path::Path;\n",
+            "comment": "from the keyboard",
+        }])
+    );
 }
 
 fn pick_from_start_comment(cx: &mut TestAppContext, window: AnyWindowHandle, from: Line, to: Line) {
@@ -748,6 +787,146 @@ fn selecting_lines_from_the_keyboard_opens_no_comment_box(cx: &mut TestAppContex
 
     act(cx, window, |window, _| {
         assert!(window.find_all("annotation-comment").is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn lines_selected_from_the_keyboard_offer_a_comment_on_all_of_them(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+
+    select_first_three_lines_from_the_keyboard(cx, window);
+
+    act(cx, window, |window, _| {
+        assert_eq!(
+            window.find("comment-on-selection").label(),
+            Some("Comment on new lines 1 to 3")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn tab_then_enter_comments_on_lines_selected_from_the_keyboard(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    select_first_three_lines_from_the_keyboard(cx, window);
+    tab_to_comment_on_selection(cx, window);
+
+    act(cx, window, |window, cx| window.press("enter", cx));
+
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+    act(cx, window, |window, cx| {
+        window.input("from the keyboard", cx)
+    });
+    click_in_comment(cx, window, 0, "save-annotation");
+    request_changes(cx, window);
+    assert_first_three_lines_commented(&daemon, &id);
+}
+
+#[gpui_kit::test]
+fn space_comments_on_lines_selected_from_the_keyboard(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    select_first_three_lines_from_the_keyboard(cx, window);
+    tab_to_comment_on_selection(cx, window);
+
+    act(cx, window, |window, cx| window.press("space", cx));
+
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+}
+
+#[gpui_kit::test]
+fn clicking_the_selection_button_comments_on_the_whole_selection(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, id) = start_reviewing(&daemon, cx);
+    select_first_three_lines_from_the_keyboard(cx, window);
+
+    act(cx, window, |window, cx| {
+        window
+            .within((Gutter::New.row(), 2usize))
+            .click("comment-on-selection", cx);
+    });
+
+    wait_until(cx, window, "the comment box is shown", |window, _| {
+        has_comment_box(window, 0)
+    });
+    write_comment(cx, window, 0, "from the keyboard");
+    request_changes(cx, window);
+    assert_first_three_lines_commented(&daemon, &id);
+}
+
+#[gpui_kit::test]
+fn hovering_another_line_keeps_the_focused_selection_button(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    select_first_three_lines_from_the_keyboard(cx, window);
+    tab_to_comment_on_selection(cx, window);
+
+    hover(cx, window, line(Gutter::New, 7));
+
+    act(cx, window, |window, _| {
+        assert_eq!(window.find("comment-on-selection").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+fn the_start_comment_button_leaves_when_the_pointer_moves_onto_the_file_header(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    hover(cx, window, line(Gutter::New, 5));
+
+    act(cx, window, |window, cx| {
+        let header = window
+            .find_by_label("Collapse src/socket.rs")
+            .bounds()
+            .center();
+        window.pointer_move(header, None, cx);
+    });
+
+    wait_until(cx, window, "no line offers a comment", |window, _| {
+        window.find_all("start-comment").is_empty()
+    });
+}
+
+#[gpui_kit::test]
+fn the_start_comment_button_stays_while_the_pointer_moves_down_the_lines(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    hover(cx, window, line(Gutter::New, 5));
+
+    hover(cx, window, line(Gutter::New, 6));
+    cx.run_until_parked();
+
+    act(cx, window, |window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .within((Gutter::New.row(), 5usize))
+                .find("start-comment")
+                .label(),
+            Some("Comment on new line 6")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_start_comment_button_leaves_with_the_pointer(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let (window, _) = start_reviewing(&daemon, cx);
+    hover(cx, window, line(Gutter::New, 5));
+
+    act(cx, window, |window, cx| {
+        window.pointer_move(point(px(1.), px(1.)), None, cx);
+    });
+
+    wait_until(cx, window, "no line offers a comment", |window, _| {
+        window.find_all("start-comment").is_empty()
     });
 }
 
