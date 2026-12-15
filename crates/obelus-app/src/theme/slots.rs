@@ -3,6 +3,7 @@ use gpui_kit::component::{Colorize, ThemeConfig, ThemeConfigColors, ThemeMode};
 use gpui_kit::{Hsla, SharedString, transparent_black};
 use serde_json::json;
 
+use super::fonts::{CODE_FONT_FAMILY, UI_FONT_FAMILY};
 use super::palette::{ColourRoles, Palette, Rgb, StatusButtons, SyntaxRoles};
 
 const BODY_FONT_SIZE: f32 = 14.;
@@ -26,6 +27,8 @@ pub fn theme_config(palette: &Palette, mode: ThemeMode, registered: &ThemeConfig
     let mut config = registered.clone();
     config.name = theme_name(palette, mode);
     config.mode = mode;
+    config.font_family = Some(UI_FONT_FAMILY.into());
+    config.mono_font_family = Some(CODE_FONT_FAMILY.into());
     config.font_size = Some(BODY_FONT_SIZE);
     config.radius = Some(RADIUS);
     config.radius_lg = Some(LARGE_RADIUS);

@@ -91,6 +91,11 @@ icon = os.path.join(contents, "Resources", info["CFBundleIconFile"])
 with open(icon, "rb") as handle:
     assert handle.read(4) == b"icns", f"bundle icon is not an icns file: {icon}"
 
+font_licences = os.path.join(contents, "Resources", "FontLicences")
+for licence in ["Inter-OFL.txt", "JetBrainsMono-OFL.txt"]:
+    with open(os.path.join(font_licences, licence)) as handle:
+        assert "SIL OPEN FONT LICENSE" in handle.read().upper(), f"{licence} is not the SIL OFL"
+
 assert os.access(daemon, os.X_OK), f"obelusd missing from the bundle: {daemon}"
 daemon_identifier = code_signing_identifier(daemon)
 assert daemon_identifier == bundle_identifier, (

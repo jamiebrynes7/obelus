@@ -1,9 +1,11 @@
+mod fonts;
 mod obelus;
 mod palette;
 mod slots;
 
 use std::rc::Rc;
 
+use anyhow::Result;
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Global};
 
@@ -14,7 +16,13 @@ struct ActivePalette(&'static Palette);
 
 impl Global for ActivePalette {}
 
-pub fn install_palette(palette: &'static Palette, cx: &mut App) {
+pub fn install(cx: &mut App) -> Result<()> {
+    fonts::register_bundled_fonts(cx)?;
+    install_palette(&OBELUS, cx);
+    Ok(())
+}
+
+fn install_palette(palette: &'static Palette, cx: &mut App) {
     let registry = ThemeRegistry::global(cx);
     let dark = slots::theme_config(palette, ThemeMode::Dark, registry.default_dark_theme());
     let light = slots::theme_config(palette, ThemeMode::Light, registry.default_light_theme());
@@ -168,13 +176,15 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn both_modes_share_the_radius_body_size_and_flat_surfaces(cx: &mut TestAppContext) {
+    fn both_modes_share_the_radius_fonts_body_size_and_flat_surfaces(cx: &mut TestAppContext) {
         start(cx);
         for mode in MODES {
             let theme = theme_in(mode, cx);
             assert_eq!(theme.radius, px(6.), "{mode:?}");
             assert_eq!(theme.radius_lg, px(8.), "{mode:?}");
             assert_eq!(theme.font_size, px(14.), "{mode:?}");
+            assert_eq!(theme.font_family, "Inter", "{mode:?}");
+            assert_eq!(theme.mono_font_family, "JetBrains Mono", "{mode:?}");
             assert!(!theme.shadow, "{mode:?}");
         }
     }
