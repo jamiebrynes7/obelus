@@ -80,6 +80,13 @@ fn shown(window: &Window, id: &'static str) -> bool {
     window.try_find(id).is_some_and(|element| element.visible())
 }
 
+fn pending_header_label(window: &Window) -> Option<String> {
+    window
+        .try_find("pending-header")
+        .filter(|header| header.visible())
+        .and_then(|header| header.label().map(str::to_owned))
+}
+
 fn group(path: &str, titles: &[&str]) -> (String, Vec<String>) {
     (
         path.to_owned(),
@@ -297,6 +304,24 @@ fn nothing_pending_shows_nothing_to_review_until_a_session_is_filed(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn the_pending_header_counts_the_sessions_waiting_even_when_there_are_none(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the header counts no sessions", |window, _| {
+        pending_header_label(window).as_deref() == Some("0 pending")
+    });
+
+    file(&daemon, "/repos/alpha", "Plan");
+    file(&daemon, "/repos/beta", "Spec");
+
+    wait_until(cx, window, "the header counts both", |window, _| {
+        pending_header_label(window).as_deref() == Some("2 pending")
+    });
+}
+
+#[gpui_kit::test]
 fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut TestAppContext) {
     let mut daemon = TestDaemon::start();
     let window = start_app(daemon.home(), cx);
@@ -310,7 +335,11 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
         cx,
         window,
         "the disconnected state is shown",
-        |window, _| shown(window, "disconnected") && !shown(window, "nothing-to-review"),
+        |window, _| {
+            shown(window, "disconnected")
+                && !shown(window, "nothing-to-review")
+                && pending_header_label(window).is_none()
+        },
     );
 
     daemon.restart();

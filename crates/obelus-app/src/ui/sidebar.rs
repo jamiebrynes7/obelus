@@ -5,7 +5,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, Axis, ClickEvent, Context, DragMoveEvent, Empty, FontWeight, IntoElement,
+    AnyElement, Axis, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, IntoElement,
     ParentElement, Pixels, Render, Role, SharedString, Styled, TestSupportExt, Window, div,
     prelude::*, px,
 };
@@ -101,6 +101,7 @@ pub fn sidebar(
             frame.child(scrolling("status-scroll", status::disconnected(reason, cx)))
         }
         (Connection::Connected, SidebarView::Pending) => frame
+            .child(pending_header(sessions.queue, cx))
             .child(scrolling(
                 "pending-scroll",
                 pending_sessions(sessions, user_home, cx),
@@ -240,15 +241,39 @@ fn show_done(queue: &SessionQueue, cx: &Context<QueueWindow>) -> Option<AnyEleme
     )
 }
 
-fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
-    let back = "Back to pending sessions";
+fn view_header(cx: &Context<QueueWindow>) -> Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
-        .gap_2()
-        .p_2()
+        .h_10()
         .border_b_1()
         .border_color(cx.theme().sidebar_border)
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+}
+
+fn view_title(title: &'static str) -> Div {
+    div().font_weight(FontWeight::SEMIBOLD).child(title)
+}
+
+fn pending_header(queue: &SessionQueue, cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+    let pending = queue.pending_count();
+    view_header(cx)
+        .id("pending-header")
+        .test_support()
+        .aria_label(SharedString::from(format!("{pending} pending")))
+        .justify_between()
+        .px_4()
+        .child(view_title("PENDING"))
+        .child(SharedString::from(pending.to_string()))
+}
+
+fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
+    let back = "Back to pending sessions";
+    view_header(cx)
+        .gap_2()
+        .px_2()
         .child(
             Button::new("back-to-pending")
                 .small()
@@ -260,12 +285,7 @@ fn done_header(cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
                     this.show_in_sidebar(SidebarView::Pending, cx)
                 })),
         )
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Done"),
-        )
+        .child(view_title("DONE"))
 }
 
 fn done_sessions(sessions: SidebarSessions<'_>, cx: &Context<QueueWindow>) -> AnyElement {

@@ -687,7 +687,7 @@ fn leaving_done_with_nothing_pending_says_nothing_is_left_to_review(cx: &mut Tes
     });
     show_done(cx, window);
     wait_until(cx, window, "the decided session is listed", |window, _| {
-        listed_titles(window) == ["Plan"]
+        listed_titles(window) == ["Plan"] && !shown(window, "pending-header")
     });
     click_row(cx, window, &decided);
     wait_until(cx, window, "the decided session is open", |window, _| {
@@ -703,6 +703,7 @@ fn leaving_done_with_nothing_pending_says_nothing_is_left_to_review(cx: &mut Tes
         |window, _| {
             listed_titles(window).is_empty()
                 && shown(window, "nothing-to-review")
+                && shown(window, "pending-header")
                 && !labelled(window, "Approved")
         },
     );
