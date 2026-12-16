@@ -16,7 +16,8 @@ actions!(
         UseDefaultAppearance,
         UseSystemAppearance,
         UseLightAppearance,
-        UseDarkAppearance
+        UseDarkAppearance,
+        SwitchCodeRows
     ]
 );
 
@@ -27,6 +28,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-shift-d", SwitchCodeRows, None),
     ]);
 }
 
@@ -60,7 +62,10 @@ pub fn menus(settings: &Settings) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Quit Obelus", Quit),
         ]),
-        Menu::new("View").items([MenuItem::submenu(appearance)]),
+        Menu::new("View").items([
+            MenuItem::submenu(appearance),
+            MenuItem::action("Switch Old and New Code Rows", SwitchCodeRows),
+        ]),
         Menu::new("Window").items([
             MenuItem::action("Minimize", Minimize),
             MenuItem::action("Close Window", CloseWindow),

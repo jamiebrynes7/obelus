@@ -9,25 +9,75 @@ use gpui_kit::base::{
     ScrollbarHandle, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, ListState, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText, TextLayout, Window, px,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId,
+    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement as _, LayoutId,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, StyledText, TextLayout, TextStyleRefinement, WhiteSpace, Window, px,
 };
 
 use super::{
     DiffFile, DiffSide,
-    state::{decode_key, encode_key},
+    assembled_text::AssembledText,
+    document::SourceLine,
+    painted_row::{PaintedLineInput, PaintedLines},
+    state::{DiffState, decode_key, encode_key},
 };
 
+pub(crate) enum RunText {
+    Laid(TextLayout),
+    Painted {
+        text: Rc<AssembledText>,
+        origin: Point<Pixels>,
+        line_height: Pixels,
+    },
+}
+
+impl RunText {
+    fn index_for_position(&self, position: Point<Pixels>) -> Result<usize, usize> {
+        match self {
+            Self::Laid(layout) => layout.index_for_position(position),
+            Self::Painted {
+                text,
+                origin,
+                line_height,
+            } => {
+                if position.y < origin.y {
+                    Err(0)
+                } else if position.y > origin.y + *line_height {
+                    text.index_for_x(Pixels::MAX)
+                } else {
+                    text.index_for_x(position.x - origin.x)
+                }
+            }
+        }
+    }
+}
+
 pub(crate) struct CodeRun {
-    file: usize,
-    side: DiffSide,
-    line_ix: usize,
-    display_range: Range<usize>,
-    layout: TextLayout,
-    bounds: Bounds<Pixels>,
-    visible: Bounds<Pixels>,
-    document: DiffFile,
+    pub file: usize,
+    pub side: DiffSide,
+    pub line_ix: usize,
+    pub display_range: Range<usize>,
+    pub text: RunText,
+    pub bounds: Bounds<Pixels>,
+    pub visible: Bounds<Pixels>,
+    pub document: DiffFile,
+}
+
+impl CodeRun {
+    fn line(&self) -> &SourceLine {
+        &self.document.lines(self.side)[self.line_ix]
+    }
+
+    fn for_text_selection(&self, layout: TextLayout) -> TextSelectionRun {
+        let line = self.line();
+        TextSelectionRun::new(line.chunk_text(&self.display_range), layout, self.visible)
+            .with_document_order(encode_key(
+                self.file,
+                self.side,
+                line.source().start + line.source_offset(self.display_range.start),
+            ))
+    }
 }
 
 #[derive(Default)]
@@ -35,12 +85,17 @@ pub(crate) struct SelectionGeometry {
     bounds: Bounds<Pixels>,
     scroll_offset: Point<Pixels>,
     multi_click: Cell<Option<(usize, Point<Pixels>, bool)>>,
-    runs: Vec<CodeRun>,
+    pub runs: Vec<CodeRun>,
+    pub painted: PaintedLines,
+    pressed_at: Cell<Option<Point<Pixels>>>,
+    pressed_run: Option<TextSelectionRun>,
 }
 
 impl SelectionGeometry {
     pub fn clear(&mut self) {
         self.runs.clear();
+        self.painted.clear();
+        self.pressed_run = None;
     }
 
     pub fn painted_width(&self) -> Pixels {
@@ -63,7 +118,7 @@ impl SelectionGeometry {
             let line = &run.document.lines(run.side)[run.line_ix];
             let ix = run.display_range.start
                 + run
-                    .layout
+                    .text
                     .index_for_position(position)
                     .unwrap_or_else(|ix| ix);
             let range = if count >= 3 {
@@ -83,7 +138,7 @@ impl SelectionGeometry {
         let point = point + self.bounds.origin + self.scroll_offset;
         let run = self.run_at(point, side)?;
         let ix =
-            run.display_range.start + run.layout.index_for_position(point).unwrap_or_else(|ix| ix);
+            run.display_range.start + run.text.index_for_position(point).unwrap_or_else(|ix| ix);
         let line = &run.document.lines(run.side)[run.line_ix];
         Some(encode_key(
             run.file,
@@ -195,6 +250,31 @@ pub(crate) fn selected_source_range(
     ))
 }
 
+pub(crate) fn selection_in_line(
+    selection: &TextSelectionHandle,
+    file: usize,
+    side: DiffSide,
+    line: &SourceLine,
+    cx: &App,
+) -> Option<(Range<usize>, HighlightStyle)> {
+    let (selected_file, selected_side, range) = selected_source_range(selection, cx)?;
+    if selected_file != file || selected_side != side {
+        return None;
+    }
+    let line_start = line.source().start;
+    let start = range.start.max(line_start);
+    let end = range.end.min(line.content_end());
+    (start < end).then(|| {
+        (
+            line.display_range(start - line_start..end - line_start),
+            HighlightStyle {
+                background_color: Some(gpui_kit::component::ActiveTheme::theme(cx).selection),
+                ..Default::default()
+            },
+        )
+    })
+}
+
 pub(crate) struct CodeText {
     id: ElementId,
     document: DiffFile,
@@ -254,24 +334,13 @@ impl Element for CodeText {
     ) -> (LayoutId, ()) {
         let line = &self.document.lines(self.side)[self.line_ix];
         let mut layers = self.highlights.clone();
-        if let Some((file, side, range)) = selected_source_range(&self.selection, cx)
-            && file == self.file
-            && side == self.side
-        {
-            let start = range.start.max(line.source().start);
-            let end = range.end.min(line.content_end());
-            if start < end {
-                layers.push((
-                    line.display_range(start - line.source().start..end - line.source().start),
-                    HighlightStyle {
-                        background_color: Some(
-                            gpui_kit::component::ActiveTheme::theme(cx).selection,
-                        ),
-                        ..Default::default()
-                    },
-                ));
-            }
-        }
+        layers.extend(selection_in_line(
+            &self.selection,
+            self.file,
+            self.side,
+            line,
+            cx,
+        ));
         let layers = layers
             .into_iter()
             .filter_map(|(range, style)| {
@@ -302,7 +371,7 @@ impl Element for CodeText {
             side: self.side,
             line_ix: self.line_ix,
             display_range: self.range.clone(),
-            layout: text.layout().clone(),
+            text: RunText::Laid(text.layout().clone()),
             bounds,
             visible: bounds.intersect(&window.content_mask().bounds),
             document: self.document.clone(),
@@ -400,6 +469,7 @@ pub(crate) struct SelectionLayer {
     horizontal: ScrollHandle,
     selection: TextSelectionHandle,
     geometry: Rc<RefCell<SelectionGeometry>>,
+    painted_input: PaintedLineInput,
 }
 
 impl SelectionLayer {
@@ -409,6 +479,7 @@ impl SelectionLayer {
         horizontal: ScrollHandle,
         selection: TextSelectionHandle,
         geometry: Rc<RefCell<SelectionGeometry>>,
+        painted_input: PaintedLineInput,
     ) -> Self {
         Self {
             child,
@@ -416,7 +487,55 @@ impl SelectionLayer {
             horizontal,
             selection,
             geometry,
+            painted_input,
         }
+    }
+
+    fn lay_out_pressed_run(&self, window: &mut Window, cx: &mut App) {
+        let mut geometry = self.geometry.borrow_mut();
+        let Some(at) = geometry.pressed_at.get() else {
+            return;
+        };
+        let pressed = geometry.runs.iter().find_map(|run| match &run.text {
+            RunText::Painted {
+                origin,
+                line_height,
+                ..
+            } if run.visible.contains(&at) => Some((run, *origin, *line_height)),
+            _ => None,
+        });
+        let Some((run, origin, line_height)) = pressed else {
+            return;
+        };
+        let theme = gpui_kit::component::ActiveTheme::theme(cx);
+        let text_style = TextStyleRefinement {
+            font_family: Some(theme.mono_font_family.clone()),
+            font_size: Some((window.rem_size() * (f32::from(theme.mono_font_size) / 16.)).into()),
+            line_height: Some(line_height.into()),
+            white_space: Some(WhiteSpace::Nowrap),
+            ..Default::default()
+        };
+        let text = StyledText::new(run.line().chunk_text(&run.display_range));
+        let layout = text.layout().clone();
+        let mut element = text.into_any_element();
+        window.with_text_style(Some(text_style), |window| {
+            element.layout_as_root(AvailableSpace::min_size(), window, cx);
+            element.prepaint_at(origin, window, cx);
+        });
+        let pressed_run = run.for_text_selection(layout);
+        geometry.pressed_run = Some(pressed_run);
+    }
+}
+
+fn press(
+    geometry: &RefCell<SelectionGeometry>,
+    at: Point<Pixels>,
+    state: &Entity<DiffState>,
+    cx: &mut App,
+) {
+    let geometry = geometry.borrow();
+    if !geometry.painted.is_empty() && geometry.pressed_at.replace(Some(at)) != Some(at) {
+        state.update(cx, |_, cx| cx.notify());
     }
 }
 
@@ -459,7 +578,14 @@ impl Element for SelectionLayer {
         self.child.prepaint(window, cx);
         let mut offset = ScrollbarHandle::offset(&self.scroll);
         offset.x = self.horizontal.offset().x;
-        self.geometry.borrow_mut().scroll_offset = offset;
+        {
+            let mut geometry = self.geometry.borrow_mut();
+            if geometry.scroll_offset != offset {
+                geometry.pressed_at.set(None);
+            }
+            geometry.scroll_offset = offset;
+        }
+        self.lay_out_pressed_run(window, cx);
         let text_bounds = self
             .geometry
             .borrow()
@@ -483,33 +609,33 @@ impl Element for SelectionLayer {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        _: &mut Hitbox,
+        hitbox: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let runs = self
-            .geometry
-            .borrow()
-            .runs
-            .iter()
-            .map(|run| {
-                let text = run.document.lines(run.side)[run.line_ix].chunk_text(&run.display_range);
-                TextSelectionRun::new(text, run.layout.clone(), run.visible).with_document_order(
-                    encode_key(
-                        run.file,
-                        run.side,
-                        run.document.lines(run.side)[run.line_ix].source().start
-                            + run.document.lines(run.side)[run.line_ix]
-                                .source_offset(run.display_range.start),
-                    ),
-                )
-            })
-            .collect::<Vec<_>>();
+        let runs = {
+            let geometry = self.geometry.borrow();
+            geometry
+                .runs
+                .iter()
+                .filter_map(|run| match &run.text {
+                    RunText::Laid(layout) => Some(run.for_text_selection(layout.clone())),
+                    RunText::Painted { .. } => None,
+                })
+                .chain(geometry.pressed_run.clone())
+                .collect::<Vec<_>>()
+        };
         self.selection.update_runs(&runs, cx);
+        if !self.geometry.borrow().painted.is_empty() {
+            self.painted_input
+                .listen(&self.geometry, hitbox, window, cx);
+        }
         window.on_mouse_event({
             let geometry = self.geometry.clone();
-            move |event: &MouseDownEvent, phase, _, _| {
+            let state = self.painted_input.state.clone();
+            move |event: &MouseDownEvent, phase, _, cx| {
                 if phase.capture() && event.button == MouseButton::Left {
+                    press(&geometry, event.position, &state, cx);
                     geometry
                         .borrow()
                         .multi_click
@@ -523,8 +649,12 @@ impl Element for SelectionLayer {
         });
         window.on_mouse_event({
             let geometry = self.geometry.clone();
-            move |_: &MouseMoveEvent, phase, _, _| {
+            let state = self.painted_input.state.clone();
+            move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase.capture() {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        press(&geometry, event.position, &state, cx);
+                    }
                     geometry.borrow().multi_click.set(None);
                 }
             }

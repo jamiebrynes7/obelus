@@ -10,7 +10,7 @@ use gpui_kit::{
     PlatformInput, PlatformTextSystem, Render, ScrollDelta, ScrollEvent, Styled, Window, div,
     point, px, size,
 };
-use obelus_diff::{Diff, DiffFile, DiffHoverHighlight, DiffMode, DiffSide, DiffState};
+use obelus_diff::{Diff, DiffFile, DiffHoverHighlight, DiffMode, DiffSide, DiffState, RowDrawing};
 
 const CODE_FONT: &[u8] = include_bytes!(concat!(
     env!(
@@ -25,6 +25,10 @@ const WARM_UP_FRAMES: usize = 60;
 const MEASURED_FRAMES: usize = 1200;
 const ROUNDS: usize = 3;
 const SCROLLS: [(&str, f32); 2] = [("slow, 20px a frame", 20.), ("fast, 300px a frame", 300.)];
+const DRAWINGS: [(&str, RowDrawing); 2] = [
+    ("elements", RowDrawing::Elements),
+    ("painted", RowDrawing::Painted),
+];
 const MODES: [(&str, DiffMode); 2] = [("unified", DiffMode::Unified), ("split", DiffMode::Split)];
 
 struct DiffAlone {
@@ -42,21 +46,34 @@ impl Render for DiffAlone {
 }
 
 fn main() -> anyhow::Result<()> {
-    let files = DiffFile::parse(&large_patch())
-        .map_err(|error| anyhow::anyhow!("failed to parse the generated patch: {error}"))?;
+    let patch = match std::env::args_os().nth(1) {
+        Some(path) => std::fs::read_to_string(path).context("failed to read the patch")?,
+        None => large_patch(),
+    };
+    let files = DiffFile::parse(&patch)
+        .map_err(|error| anyhow::anyhow!("failed to parse the patch: {error}"))?;
     let text_system = gpui_platform::current_platform(true).text_system();
     println!(
-        "{:<9} {:<21} {:>9} {:>9} {:>9}",
-        "view", "scroll", "median", "p95", "worst"
+        "{:<9} {:<9} {:<21} {:>9} {:>9} {:>9}",
+        "rows", "view", "scroll", "median", "p95", "worst"
     );
     for round in 1..=ROUNDS {
         println!("round {round}");
         for (mode_name, mode) in MODES {
-            for (scroll_name, pixels) in SCROLLS {
-                let mut draws = scroll(Arc::clone(&text_system), files.clone(), mode, pixels)?;
+            for ((scroll_name, pixels), (drawing_name, drawing)) in SCROLLS
+                .into_iter()
+                .flat_map(|scroll| DRAWINGS.map(|drawing| (scroll, drawing)))
+            {
+                let mut draws = scroll(
+                    Arc::clone(&text_system),
+                    files.clone(),
+                    mode,
+                    pixels,
+                    drawing,
+                )?;
                 draws.sort_unstable();
                 println!(
-                    "{mode_name:<9} {scroll_name:<21} {:>9} {:>9} {:>9}",
+                    "{drawing_name:<9} {mode_name:<9} {scroll_name:<21} {:>9} {:>9} {:>9}",
                     milliseconds(at_percentile(&draws, 50)),
                     milliseconds(at_percentile(&draws, 95)),
                     milliseconds(at_percentile(&draws, 100)),
@@ -72,6 +89,7 @@ fn scroll(
     files: Vec<DiffFile>,
     mode: DiffMode,
     pixels: f32,
+    drawing: RowDrawing,
 ) -> anyhow::Result<Vec<Duration>> {
     let mut cx = HeadlessAppContext::with_platform(
         text_system,
@@ -82,6 +100,7 @@ fn scroll(
     cx.update(|cx| {
         gpui_kit::init(cx);
         obelus_diff::init(cx);
+        drawing.apply(cx);
         Theme::global_mut(cx).mono_font_family = "JetBrains Mono".into();
         cx.text_system().add_fonts(vec![Cow::Borrowed(CODE_FONT)])
     })
