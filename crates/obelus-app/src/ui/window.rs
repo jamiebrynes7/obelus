@@ -2193,7 +2193,7 @@ mod tests {
             .unwrap()
     }
 
-    fn shown_with_keys_bound(
+    fn an_image_shown_with_keys_bound(
         daemon: &TestDaemon,
         cx: &mut TestAppContext,
     ) -> WindowHandle<QueueWindow> {
@@ -2203,6 +2203,14 @@ mod tests {
         wait_until_listed(cx, &queue, 1);
         open_and_show(cx, window, &id);
         wait_until_the_image_is_shown(cx, window);
+        window
+    }
+
+    fn shown_with_keys_bound(
+        daemon: &TestDaemon,
+        cx: &mut TestAppContext,
+    ) -> WindowHandle<QueueWindow> {
+        let window = an_image_shown_with_keys_bound(daemon, cx);
         window
             .update(cx, |queue_window, window, cx| {
                 queue_window.open_find(window, cx)
@@ -2234,6 +2242,57 @@ mod tests {
         press(cx, window, "escape");
 
         assert_eq!(open_surfaces(cx, window), (false, true));
+    }
+
+    fn overall_comment_is_focused(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+    ) -> bool {
+        window
+            .update(cx, |queue_window, window, cx| {
+                let id = queue_window.decidable_session(cx).unwrap();
+                queue_window.decision_drafts[&id]
+                    .overall_comment()
+                    .focus_handle(cx)
+                    .is_focused(window)
+            })
+            .unwrap()
+    }
+
+    #[gpui_kit::test]
+    fn a_lightbox_opened_from_a_comment_being_written_hands_focus_back_to_it(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let window = an_image_shown_with_keys_bound(&daemon, cx);
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.toggle_overall_comment(window, cx)
+            })
+            .unwrap();
+        assert!(overall_comment_is_focused(cx, window));
+        click_the_first_image(cx, window);
+        assert!(!overall_comment_is_focused(cx, window));
+
+        press(cx, window, "escape");
+
+        assert_eq!(open_surfaces(cx, window), (false, false));
+        assert!(overall_comment_is_focused(cx, window));
+    }
+
+    #[gpui_kit::test]
+    fn escape_once_a_lightbox_over_the_find_bar_has_closed_closes_the_find_bar(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let window = shown_with_keys_bound(&daemon, cx);
+        click_the_first_image(cx, window);
+        press(cx, window, "escape");
+        assert_eq!(open_surfaces(cx, window), (false, true));
+
+        press(cx, window, "escape");
+
+        assert_eq!(open_surfaces(cx, window), (false, false));
     }
 
     fn begin_sending(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &SessionId) {

@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, Hsla, Image, ImageFormat, ImageSource, IntoElement,
-    ParentElement, Pixels, Role, SharedString, Styled, StyledImage, TestSupportExt, div, img,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, Hsla, Image, ImageFormat, ImageSource, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Role, SharedString, Styled, StyledImage,
+    TestSupportExt, Window, div, img, prelude::*, px,
 };
 use obelus_protocol::{
     AttachmentData, AttachmentDetails, AttachmentKind, ImageEncoding, PixelRegion,
@@ -116,12 +116,15 @@ fn drawn_image(
         ImageLoad::Loaded(image) => {
             let fallback_alt = alt.clone();
             let in_doc_order = drawn.in_doc_order;
-            let frame = frame.cursor_pointer().on_click(cx.listener(
-                move |queue_window, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    queue_window.open_lightbox(in_doc_order, window, cx)
-                },
-            ));
+            let frame = frame
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, keep_focus_for_the_lightbox_to_return_to)
+                .on_click(
+                    cx.listener(move |queue_window, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        queue_window.open_lightbox(in_doc_order, window, cx)
+                    }),
+                );
             let drawn = img(ImageSource::Image(Arc::clone(image)))
                 .size_full()
                 .with_loading(move || {
@@ -150,6 +153,10 @@ fn drawn_image(
                 .into_any_element()
         }
     }
+}
+
+fn keep_focus_for_the_lightbox_to_return_to(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
+    window.prevent_default();
 }
 
 fn unavailable(alt: &str, error: &str, background: Hsla, foreground: Hsla) -> AnyElement {
