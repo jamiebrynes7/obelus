@@ -17,14 +17,12 @@ use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
 actions!(find, [Find, FindNext, FindPrevious, CloseFind]);
 
-const FIND_BAR_CONTEXT: &str = "FindBar";
-
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-f", Find, Some(QUEUE_WINDOW_CONTEXT)),
         KeyBinding::new("cmd-g", FindNext, Some(QUEUE_WINDOW_CONTEXT)),
         KeyBinding::new("cmd-shift-g", FindPrevious, Some(QUEUE_WINDOW_CONTEXT)),
-        KeyBinding::new("escape", CloseFind, Some(FIND_BAR_CONTEXT)),
+        KeyBinding::new("escape", CloseFind, Some(QUEUE_WINDOW_CONTEXT)),
     ]);
 }
 
@@ -113,10 +111,6 @@ pub fn find_bar(
     div()
         .id("find-bar")
         .test_support()
-        .key_context(FIND_BAR_CONTEXT)
-        .on_action(cx.listener(|queue_window, _: &CloseFind, window, cx| {
-            queue_window.close_find(window, cx)
-        }))
         .flex()
         .items_center()
         .gap_1()

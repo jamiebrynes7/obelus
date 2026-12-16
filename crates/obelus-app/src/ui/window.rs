@@ -22,7 +22,9 @@ use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
-use crate::ui::find_bar::{Find, FindBar, FindNext, FindPrevious, find_bar, query_from_selection};
+use crate::ui::find_bar::{
+    CloseFind, Find, FindBar, FindNext, FindPrevious, find_bar, query_from_selection,
+};
 use crate::ui::lightbox::{
     CloseLightbox, Lightbox, LightboxMode, LightboxTool, NextImage, Press, PreviousImage, Release,
     recorded_in,
@@ -1141,6 +1143,7 @@ impl Render for QueueWindow {
             .key_context(QUEUE_WINDOW_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &Find, window, cx| this.open_find(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseFind, window, cx| this.close_find(window, cx)))
             .on_action(
                 cx.listener(|this, _: &CloseLightbox, window, cx| this.close_lightbox(window, cx)),
             )
@@ -2224,6 +2227,21 @@ mod tests {
         let daemon = TestDaemon::start();
         let window = shown_with_keys_bound(&daemon, cx);
         assert_eq!(open_surfaces(cx, window), (false, true));
+
+        press(cx, window, "escape");
+
+        assert_eq!(open_surfaces(cx, window), (false, false));
+    }
+
+    #[gpui_kit::test]
+    fn escape_once_focus_has_left_the_find_query_closes_the_find_bar(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let window = shown_with_keys_bound(&daemon, cx);
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.focus_window(window, cx)
+            })
+            .unwrap();
 
         press(cx, window, "escape");
 
