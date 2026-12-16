@@ -85,14 +85,14 @@ On a bump to release `vA.B.C`:
 1. List the topics on the current integration branch and check each one's upstream PR.
 2. Cut `obelus/vA.B.C` from the tag `vA.B.C`. Cherry-pick only the topics that release doesn't
    contain; topics merged before the tag drop out on their own.
-3. If nothing is left to cherry-pick, delete the `[patch.crates-io]` section instead and go back to
-   crates.io.
-4. Otherwise point every `[patch.crates-io]` entry at the new branch, bump `[workspace.dependencies]`,
-   and update `Cargo.lock`.
-5. Keep old integration branches until no obelus commit on `main` needs them; deleting the branch an
+3. Point every `[patch.crates-io]` entry at the new branch, bump `[workspace.dependencies]`, and
+   update `Cargo.lock`. Do this even when nothing is left to cherry-pick: a bump never drops the
+   patch, because upstream changes still queued under obelus-yzuw will land on that branch.
+4. Keep old integration branches until no obelus commit on `main` needs them; deleting the branch an
    older obelus commit pins breaks building that commit.
 
 ## Retiring the fork
 
-When every topic is in a release, the next bump removes `[patch.crates-io]` and obelus is back on
-crates.io alone. The fork can stay for the next upstream change; it costs nothing while unused.
+Only obelus-dea0 removes `[patch.crates-io]`: once every upstream change queued under obelus-yzuw
+is in a release, the bump to that release deletes the section instead of cutting a new integration
+branch, and obelus is back on crates.io alone. The fork can stay for the next upstream change; it costs nothing while unused.
