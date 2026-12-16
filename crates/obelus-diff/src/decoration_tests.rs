@@ -7,55 +7,12 @@ use gpui_kit::{
 };
 
 use super::{
-    Diff, DiffDecoration, DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffSide,
-    DiffSpanHighlight, DiffState,
-    decoration::{Decorations, SpanHighlights},
-    document::fixture,
+    Diff, DiffGutterMarker, DiffLinePosition, DiffSide, DiffSpanHighlight, DiffState,
+    decoration::SpanHighlights, document::fixture,
 };
 
 fn position(side: DiffSide, line: usize) -> DiffLinePosition {
     DiffLinePosition::new("file.txt", side, line)
-}
-
-#[test]
-fn decorations_cover_their_range_and_the_last_supplied_wins() {
-    let red = gpui_kit::red();
-    let blue = gpui_kit::blue();
-    let decorations = Decorations::new([
-        DiffDecoration::new(DiffLineRange::new("file.txt", DiffSide::Modified, 2, 4))
-            .with_background(red),
-        DiffDecoration::new(DiffLineRange::new("file.txt", DiffSide::Modified, 4, 4))
-            .with_background(blue),
-        DiffDecoration::new(
-            DiffLineRange::new("cross.txt", DiffSide::Original, 8, 3)
-                .with_end_side(DiffSide::Modified),
-        ),
-    ]);
-    let background_in = |path: &str, side, line| {
-        decorations
-            .at(&DiffLinePosition::new(path.to_string(), side, line))
-            .map(|decoration| decoration.background())
-    };
-    let background = |side, line| background_in("file.txt", side, line);
-    assert_eq!(background(DiffSide::Modified, 1), None);
-    assert_eq!(background(DiffSide::Modified, 2), Some(Some(red)));
-    assert_eq!(background(DiffSide::Modified, 4), Some(Some(blue)));
-    assert_eq!(background(DiffSide::Modified, 5), None);
-    assert_eq!(background_in("cross.txt", DiffSide::Original, 7), None);
-    assert_eq!(
-        background_in("cross.txt", DiffSide::Original, 9),
-        Some(None)
-    );
-    assert_eq!(
-        background_in("cross.txt", DiffSide::Modified, 3),
-        Some(None)
-    );
-    assert_eq!(background_in("cross.txt", DiffSide::Modified, 4), None);
-    assert!(
-        decorations
-            .at(&DiffLinePosition::new("other.txt", DiffSide::Modified, 2))
-            .is_none()
-    );
 }
 
 #[test]
@@ -94,12 +51,6 @@ impl Render for Host {
         div().w(px(600.)).h(px(400.)).child(
             Diff::new(&self.state)
                 .size_full()
-                .decorations([DiffDecoration::new(DiffLineRange::new(
-                    "file.txt",
-                    DiffSide::Modified,
-                    1,
-                    3,
-                ))])
                 .gutter_markers([
                     DiffGutterMarker::new("first", position(DiffSide::Modified, 2))
                         .with_label("Open comment"),

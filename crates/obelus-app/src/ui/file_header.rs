@@ -80,10 +80,7 @@ fn shown_name(file: &DiffFile) -> SharedString {
 }
 
 fn is_single_column(file: &DiffFile) -> bool {
-    matches!(
-        file.status(),
-        DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
-    )
+    file.status() == DiffFileStatus::Unchanged
 }
 
 fn status_label(status: DiffFileStatus) -> Option<&'static str> {
@@ -92,7 +89,6 @@ fn status_label(status: DiffFileStatus) -> Option<&'static str> {
         DiffFileStatus::Deleted => Some("Deleted file"),
         DiffFileStatus::Renamed => Some("Renamed"),
         DiffFileStatus::Copied => Some("Copied"),
-        DiffFileStatus::Conflicted => Some("Conflicts"),
         _ => None,
     }
 }

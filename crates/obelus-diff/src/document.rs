@@ -2,8 +2,7 @@ use std::{ops::Range, sync::Arc};
 
 use gpui_kit::SharedString;
 
-use super::conflict::DiffConflict;
-use super::parser::{DiffParseError, DiffParseOptions};
+use super::parser::DiffParseError;
 use smallvec::{SmallVec, smallvec};
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -45,32 +44,6 @@ impl DiffLinePosition {
     }
     pub fn line(&self) -> usize {
         self.line
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DiffTextPosition {
-    position: DiffLinePosition,
-    offset: usize,
-    text: SharedString,
-}
-
-impl DiffTextPosition {
-    pub(crate) fn new(position: DiffLinePosition, offset: usize, text: SharedString) -> Self {
-        Self {
-            position,
-            offset,
-            text,
-        }
-    }
-    pub fn position(&self) -> &DiffLinePosition {
-        &self.position
-    }
-    pub fn offset(&self) -> usize {
-        self.offset
-    }
-    pub fn text(&self) -> &SharedString {
-        &self.text
     }
 }
 
@@ -251,8 +224,6 @@ pub(crate) struct Hunk {
     original: Range<usize>,
     modified: Range<usize>,
     label: SharedString,
-    original_lines: Range<usize>,
-    truncated: bool,
 }
 
 impl Hunk {
@@ -261,21 +232,13 @@ impl Hunk {
         original: Range<usize>,
         modified: Range<usize>,
         label: SharedString,
-        original_lines: Range<usize>,
-        truncated: bool,
     ) -> Self {
         Self {
             pairs,
             original,
             modified,
             label,
-            original_lines,
-            truncated,
         }
-    }
-    pub(crate) fn hidden_lines_before(&self, previous: Option<&Hunk>) -> usize {
-        let after = previous.map_or(1, |previous| previous.original_lines.end);
-        self.original_lines.start.saturating_sub(after)
     }
     pub(crate) fn pairs(&self) -> Range<usize> {
         self.pairs.clone()
@@ -288,9 +251,6 @@ impl Hunk {
     }
     pub(crate) fn label(&self) -> &SharedString {
         &self.label
-    }
-    pub(crate) fn is_truncated(&self) -> bool {
-        self.truncated
     }
 }
 
@@ -328,7 +288,6 @@ pub enum DiffFileStatus {
     Renamed,
     Copied,
     Unchanged,
-    Conflicted,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,22 +319,16 @@ struct DocumentInner {
     line_number_digits: usize,
     patch_lines: Vec<PatchLine>,
     patch_ixs: [Vec<usize>; 2],
-    conflicts: Vec<DiffConflict>,
 }
 
 #[derive(Clone)]
 pub struct DiffFile {
     inner: Arc<DocumentInner>,
-    language: Option<SharedString>,
 }
 
 impl DiffFile {
     pub fn parse(patch: &str) -> Result<Vec<Self>, DiffParseError> {
-        super::parser::parse(patch, DiffParseOptions::default())
-    }
-
-    pub fn parse_with(patch: &str, options: DiffParseOptions) -> Result<Vec<Self>, DiffParseError> {
-        super::parser::parse(patch, options)
+        super::parser::parse(patch)
     }
 
     pub(crate) fn new(
@@ -389,7 +342,7 @@ impl DiffFile {
     ) -> Self {
         let (mut additions, mut deletions) = (0, 0);
         for pair in &pairs {
-            if pair.changed && status != DiffFileStatus::Conflicted {
+            if pair.changed {
                 additions += usize::from(pair.modified.is_some());
                 deletions += usize::from(pair.original.is_some());
             }
@@ -425,24 +378,10 @@ impl DiffFile {
                 line_number_digits: widest.max(1).ilog10() as usize + 1,
                 patch_lines,
                 patch_ixs,
-                conflicts: Vec::new(),
             }),
-            language: None,
         }
     }
 
-    pub fn with_language(mut self, language: impl Into<SharedString>) -> Self {
-        self.language = Some(language.into());
-        self
-    }
-    pub fn language(&self) -> SharedString {
-        self.language
-            .clone()
-            .unwrap_or_else(|| super::presentation::detected_language(self.path()))
-    }
-    pub(crate) fn language_override(&self) -> Option<&SharedString> {
-        self.language.as_ref()
-    }
     pub fn status(&self) -> DiffFileStatus {
         self.inner.status
     }
@@ -456,14 +395,11 @@ impl DiffFile {
     pub fn modified_path(&self) -> Option<&SharedString> {
         self.inner.modified.path.as_ref()
     }
-    pub fn extended_headers(&self) -> &[SharedString] {
+    pub(crate) fn extended_headers(&self) -> &[SharedString] {
         &self.inner.extended_headers
     }
-    pub fn is_binary(&self) -> bool {
+    pub(crate) fn is_binary(&self) -> bool {
         self.inner.binary
-    }
-    pub fn is_truncated(&self) -> bool {
-        self.inner.hunks.iter().any(Hunk::is_truncated)
     }
     pub fn additions(&self) -> usize {
         self.inner.additions
@@ -478,25 +414,11 @@ impl DiffFile {
             || self.inner.binary
             || self.original_path().is_none()
             || self.modified_path().is_none()
-            || self.status() == DiffFileStatus::Conflicted
     }
 
     pub(crate) fn is_single_column(&self) -> bool {
-        matches!(
-            self.status(),
-            DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
-        )
+        self.status() == DiffFileStatus::Unchanged
     }
-    pub fn conflicts(&self) -> &[DiffConflict] {
-        &self.inner.conflicts
-    }
-    pub(crate) fn with_conflicts(mut self, conflicts: Vec<DiffConflict>) -> Self {
-        Arc::get_mut(&mut self.inner)
-            .expect("a newly built file is not shared")
-            .conflicts = conflicts;
-        self
-    }
-
     pub fn source_lines(&self) -> impl Iterator<Item = (DiffLinePosition, &SharedString)> + '_ {
         self.patch_lines().iter().filter_map(|line| {
             let (side, ix) = match (line.line(DiffSide::Modified), line.line(DiffSide::Original)) {

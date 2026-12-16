@@ -5,6 +5,7 @@ use gpui_kit::{AppContext, Empty, ListOffset, TestAppContext, px, size};
 use super::{
     DiffEvent, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     DiffState,
+    document::fixture,
     state::{DisplayRow, FoldExpansion},
 };
 
@@ -33,7 +34,7 @@ fn code_rows(state: &DiffState, file: usize) -> usize {
 }
 
 #[gpui_kit::test]
-fn collapsed_files_keep_their_header_and_survive_replacement(cx: &mut TestAppContext) {
+fn collapsed_files_keep_their_header(cx: &mut TestAppContext) {
     let state = cx.new(|cx| DiffState::new(DiffFile::parse(PATCH).unwrap(), cx));
     let (events, _subscription) = record_events(cx, &state);
     state.update(cx, |state, cx| {
@@ -52,12 +53,11 @@ fn collapsed_files_keep_their_header_and_survive_replacement(cx: &mut TestAppCon
         );
         assert!(!state.is_file_collapsed("first.txt"));
 
-        state.set_files(DiffFile::parse(PATCH).unwrap().into_iter().rev(), cx);
-        assert!(state.is_file_collapsed("second.txt"));
-        state.scroll_to_file("first.txt", cx);
-        assert_eq!(state.list().logical_scroll_top().item_ix, 1);
+        state.scroll_to_file("second.txt", cx);
+        let second = state.header_rows()[1];
+        assert_eq!(state.list().logical_scroll_top().item_ix, second);
         state.scroll_to_file("missing.txt", cx);
-        assert_eq!(state.list().logical_scroll_top().item_ix, 1);
+        assert_eq!(state.list().logical_scroll_top().item_ix, second);
     });
     assert!(matches!(
         events.borrow().as_slice(),
@@ -66,30 +66,26 @@ fn collapsed_files_keep_their_header_and_survive_replacement(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn all_files_collapse_and_expand_together(cx: &mut TestAppContext) {
+fn several_files_collapse_and_expand_at_once(cx: &mut TestAppContext) {
     let state = cx.new(|cx| DiffState::new(DiffFile::parse(PATCH).unwrap(), cx));
     let (events, _subscription) = record_events(cx, &state);
     state.update(cx, |state, cx| {
-        state.set_all_files_collapsed(true, cx);
+        let both = || {
+            [
+                "first.txt".into(),
+                "missing.txt".into(),
+                "second.txt".into(),
+            ]
+        };
+        state.set_files_collapsed(both(), true, cx);
         assert!(state.is_file_collapsed("first.txt"));
         assert!(state.is_file_collapsed("second.txt"));
         assert_eq!(code_rows(state, 0) + code_rows(state, 1), 0);
-        assert!(matches!(state.rows()[0], DisplayRow::File(0)));
-        assert!(matches!(state.rows()[1], DisplayRow::File(1)));
 
-        state.set_all_files_collapsed(false, cx);
+        state.set_files_collapsed(both(), false, cx);
         assert!(!state.is_file_collapsed("first.txt"));
         assert!(!state.is_file_collapsed("second.txt"));
         assert!(code_rows(state, 0) > 0);
-
-        state.set_file_collapsed("first.txt", true, cx);
-        state.set_all_files_collapsed(true, cx);
-        assert!(state.is_file_collapsed("second.txt"));
-
-        state.set_all_files_collapsed(false, cx);
-        state.set_files_collapsed(["second.txt".into(), "missing.txt".into()], true, cx);
-        assert!(!state.is_file_collapsed("first.txt"));
-        assert!(state.is_file_collapsed("second.txt"));
     });
     assert!(events.borrow().is_empty());
 }
@@ -102,12 +98,8 @@ fn folds_expand_by_direction_and_short_ranges_stay_visible(cx: &mut TestAppConte
     let modified = original
         .replace("line 30\n", "changed 30\n")
         .replace("line 60\n", "changed 60\n");
-    let file = super::document::fixture::modified("long.txt", &original, &modified);
-    let state = cx.new(|cx| {
-        DiffState::new([file], cx)
-            .with_context_lines(Some(2))
-            .with_expansion_lines(5)
-    });
+    let file = fixture::modified("long.txt", &original, &modified);
+    let state = cx.new(|cx| DiffState::new([file], cx).with_context_lines(Some(2)));
     let folds = |state: &DiffState| {
         state
             .rows()
@@ -121,25 +113,25 @@ fn folds_expand_by_direction_and_short_ranges_stay_visible(cx: &mut TestAppConte
     state.update(cx, |state, cx| {
         assert_eq!(folds(state), [0..27, 32..57]);
         state.expand_fold(0, 32..57, FoldExpansion::Down, cx);
-        assert_eq!(folds(state), [0..27, 37..57]);
-        state.expand_fold(0, 37..57, FoldExpansion::Up, cx);
-        assert_eq!(folds(state), [0..27, 37..52]);
-        state.expand_fold(0, 0..27, FoldExpansion::All, cx);
-        assert_eq!(folds(state), [37..52]);
-        state.collapse_unchanged(cx);
-        assert_eq!(folds(state), [0..27, 32..57]);
+        assert_eq!(folds(state), [0..27, 52..57]);
+        state.expand_fold(0, 0..27, FoldExpansion::Up, cx);
+        assert_eq!(folds(state), [0..7, 52..57]);
+        state.expand_fold(0, 52..57, FoldExpansion::All, cx);
+        assert_eq!(folds(state), [0..7]);
+        state.set_context_lines(Some(3), cx);
+        assert_eq!(folds(state), [0..26, 33..56]);
     });
 
-    let file = super::document::fixture::modified("long.txt", &original, &modified);
-    let state = cx.new(|cx| {
-        DiffState::new([file], cx)
-            .with_context_lines(Some(2))
-            .with_min_collapsed_lines(26)
-    });
-    state.update(cx, |state, _| {
-        assert_eq!(folds(state), [0..27]);
-        assert_eq!(state.min_collapsed_lines(), 26);
-        assert_eq!(state.expansion_lines(), 20);
+    let original = (1..=18)
+        .map(|line| format!("line {line}\n"))
+        .collect::<String>();
+    let modified = original
+        .replace("line 10\n", "changed 10\n")
+        .replace("line 16\n", "changed 16\n");
+    let file = fixture::modified("gap.txt", &original, &modified);
+    let state = cx.new(|cx| DiffState::new([file], cx).with_context_lines(Some(2)));
+    state.read_with(cx, |state, _| {
+        assert_eq!(folds(state), [0..7], "one hidden line is shown, not folded");
     });
 }
 
@@ -218,7 +210,7 @@ fn programmatic_cross_side_ranges_clip_to_supplied_lines(cx: &mut TestAppContext
 }
 
 #[test]
-fn files_report_git_status_and_hidden_lines() {
+fn files_report_git_status() {
     let files = DiffFile::parse(concat!(
         "diff --git a/new b/new\nnew file mode 100644\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+a\n",
         "diff --git a/old b/old\ndeleted file mode 100644\n--- a/old\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n",
@@ -237,69 +229,6 @@ fn files_report_git_status_and_hidden_lines() {
             DiffFileStatus::Modified,
         ]
     );
-    let hunks = files[4].hunks();
-    assert_eq!(hunks[0].hidden_lines_before(None), 4);
-    assert_eq!(hunks[1].hidden_lines_before(Some(&hunks[0])), 13);
-    let added = files[0].hunks();
-    assert_eq!(added[0].hidden_lines_before(None), 0);
-    let _ = DiffMode::Unified;
-}
-
-const MERGE: &str = "start\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nmiddle\n<<<<<<< HEAD\na\n||||||| base\nb\n=======\nc\n>>>>>>> other\nend\n";
-
-#[gpui_kit::test]
-fn conflicts_project_their_parts_and_resolve_to_working_text(cx: &mut TestAppContext) {
-    let file = DiffFile::parse_conflicts("merge.txt", MERGE).unwrap();
-    let state = cx.new(|cx| {
-        DiffState::new([file], cx)
-            .with_mode(DiffMode::Split)
-            .with_context_lines(None)
-    });
-    let (events, _subscription) = record_events(cx, &state);
-    let conflict_rows = |state: &DiffState| {
-        state
-            .rows()
-            .iter()
-            .filter(|row| matches!(row, DisplayRow::Conflict { .. }))
-            .count()
-    };
-    state.update(cx, |state, cx| {
-        assert_eq!(conflict_rows(state), 5);
-        assert_eq!(code_rows(state, 0), 8);
-        assert_eq!(state.resolved_text("merge.txt"), None);
-        state.resolve_conflict(
-            "merge.txt",
-            0,
-            Some(super::DiffConflictResolution::Incoming),
-            cx,
-        );
-        assert_eq!(conflict_rows(state), 4);
-        assert_eq!(state.resolved_text("merge.txt"), None);
-        state.choose_conflict(0, 1, Some(super::DiffConflictResolution::Both), cx);
-        assert_eq!(
-            state.resolved_text("merge.txt").as_deref(),
-            Some("start\ntheirs\nmiddle\na\nc\nend\n")
-        );
-        assert_eq!(
-            state.conflict_resolution("merge.txt", 1),
-            Some(super::DiffConflictResolution::Both)
-        );
-        state.choose_conflict(0, 1, None, cx);
-        assert_eq!(state.conflict_resolution("merge.txt", 1), None);
-        state.resolve_conflict(
-            "merge.txt",
-            9,
-            Some(super::DiffConflictResolution::Current),
-            cx,
-        );
-        assert_eq!(state.resolved_text("other.txt"), None);
-    });
-    let events = events.borrow();
-    assert_eq!(events.len(), 2);
-    assert!(events.iter().all(|event| matches!(
-        event,
-        DiffEvent::ConflictResolved(path, 1) if path.as_str() == "merge.txt"
-    )));
 }
 
 #[gpui_kit::test]
@@ -327,64 +256,23 @@ fn unchanged_files_show_every_line_without_folding(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn builders_after_new_shape_the_prepared_emphasis(cx: &mut TestAppContext) {
-    let patch = "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-let total = price;\n+let total = cost;\n";
-    let inline_count = |state: &gpui_kit::Entity<DiffState>, cx: &mut TestAppContext| {
-        state.update(cx, |state, cx| state.ensure_presentation(cx));
-        cx.run_until_parked();
-        state.read_with(cx, |state, _| {
-            let file = &state.files()[0];
-            let line = &file.lines(DiffSide::Modified)[0];
-            state.presentations()[0]
-                .as_ref()
-                .expect("prepared in the background")
-                .inline_changes(line, DiffSide::Modified, 0)
-                .count()
-        })
-    };
-    let words = cx.new(|cx| DiffState::new(DiffFile::parse(patch).unwrap(), cx));
-    assert_eq!(inline_count(&words, cx), 1);
-    let whole_lines =
-        cx.new(|cx| DiffState::new(DiffFile::parse(patch).unwrap(), cx).with_inline_unit(None));
-    assert_eq!(inline_count(&whole_lines, cx), 0);
-    words.update(cx, |state, cx| {
-        state.set_inline_unit(None, cx);
-        state.set_inline_unit(Some(super::DiffInlineUnit::Character), cx);
-    });
-    assert!(inline_count(&words, cx) > 0);
-    words.update(cx, |state, cx| state.set_inline_max_line_length(5, cx));
-    assert_eq!(inline_count(&words, cx), 0);
-    words.update(cx, |state, cx| {
-        state.set_inline_max_line_length(2048, cx);
-        state.set_inline_unit(Some(super::DiffInlineUnit::Word), cx);
-    });
-    assert_eq!(inline_count(&words, cx), 1);
-}
+fn has_line_counts_folded_lines_but_not_absent_ones(cx: &mut TestAppContext) {
+    cx.update(crate::test_app::init);
+    let original: String = (0..200).map(|ix| format!("line {ix}\n")).collect();
+    let modified = original.replacen("line 0\n", "first\n", 1);
+    let state =
+        cx.new(|cx| DiffState::new([fixture::modified("long.txt", &original, &modified)], cx));
+    let far = DiffLinePosition::new("long.txt", DiffSide::Modified, 150);
 
-#[gpui_kit::test]
-fn changing_presentation_options_keeps_selection_and_scroll(cx: &mut TestAppContext) {
-    let state = cx.new(|cx| DiffState::new(DiffFile::parse(PATCH).unwrap(), cx));
-    let (events, _subscription) = record_events(cx, &state);
-    state.update(cx, |state, cx| {
-        let range = DiffLineRange::new("second.txt", DiffSide::Modified, 10, 10);
-        state.set_selected_lines(Some(range.clone()), cx);
-        state.scroll_to_line(range.start_position(), cx);
-        let top = state.list().logical_scroll_top();
-        state.set_inline_unit(Some(super::DiffInlineUnit::Character), cx);
-        state.set_inline_max_line_length(2048, cx);
-        state.set_syntax_max_line_length(4096, cx);
-        state.set_expansion_lines(5, cx);
-        state.set_min_collapsed_lines(4, cx);
-        assert_eq!(state.selected_lines(), Some(range));
-        assert_eq!(state.list().logical_scroll_top().item_ix, top.item_ix);
-        assert_eq!(state.inline_unit(), Some(super::DiffInlineUnit::Character));
-        assert_eq!(state.inline_max_line_length(), 2048);
-        assert_eq!(state.syntax_max_line_length(), 4096);
-        assert_eq!(state.expansion_lines(), 5);
-        assert_eq!(state.min_collapsed_lines(), 4);
-        state.set_inline_unit(None, cx);
-        assert!(state.inline_unit().is_none());
-        assert_eq!(state.files().len(), 2);
+    cx.update(|cx| {
+        let state = state.read(cx);
+        let shown = state
+            .source_row(&far)
+            .and_then(|row| state.rows().get(row).cloned())
+            .is_some_and(|row| matches!(row, DisplayRow::Code { .. }));
+        assert!(!shown, "far from the change, the line is folded");
+        assert!(state.has_line(&far));
+        assert!(!state.has_line(&DiffLinePosition::new("long.txt", DiffSide::Modified, 9000)));
+        assert!(!state.has_line(&DiffLinePosition::new("other.txt", DiffSide::Modified, 1)));
     });
-    assert!(events.borrow().is_empty());
 }

@@ -1,11 +1,11 @@
 ---
 # obelus-1425
 title: Trim the diff features you choose to drop
-status: in-progress
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-16T22:35:48Z
-updated_at: 2026-12-16T22:51:04Z
+updated_at: 2026-12-16T23:05:26Z
 parent: obelus-zkkb
 blocked_by:
     - obelus-yuiw
@@ -19,9 +19,9 @@ A smaller `obelus-diff`. Unused is not the same as unwanted, so the user chooses
 
 ## Acceptance criteria
 
-- [ ] The list below is re-checked against the code, and the user's keep or drop choice for each group is recorded here
-- [ ] Every group marked drop is gone, along with its tests and strings
-- [ ] Every group marked keep still works and keeps its tests
+- [x] The list below is re-checked against the code, and the user's keep or drop choice for each group is recorded here
+- [x] Every group marked drop is gone, along with its tests and strings
+- [x] Every group marked keep still works and keeps its tests
 
 ## Constraints
 
@@ -53,3 +53,11 @@ Not used by obelus on 2026-12-16, from a name search of the component's public A
 | Compatibility aliases | Second names for other options | drop |
 
 The user chose on 2026-12-16. The aliases and header slots were not asked about: the aliases are second names only, and obelus-jvvt needs the suffix slot. A dropped setting is fixed at the value obelus uses now.
+
+## Summary of Changes
+
+Removed every group marked drop, with its tests and strings; the kept groups kept theirs. Fixed values: 20 lines per fold expansion, folds of at least 2 lines, word-level inline changes, 1000-byte limits for inline comparison and highlighting.
+
+The extended headers and the binary flag are no longer public, but the notice for a file without text changes still shows them, as obelus does today.
+
+All 84 UI scenarios render byte-identically to before the trim.

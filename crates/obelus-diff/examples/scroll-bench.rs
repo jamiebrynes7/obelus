@@ -10,9 +10,7 @@ use gpui_kit::{
     PlatformInput, PlatformTextSystem, Render, ScrollDelta, ScrollEvent, Styled, Window, div,
     point, px, size,
 };
-use obelus_diff::{
-    Diff, DiffChangeIndicator, DiffFile, DiffHoverHighlight, DiffMode, DiffSide, DiffState,
-};
+use obelus_diff::{Diff, DiffFile, DiffHoverHighlight, DiffMode, DiffSide, DiffState};
 
 const CODE_FONT: &[u8] = include_bytes!(concat!(
     env!(
@@ -38,7 +36,6 @@ impl Render for DiffAlone {
         div().size_full().child(
             Diff::new(&self.state)
                 .size_full()
-                .change_indicator(DiffChangeIndicator::None)
                 .hover_highlight(DiffHoverHighlight::LineNumber),
         )
     }

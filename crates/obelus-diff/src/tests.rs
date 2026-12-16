@@ -152,20 +152,11 @@ fn context_disclosures_reveal_source_ranges_without_retargeting_selection(cx: &m
                 .iter()
                 .any(|row| matches!(row, DisplayRow::Fold { .. }))
         );
-        state.collapse_unchanged(cx);
-        assert_eq!(state.context_lines(), Some(1));
         assert_eq!(
             state.selected_lines(),
             Some(DiffLineRange::new("review.txt", DiffSide::Modified, 14, 16))
         );
-        state.expand_unchanged(cx);
         assert_eq!(state.rows().len(), 31);
-        assert!(
-            !state
-                .rows()
-                .iter()
-                .any(|row| matches!(row, DisplayRow::Fold { .. }))
-        );
 
         state.set_mode(DiffMode::Unified, cx);
         for side in [DiffSide::Original, DiffSide::Modified] {
@@ -349,9 +340,7 @@ fn controlled_selection_stays_silent_and_coherent_changes_notify(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn user_line_selection_extends_on_one_side_and_replacement_resets_silently(
-    cx: &mut TestAppContext,
-) {
+fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
     let window = cx.open_window(size(px(640.), px(480.)), |_, _| Empty);
     let state = cx.new(|cx| {
         DiffState::new(
@@ -429,18 +418,6 @@ fn user_line_selection_extends_on_one_side_and_replacement_resets_silently(
             );
             state.select_all(window, cx);
             assert_eq!(state.selected_text(cx), "new one\r\nnew two\r\nnew three");
-            state.set_files(
-                [fixture::document(Some(("replacement", "one\ntwo\n")), None)],
-                cx,
-            );
-            assert!(state.selected_lines().is_none());
-            assert!(!state.selection().has_local_selection(cx));
-            assert_eq!(state.selected_text(cx), "");
-            assert_eq!(state.list().logical_scroll_top().item_ix, 0);
-            assert_eq!(
-                state.files()[0].original_path().unwrap().as_str(),
-                "replacement"
-            );
         });
     })
     .unwrap();
@@ -459,22 +436,6 @@ fn user_line_selection_extends_on_one_side_and_replacement_resets_silently(
             Some(DiffLineRange::new("review.txt", DiffSide::Modified, 1, 3)),
         ]
     );
-    cx.update_window(window.into(), |_, window, cx| {
-        state.update(cx, |state, cx| {
-            state.keyboard_select(1, true, window, cx);
-            assert_eq!(
-                state.selected_lines(),
-                Some(DiffLineRange::new("replacement", DiffSide::Original, 1, 1))
-            );
-            state.keyboard_select(-1, true, window, cx);
-            assert_eq!(
-                state.selected_lines(),
-                Some(DiffLineRange::new("replacement", DiffSide::Original, 1, 1))
-            );
-        });
-    })
-    .unwrap();
-    assert_eq!(events.borrow().len(), 8);
 }
 
 #[gpui_kit::test]
@@ -568,7 +529,7 @@ fn setting_or_clearing_a_syntax_highlighter_prepares_the_files_again(cx: &mut Te
             vec![(0..text.find(' ').unwrap_or(text.len()), style)]
         }
     };
-    let file = document("let a = 1;\n", "let a = 2;\n").with_language("rust");
+    let file = fixture::modified("review.rs", "let a = 1;\n", "let a = 2;\n");
     let state = cx.new(|cx| {
         DiffState::new([file.clone()], cx).with_syntax_highlighter(first_word(FontWeight::BOLD))
     });
