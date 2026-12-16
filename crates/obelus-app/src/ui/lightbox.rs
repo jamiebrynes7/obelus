@@ -782,7 +782,7 @@ fn top_bar(
                 .tooltip("Close")
                 .accessibility_label("Close")
                 .on_click(cx.listener(|queue_window, _: &ClickEvent, window, cx| {
-                    queue_window.close_lightbox(window, cx)
+                    queue_window.dismiss_lightbox(window, cx);
                 })),
         )
         .into_any_element()
