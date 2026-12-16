@@ -4,6 +4,7 @@ use gpui_kit::SharedString;
 use gpui_kit::component::tree::TreeItem;
 
 use crate::ui::file_change::FileChanges;
+use crate::ui::reviewed_files::ReviewedFiles;
 
 #[derive(Default)]
 struct Folder<'a> {
@@ -28,16 +29,26 @@ impl<'a> Folder<'a> {
         }
     }
 
-    fn into_items(self, prefix: &str, changes: &FileChanges) -> Vec<TreeItem> {
+    fn into_items(
+        self,
+        prefix: &str,
+        changes: &FileChanges,
+        reviewed: &ReviewedFiles,
+        collapsed_folders: &BTreeSet<SharedString>,
+    ) -> Vec<TreeItem> {
         let folders = self.folders.into_iter().map(|(name, folder)| {
             let id = format!("{prefix}{name}/");
-            let children = folder.into_items(&id, changes);
+            let children = folder.into_items(&id, changes, reviewed, collapsed_folders);
+            let expanded = !collapsed_folders.contains(id.as_str());
             TreeItem::new(id, name.to_owned())
-                .expanded(true)
+                .expanded(expanded)
                 .children(children)
         });
         let files = self.files.into_iter().map(|(name, path)| {
-            TreeItem::new(path.clone(), file_accessible_name(name, path, changes))
+            TreeItem::new(
+                path.clone(),
+                file_accessible_name(name, path, changes, reviewed),
+            )
         });
         folders.chain(files).collect()
     }
@@ -47,20 +58,35 @@ fn path_components(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').filter(|component| !component.is_empty())
 }
 
-fn file_accessible_name(name: &str, path: &str, changes: &FileChanges) -> String {
-    match changes.get(path) {
+fn file_accessible_name(
+    name: &str,
+    path: &str,
+    changes: &FileChanges,
+    reviewed: &ReviewedFiles,
+) -> String {
+    let changed = match changes.get(path) {
         Some(change) => change.accessible_name_of(name),
         None => name.to_owned(),
+    };
+    if reviewed.contains(path) {
+        format!("{changed}, reviewed")
+    } else {
+        changed
     }
 }
 
-pub fn files_in_tree_order(items: &[TreeItem]) -> Vec<&SharedString> {
+pub fn files_in_tree_order<'a>(
+    items: impl IntoIterator<Item = &'a TreeItem>,
+) -> Vec<&'a SharedString> {
     let mut files = Vec::new();
     push_files_in_tree_order(items, &mut files);
     files
 }
 
-fn push_files_in_tree_order<'a>(items: &'a [TreeItem], files: &mut Vec<&'a SharedString>) {
+fn push_files_in_tree_order<'a>(
+    items: impl IntoIterator<Item = &'a TreeItem>,
+    files: &mut Vec<&'a SharedString>,
+) {
     for item in items {
         if item.is_folder() {
             push_files_in_tree_order(&item.children, files);
@@ -77,12 +103,14 @@ pub fn item_name(id: &str) -> &str {
 pub fn file_tree_items<'a>(
     paths: impl IntoIterator<Item = &'a SharedString>,
     changes: &FileChanges,
+    reviewed: &ReviewedFiles,
+    collapsed_folders: &BTreeSet<SharedString>,
 ) -> Vec<TreeItem> {
     let mut root = Folder::default();
     for path in paths {
         root.insert(path);
     }
-    root.into_items("", changes)
+    root.into_items("", changes, reviewed, collapsed_folders)
 }
 
 #[cfg(test)]
@@ -116,7 +144,12 @@ mod tests {
 
     fn tree_of(paths: &[&str]) -> Vec<TreeItem> {
         let paths: Vec<SharedString> = paths.iter().map(|path| (*path).into()).collect();
-        file_tree_items(&paths, &FileChanges::default())
+        file_tree_items(
+            &paths,
+            &FileChanges::default(),
+            &ReviewedFiles::default(),
+            &BTreeSet::new(),
+        )
     }
 
     #[test]
@@ -227,12 +260,35 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_kept_collapsed_is_built_collapsed_and_its_children_keep_their_own_state() {
+        let paths: Vec<SharedString> = vec!["src/ui/window.rs".into(), "docs/a.md".into()];
+        let collapsed = BTreeSet::from([SharedString::from("src/")]);
+
+        let items = file_tree_items(
+            &paths,
+            &FileChanges::default(),
+            &ReviewedFiles::default(),
+            &collapsed,
+        );
+
+        let [docs, src] = [&items[0], &items[1]];
+        assert!(docs.is_expanded());
+        assert!(!src.is_expanded());
+        assert!(src.children[0].is_expanded());
+    }
+
+    #[test]
     fn a_changed_file_is_labelled_with_its_name_and_how_the_patch_changed_it() {
         let rename = "diff --git a/src/old.rs b/src/new.rs\nsimilarity index 100%\nrename from src/old.rs\nrename to src/new.rs\n";
         let files = DiffFile::parse(rename).unwrap();
         let paths: Vec<SharedString> = files.iter().map(DiffFile::path).cloned().collect();
 
-        let items = file_tree_items(&paths, &FileChanges::of(&files));
+        let items = file_tree_items(
+            &paths,
+            &FileChanges::of(&files),
+            &ReviewedFiles::default(),
+            &BTreeSet::new(),
+        );
 
         assert_eq!(
             items.iter().map(shape).collect::<Vec<_>>(),
@@ -256,6 +312,49 @@ mod tests {
         assert_eq!(
             ["src/ui/window.rs", "src/ui/", "README.md"].map(item_name),
             ["window.rs", "ui", "README.md"]
+        );
+    }
+
+    #[test]
+    fn a_reviewed_file_is_labelled_reviewed_after_how_the_patch_changed_it() {
+        let modified = "diff --git a/src/app.rs b/src/app.rs\n--- a/src/app.rs\n+++ b/src/app.rs\n@@ -1 +1 @@\n-a\n+b\n";
+        let files = DiffFile::parse(modified).unwrap();
+        let mut paths: Vec<SharedString> = files.iter().map(DiffFile::path).cloned().collect();
+        paths.push("README.md".into());
+        let mut reviewed = ReviewedFiles::default();
+        reviewed.mark("src/app.rs".into(), true);
+        reviewed.mark("README.md".into(), true);
+
+        let items = file_tree_items(
+            &paths,
+            &FileChanges::of(&files),
+            &reviewed,
+            &BTreeSet::new(),
+        );
+
+        assert_eq!(
+            items.iter().map(shape).collect::<Vec<_>>(),
+            [
+                folder("src", vec![file("app.rs, modified, reviewed")]),
+                file("README.md, reviewed"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unreviewed_file_is_not_labelled_reviewed() {
+        let paths: Vec<SharedString> = vec!["src/app.rs".into(), "README.md".into()];
+        let mut reviewed = ReviewedFiles::default();
+        reviewed.mark("README.md".into(), true);
+
+        let items = file_tree_items(&paths, &FileChanges::default(), &reviewed, &BTreeSet::new());
+
+        assert_eq!(
+            items.iter().map(shape).collect::<Vec<_>>(),
+            [
+                folder("src", vec![file("app.rs")]),
+                file("README.md, reviewed")
+            ]
         );
     }
 

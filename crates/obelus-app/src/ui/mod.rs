@@ -15,6 +15,7 @@ mod file_filter;
 mod file_header;
 mod file_tree;
 mod file_tree_items;
+mod file_tree_source;
 mod find_bar;
 mod find_query;
 mod finished_annotation;

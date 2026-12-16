@@ -8,7 +8,7 @@ use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
     DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
 };
-use gpui_kit::component::tree::{TreeItem, TreeState};
+use gpui_kit::component::tree::TreeState;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
@@ -26,9 +26,10 @@ use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
-use crate::ui::file_filter::{FileFilterField, every_file_tree_item};
+use crate::ui::file_filter::FileFilterField;
 use crate::ui::file_header::{HeaderSuffix, file_header};
 use crate::ui::file_tree_items::files_in_tree_order;
+use crate::ui::file_tree_source::{FileTreeSource, root_items};
 use crate::ui::find_query::FindQuery;
 use crate::ui::finished_annotation::{Frame, recorded_annotation};
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
@@ -58,10 +59,10 @@ impl ShownLines {
 
 pub struct ReviewDiff {
     state: Entity<DiffState>,
-    file_tree: Entity<TreeState>,
     file_paths: Rc<[SharedString]>,
     file_filter: Option<FileFilterField>,
     file_changes: Rc<FileChanges>,
+    file_tree_source: FileTreeSource,
     selection_gestures: Entity<SelectionGestures>,
     start_comment_focus: FocusHandle,
     followers: Option<SelectionGestureFollowers>,
@@ -78,9 +79,13 @@ impl ReviewDiff {
         cx: &mut App,
     ) -> Self {
         let file_changes = Rc::new(FileChanges::of(&files));
-        let (files, tree_items) = in_tree_order(files, &file_changes);
+        let file_tree_source = FileTreeSource::new(
+            files.iter().map(DiffFile::path).cloned().collect(),
+            file_changes.clone(),
+            cx,
+        );
+        let files = in_tree_order(files, file_tree_source.tree(), cx);
         let file_paths: Rc<[SharedString]> = files.iter().map(DiffFile::path).cloned().collect();
-        let file_tree = cx.new(|cx| TreeState::new(cx).items(tree_items));
         let first_file = file_paths.first().cloned();
         let state = cx.new(|cx| {
             let state = DiffState::new(files, cx).with_mode(mode);
@@ -94,14 +99,15 @@ impl ReviewDiff {
             }
             state
         });
-        let diff_follows_the_selected_file = diff_follows_the_selected_file(&file_tree, &state, cx);
+        let diff_follows_the_selected_file =
+            diff_follows_the_selected_file(file_tree_source.tree(), &state, cx);
         let selection_gestures = cx.new(|cx| SelectionGestures::new(&state, cx));
         Self {
             state,
-            file_tree,
             file_paths,
             file_filter: None,
             file_changes,
+            file_tree_source,
             selection_gestures,
             start_comment_focus: cx.focus_handle().tab_stop(true),
             followers: None,
@@ -115,7 +121,7 @@ impl ReviewDiff {
     }
 
     pub fn file_tree(&self) -> &Entity<TreeState> {
-        &self.file_tree
+        self.file_tree_source.tree()
     }
 
     pub fn file_filter(&self) -> Option<&FileFilterField> {
@@ -124,15 +130,13 @@ impl ReviewDiff {
 
     pub fn prepare_file_filter(&mut self, window: &mut Window, cx: &mut App) {
         if self.file_filter.is_none() {
-            let field = FileFilterField::new(
-                &self.file_tree,
-                self.file_paths.clone(),
-                self.file_changes.clone(),
-                window,
-                cx,
-            );
+            let field = FileFilterField::new(self.file_tree_source.clone(), window, cx);
             self.file_filter = Some(field);
         }
+    }
+
+    pub fn file_tree_source(&self) -> &FileTreeSource {
+        &self.file_tree_source
     }
 
     pub fn file_changes(&self) -> &Rc<FileChanges> {
@@ -292,19 +296,15 @@ fn highlight_match(matches: &mut Matches<DiffSpanHighlight>, index: usize, color
     });
 }
 
-fn in_tree_order(
-    mut files: Vec<DiffFile>,
-    changes: &FileChanges,
-) -> (Vec<DiffFile>, Vec<TreeItem>) {
-    let patch_order_paths: Vec<SharedString> = files.iter().map(DiffFile::path).cloned().collect();
-    let tree_items = every_file_tree_item(&patch_order_paths, changes);
-    let position_in_tree: HashMap<&SharedString, usize> = files_in_tree_order(&tree_items)
-        .into_iter()
-        .enumerate()
-        .map(|(position, path)| (path, position))
-        .collect();
+fn in_tree_order(mut files: Vec<DiffFile>, tree: &Entity<TreeState>, cx: &App) -> Vec<DiffFile> {
+    let position_in_tree: HashMap<&SharedString, usize> =
+        files_in_tree_order(root_items(tree.read(cx)))
+            .into_iter()
+            .enumerate()
+            .map(|(position, path)| (path, position))
+            .collect();
     files.sort_by_key(|file| position_in_tree[file.path()]);
-    (files, tree_items)
+    files
 }
 
 fn diff_follows_the_selected_file(

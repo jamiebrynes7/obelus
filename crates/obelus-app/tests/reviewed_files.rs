@@ -140,12 +140,26 @@ fn reviewed_marks(window: &Window) -> usize {
     window.find_all("file-reviewed-mark").len()
 }
 
+fn announced_tree_rows(window: &Window) -> Vec<String> {
+    window
+        .find_all_by_role(Role::TreeItem)
+        .into_iter()
+        .filter_map(|row| row.label().map(str::to_owned))
+        .collect()
+}
+
+fn announces_no_file_reviewed(window: &Window) -> bool {
+    announced_tree_rows(window) == ["src", "queue.rs, modified", "notes.txt, added"]
+}
+
 fn shows_src_queue_rs_reviewed(window: &Window) -> bool {
     is_ticked(window, "src/queue.rs") == Some(true)
         && is_ticked(window, "notes.txt") == Some(false)
         && is_collapsed(window, "src/queue.rs")
         && !is_collapsed(window, "notes.txt")
         && reviewed_marks(window) == 1
+        && announced_tree_rows(window)
+            == ["src", "queue.rs, modified, reviewed", "notes.txt, added"]
         && progress(window).as_deref() == Some("1 / 2 reviewed")
 }
 
@@ -161,6 +175,7 @@ fn ticking_a_file_collapses_it_marks_it_and_counts_it(cx: &mut TestAppContext, s
         is_ticked(window, "src/queue.rs") == Some(false)
             && !is_collapsed(window, "src/queue.rs")
             && reviewed_marks(window) == 0
+            && announces_no_file_reviewed(window)
             && progress(window).as_deref() == Some("0 / 2 reviewed")
     });
 
@@ -181,6 +196,7 @@ fn ticking_a_file_collapses_it_marks_it_and_counts_it(cx: &mut TestAppContext, s
             is_ticked(window, "src/queue.rs") == Some(false)
                 && !is_collapsed(window, "src/queue.rs")
                 && reviewed_marks(window) == 0
+                && announces_no_file_reviewed(window)
                 && progress(window).as_deref() == Some("0 / 2 reviewed")
         },
     );
@@ -216,6 +232,7 @@ fn reviewed_files_survive_switching_to_another_session_and_back(cx: &mut TestApp
         |window, _| {
             is_ticked(window, "src/queue.rs") == Some(false)
                 && !is_collapsed(window, "src/queue.rs")
+                && announces_no_file_reviewed(window)
                 && progress(window).as_deref() == Some("0 / 2 reviewed")
         },
     );
@@ -226,6 +243,30 @@ fn reviewed_files_survive_switching_to_another_session_and_back(cx: &mut TestApp
         window,
         "the first session still has src/queue.rs reviewed",
         |window, _| shows_src_queue_rs_reviewed(window),
+    );
+}
+
+#[gpui_kit::test]
+fn a_reviewed_file_is_still_announced_reviewed_while_the_tree_is_filtered(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let id = file_patch(&daemon, "Filtered");
+    let window = start_app(&daemon, cx);
+    open(cx, window, &id, "Filtered");
+    tick(cx, window, "src/queue.rs");
+    wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
+        shows_src_queue_rs_reviewed(window)
+    });
+
+    act(cx, window, |window, cx| {
+        window.click("file-filter", cx);
+        window.input("queue", cx);
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the filtered tree still announces src/queue.rs reviewed",
+        |window, _| announced_tree_rows(window) == ["src", "queue.rs, modified, reviewed"],
     );
 }
 
@@ -261,6 +302,7 @@ fn a_decided_review_shows_no_reviewed_files(cx: &mut TestAppContext) {
             window.try_find_by_label("Collapse notes.txt").is_some()
                 && is_ticked(window, "src/queue.rs").is_none()
                 && reviewed_marks(window) == 0
+                && announces_no_file_reviewed(window)
                 && progress(window).is_none()
         },
     );
