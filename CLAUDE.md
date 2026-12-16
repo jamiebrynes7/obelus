@@ -1,6 +1,6 @@
 # obelus
 
-Freshness: 2026-12-09
+Freshness: 2026-12-16
 
 A native macOS review queue for coding agents (Rust, gpui). Design:
 `docs/specs/2026-11-28-obelus.md`. Work is tracked with beans in `.beans/`.
@@ -27,6 +27,8 @@ To render obelus-app to PNG headlessly (UI scenarios), use the `producing-ui-evi
 
 A Cargo workspace (built with crane): every `crates/<name>/` with a `Cargo.toml` is a member.
 Shared dependencies go in the root `[workspace.dependencies]`; `Cargo.lock` is committed.
+The gpui-kit crates come from a fork through the root `[patch.crates-io]`; bump or change them
+only as `docs/gpui-kit-fork.md` describes.
 
 `flake.nix` stays minimal and wires up what lives in `nix/`: `package.nix` assembles Obelus.app
 around the crane build, `home-manager.nix` is `homeModules.default`, and `checks/` holds the
