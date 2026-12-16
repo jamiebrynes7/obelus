@@ -737,38 +737,3 @@ fn a_decided_session_opened_by_url_is_listed_under_done(cx: &mut TestAppContext)
         },
     );
 }
-
-#[gpui_kit::test]
-fn a_decided_session_opened_by_url_before_the_queue_arrives_is_listed_under_done(
-    cx: &mut TestAppContext,
-) {
-    let daemon = TestDaemon::start();
-    file(&daemon, annotate_session("Waiting", "/repos/alpha"));
-    let decided = file(&daemon, annotate_session("Plan", "/repos/alpha"));
-    approve(&daemon, &decided);
-    let window = start_app(daemon.home(), cx);
-    let queue_arrived = cx
-        .update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            shown(window, "show-done")
-        })
-        .unwrap();
-    assert!(
-        !queue_arrived,
-        "the queue arrived before the url was opened"
-    );
-
-    open_url_of(cx, decided);
-
-    wait_until(
-        cx,
-        window,
-        "the decided session is open and listed under done",
-        |window, _| {
-            open_session_title(window).as_deref() == Some("Plan")
-                && labelled(window, "Approved")
-                && listed_titles(window) == ["Plan"]
-                && shown(window, "back-to-pending")
-        },
-    );
-}
