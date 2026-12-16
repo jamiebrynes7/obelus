@@ -3,6 +3,7 @@ mod doc_ref;
 mod markdown;
 mod markdown_table;
 mod open_session;
+mod raw_html;
 
 pub use doc_image::{DocImage, ImagesRef};
 pub use doc_ref::{CellAt, DocRef, Referenced};

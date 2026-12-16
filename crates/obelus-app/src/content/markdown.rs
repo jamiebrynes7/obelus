@@ -7,9 +7,10 @@ use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::ImageDefinitions;
 
-use crate::content::doc_image::{DocImage, ImagesRef, images_ref, with_images_as_alt_text};
+use crate::content::doc_image::{DocImage, ImagesRef, alt_of, images_ref, with_images_as_alt_text};
 use crate::content::doc_ref::{CellAt, DocRef, Referenced};
 use crate::content::markdown_table::Table;
+use crate::content::raw_html::text_of_raw_html;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownDoc {
@@ -385,6 +386,8 @@ pub(super) fn plain_text(node: &Node) -> String {
                 body => format!("{marker} {body}"),
             }
         }
+        Node::Image(_) | Node::ImageReference(_) => alt_of(node).to_owned(),
+        Node::Html(html) => text_of_raw_html(&html.value),
         _ => joined_plain_text_of_children(node),
     }
 }
@@ -949,6 +952,69 @@ mod tests {
         assert_eq!(
             &*doc.blocks()[1].table.as_ref().unwrap().rows[1][0].accessible_name,
             "1"
+        );
+    }
+
+    #[test]
+    fn an_accessible_name_reads_an_image_as_its_alt_text() {
+        let doc = MarkdownDoc::parse(
+            "# ![logo](logo.png) Obelus\n\nSee ![the queue][q] here.\n\n| ![cell](c.png) |\n| - |\n\n[q]: q.png\n",
+        );
+
+        assert_eq!(&*doc.blocks()[0].accessible_name, "logo Obelus");
+        assert_eq!(&*doc.blocks()[1].accessible_name, "See the queue here.");
+        assert_eq!(
+            &*doc.blocks()[2].table.as_ref().unwrap().rows[0][0].accessible_name,
+            "cell"
+        );
+    }
+
+    #[test]
+    fn an_image_drawn_in_text_reads_as_its_alt_without_the_mark_drawn_before_it() {
+        let doc = MarkdownDoc::parse_with_attachments("See ![the queue](q.png) here.\n", &|name| {
+            name == "q.png"
+        });
+
+        assert!(matches!(doc.blocks()[0].images, ImagesRef::InText(_)));
+        assert_eq!(&*doc.blocks()[0].accessible_name, "See the queue here.");
+    }
+
+    #[test]
+    fn an_accessible_name_reads_raw_html_as_its_text_without_tags() {
+        let doc = MarkdownDoc::parse(
+            "<div align=\"center\">\n  <b>Obelus</b>\n</div>\n\nA <em>marked</em> word.<!-- note -->\n",
+        );
+
+        let names: Vec<_> = doc
+            .blocks()
+            .iter()
+            .map(|block| &*block.accessible_name)
+            .collect();
+        assert_eq!(names, ["Obelus", "A marked word."]);
+    }
+
+    #[test]
+    fn a_table_cell_reads_raw_html_as_its_text_without_tags() {
+        let doc = MarkdownDoc::parse("| <b>bold</b> cell |\n| - |\n");
+
+        assert_eq!(
+            &*doc.blocks()[0].table.as_ref().unwrap().rows[0][0].accessible_name,
+            "bold cell"
+        );
+    }
+
+    #[test]
+    fn a_block_of_only_an_html_comment_has_an_empty_accessible_name() {
+        let doc = MarkdownDoc::parse("<!-- note -->\n");
+
+        assert_eq!(&*doc.blocks()[0].accessible_name, "");
+    }
+
+    #[test]
+    fn markdown_as_plain_text_reads_images_and_raw_html_the_same_way() {
+        assert_eq!(
+            markdown_as_plain_text("Shipped ![the queue](q.png).\n\n<p>Then <b>review</b>.</p>\n"),
+            "Shipped the queue. Then review."
         );
     }
 
