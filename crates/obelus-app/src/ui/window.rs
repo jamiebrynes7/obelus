@@ -276,7 +276,7 @@ impl QueueWindow {
         cx.notify();
     }
 
-    fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(closed) = self.shown_doc_mut().and_then(ShownDoc::close_lightbox) else {
             return false;
         };
@@ -797,14 +797,21 @@ impl QueueWindow {
     }
 
     pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dismiss_find(window, cx) {
+            cx.propagate();
+        }
+    }
+
+    pub fn dismiss_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(bar) = self.find_bar.as_mut().filter(|bar| bar.is_open()) else {
-            return;
+            return false;
         };
         bar.close();
         if let Some(findable) = self.shown_findable_mut() {
             findable.clear_matches(cx);
         }
         self.focus_window(window, cx);
+        true
     }
 
     fn shown_findable(&self) -> Option<&dyn Findable> {
@@ -1937,7 +1944,7 @@ mod tests {
                     .find(&FindQuery::new("new", MatchCase::Ignore), cx);
                 assert!(match_count_of_the_shown_content(queue_window).is_some());
 
-                queue_window.close_find(window, cx);
+                queue_window.dismiss_find(window, cx);
 
                 assert_eq!(match_count_of_the_shown_content(queue_window), None);
             })
@@ -2139,6 +2146,12 @@ mod tests {
         let (window, queue) = queue_window_and_its_queue(daemon, cx);
         wait_until_listed(cx, &queue, 1);
         open_and_show(cx, window, &id);
+        wait_until_the_image_is_shown(cx, window);
+        click_the_first_image(cx, window);
+        (window, id)
+    }
+
+    fn wait_until_the_image_is_shown(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
         let give_up_at = Instant::now() + DEADLINE;
         while rendered(cx, window, |window| {
             window.find_all("image-shown").is_empty()
@@ -2151,13 +2164,76 @@ mod tests {
             );
             thread::sleep(RECONNECT_INTERVAL);
         }
+    }
+
+    fn click_the_first_image(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
         cx.update_window(window.into(), |_, window, cx| {
             window
                 .within(("block", 1usize))
                 .click(("drawn-image", 0usize), cx)
         })
         .unwrap();
-        (window, id)
+    }
+
+    fn press(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, key: &str) {
+        cx.update_window(window.into(), |_, window, cx| window.press(key, cx))
+            .unwrap();
+    }
+
+    fn open_surfaces(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) -> (bool, bool) {
+        window
+            .read_with(cx, |queue_window, _| {
+                (
+                    queue_window
+                        .shown_doc()
+                        .is_some_and(|doc| doc.lightboxed().is_some()),
+                    queue_window.find_bar.as_ref().is_some_and(FindBar::is_open),
+                )
+            })
+            .unwrap()
+    }
+
+    fn shown_with_keys_bound(
+        daemon: &TestDaemon,
+        cx: &mut TestAppContext,
+    ) -> WindowHandle<QueueWindow> {
+        let id = file_doc_with_an_image(daemon);
+        let (window, queue) = queue_window_and_its_queue(daemon, cx);
+        cx.update(crate::ui::bind_keys);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        wait_until_the_image_is_shown(cx, window);
+        window
+            .update(cx, |queue_window, window, cx| {
+                queue_window.open_find(window, cx)
+            })
+            .unwrap();
+        window
+    }
+
+    #[gpui_kit::test]
+    fn escape_in_the_find_query_closes_the_find_bar(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let window = shown_with_keys_bound(&daemon, cx);
+        assert_eq!(open_surfaces(cx, window), (false, true));
+
+        press(cx, window, "escape");
+
+        assert_eq!(open_surfaces(cx, window), (false, false));
+    }
+
+    #[gpui_kit::test]
+    fn escape_in_a_lightbox_opened_over_the_find_bar_closes_only_the_lightbox(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let window = shown_with_keys_bound(&daemon, cx);
+        click_the_first_image(cx, window);
+        assert_eq!(open_surfaces(cx, window), (true, true));
+
+        press(cx, window, "escape");
+
+        assert_eq!(open_surfaces(cx, window), (false, true));
     }
 
     fn begin_sending(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &SessionId) {

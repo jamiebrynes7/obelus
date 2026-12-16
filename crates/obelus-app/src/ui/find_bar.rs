@@ -172,7 +172,9 @@ pub fn find_bar(
         )
         .child(
             find_bar_button("close-find", IconName::Close, "Close find").on_click(cx.listener(
-                |queue_window, _: &ClickEvent, window, cx| queue_window.close_find(window, cx),
+                |queue_window, _: &ClickEvent, window, cx| {
+                    queue_window.dismiss_find(window, cx);
+                },
             )),
         )
 }
