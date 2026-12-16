@@ -53,6 +53,7 @@ enum QueueWindowSlot {
 
 pub fn start(config: &Config, cx: &mut App) -> Result<Task<Result<AnyWindowHandle>>> {
     gpui_kit::init(cx);
+    obelus_diff::init(cx);
     ui::bind_keys(cx);
     app_menu::bind_keys(cx);
     theme::install(cx)?;

@@ -1,0 +1,18 @@
+id: no-gpui-kit-diff
+valid:
+  - 'use obelus_diff::DiffState;'
+  - 'use crate::ui::diff::ReviewDiff;'
+  - 'use crate::ui::{diff, sidebar};'
+  - 'use gpui_kit::component::button::Button;'
+  - 'use gpui_kit::component::{ActiveTheme, Icon};'
+  - 'fn f() { let diff = 1; }'
+invalid:
+  - 'use gpui_kit::component::diff::DiffState;'
+  - 'use gpui_kit::component::diff::{DiffFile, DiffState};'
+  - 'use gpui_kit::component::diff;'
+  - 'use gpui_kit::component::{ActiveTheme, diff::DiffState};'
+  - 'use gpui_kit::component::{ActiveTheme, diff};'
+  - 'use gpui_kit::{App, component::diff::DiffState};'
+  - 'use gpui_kit::{App, component::{diff::DiffState, Icon}};'
+  - 'use gpui_component::diff::DiffState;'
+  - 'fn f(state: gpui_kit::component::diff::DiffState) {}'

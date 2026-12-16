@@ -27,6 +27,8 @@ To render obelus-app to PNG headlessly (UI scenarios), use the `producing-ui-evi
 
 A Cargo workspace (built with crane): every `crates/<name>/` with a `Cargo.toml` is a member.
 Shared dependencies go in the root `[workspace.dependencies]`; `Cargo.lock` is committed.
+`crates/obelus-diff` is our own copy of gpui-kit's Diff component. Change diffs there; importing
+gpui-kit's Diff is an ast-grep error (`no-gpui-kit-diff`).
 The gpui-kit crates come from a fork through the root `[patch.crates-io]`; bump or change them
 only as `docs/gpui-kit-fork.md` describes.
 

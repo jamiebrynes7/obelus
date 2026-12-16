@@ -4,10 +4,6 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
-    DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
-};
 use gpui_kit::component::tree::TreeState;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
 use gpui_kit::{
@@ -15,6 +11,10 @@ use gpui_kit::{
     IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role,
     SharedString, Stateful, Styled, Subscription, TestSupportExt, WeakEntity, Window, div,
     prelude::*, px,
+};
+use obelus_diff::{
+    Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
+    DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
 };
 
 use obelus_protocol::{Decision, SessionSummary};
@@ -742,6 +742,7 @@ mod tests {
     fn start(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
+            obelus_diff::init(cx);
             theme::change_mode(ThemeMode::Light, cx);
         });
     }

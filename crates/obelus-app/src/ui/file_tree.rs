@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tooltip::Tooltip;
@@ -11,6 +10,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, IntoElement, ParentElement, Pixels, SharedString,
     Styled, TestSupportExt, Window, div, prelude::*, px,
 };
+use obelus_diff::DiffState;
 
 use crate::ui::QueueWindow;
 use crate::ui::diff::ReviewDiff;

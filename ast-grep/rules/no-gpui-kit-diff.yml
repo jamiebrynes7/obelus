@@ -1,0 +1,22 @@
+id: no-gpui-kit-diff
+language: rust
+severity: error
+message: use obelus-diff, not gpui-kit's Diff component
+note: 'obelus draws diffs with its own copy, crates/obelus-diff. Both name their types alike, so gpui-kit''s must not be imported anywhere.'
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: (^|::)component::diff$
+    - kind: scoped_identifier
+      regex: ^gpui_component::diff$
+    - kind: identifier
+      regex: ^diff$
+      inside:
+        kind: use_list
+        stopBy: end
+        inside:
+          kind: scoped_use_list
+          stopBy: end
+          has:
+            field: path
+            regex: (^|::)component$|^gpui_component$|^gpui_kit$

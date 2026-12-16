@@ -4759,6 +4759,7 @@ dependencies = [
  "markdown",
  "obelus-app",
  "obelus-client",
+ "obelus-diff",
  "obelus-protocol",
  "obelusd",
  "objc2 0.6.5",
@@ -4781,6 +4782,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "obelus-diff"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "similar",
+ "smallvec",
+ "syntect",
+ "two-face",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

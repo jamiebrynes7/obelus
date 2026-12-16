@@ -1,4 +1,4 @@
-use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange};
+use obelus_diff::{DiffLinePosition, DiffLineRange};
 
 #[derive(Debug, Default)]
 pub struct StartCommentDrag {
@@ -37,7 +37,7 @@ fn just(line: &DiffLinePosition) -> DiffLineRange {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::diff::DiffSide;
+    use obelus_diff::DiffSide;
 
     use super::*;
 
