@@ -3,51 +3,13 @@ use std::ops::Range;
 
 use gpui_kit::{ElementId, Hsla, SharedString};
 
-use super::{DiffLinePosition, DiffLineRange, DiffSide};
-
-#[derive(Clone)]
-pub struct DiffDecoration {
-    range: DiffLineRange,
-    background: Option<Hsla>,
-}
-
-impl DiffDecoration {
-    pub fn new(range: DiffLineRange) -> Self {
-        Self {
-            range,
-            background: None,
-        }
-    }
-    pub fn with_background(mut self, background: impl Into<Hsla>) -> Self {
-        self.background = Some(background.into());
-        self
-    }
-    pub fn range(&self) -> &DiffLineRange {
-        &self.range
-    }
-    pub fn background(&self) -> Option<Hsla> {
-        self.background
-    }
-
-    fn contains(&self, side: DiffSide, line: usize) -> bool {
-        let range = &self.range;
-        if range.is_single_side() {
-            side == range.side() && (range.start()..=range.end()).contains(&line)
-        } else if side == range.side() {
-            line >= range.start()
-        } else {
-            line <= range.end()
-        }
-    }
-}
+use super::DiffLinePosition;
 
 #[derive(Clone)]
 pub struct DiffSpanHighlight {
     position: DiffLinePosition,
     span: Range<usize>,
     background: Option<Hsla>,
-    foreground: Option<Hsla>,
-    underlined: bool,
 }
 
 impl DiffSpanHighlight {
@@ -56,20 +18,10 @@ impl DiffSpanHighlight {
             position,
             span,
             background: None,
-            foreground: None,
-            underlined: false,
         }
-    }
-    pub fn with_underline(mut self) -> Self {
-        self.underlined = true;
-        self
     }
     pub fn with_background(mut self, background: impl Into<Hsla>) -> Self {
         self.background = Some(background.into());
-        self
-    }
-    pub fn with_foreground(mut self, foreground: impl Into<Hsla>) -> Self {
-        self.foreground = Some(foreground.into());
         self
     }
     pub fn position(&self) -> &DiffLinePosition {
@@ -80,12 +32,6 @@ impl DiffSpanHighlight {
     }
     pub fn background(&self) -> Option<Hsla> {
         self.background
-    }
-    pub fn foreground(&self) -> Option<Hsla> {
-        self.foreground
-    }
-    pub(crate) fn is_underlined(&self) -> bool {
-        self.underlined
     }
 }
 
@@ -116,33 +62,6 @@ impl DiffGutterMarker {
     }
     pub fn label(&self) -> &SharedString {
         &self.label
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Decorations {
-    files: HashMap<SharedString, Vec<DiffDecoration>>,
-}
-
-impl Decorations {
-    pub(super) fn new(decorations: impl IntoIterator<Item = DiffDecoration>) -> Self {
-        let mut index = Self::default();
-        for decoration in decorations {
-            index
-                .files
-                .entry(decoration.range.path().clone())
-                .or_default()
-                .push(decoration);
-        }
-        index
-    }
-
-    pub(super) fn at(&self, position: &DiffLinePosition) -> Option<&DiffDecoration> {
-        self.files
-            .get(position.path())?
-            .iter()
-            .rev()
-            .find(|decoration| decoration.contains(position.side(), position.line()))
     }
 }
 

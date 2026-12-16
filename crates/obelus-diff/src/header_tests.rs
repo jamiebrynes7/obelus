@@ -16,8 +16,6 @@ fn test_diff_builder(cx: &mut TestAppContext) {
     let state = cx.new(|cx| DiffState::new([document.clone()], cx));
     let defaults = Diff::new(&state);
     assert_eq!(defaults.state.entity_id(), state.entity_id());
-    assert!(defaults.header_visible && defaults.line_number);
-    assert!(defaults.syntax_highlight);
     assert!(defaults.annotations.items.is_empty());
     assert!(defaults.header.content.is_none());
     assert!(defaults.annotation_content.is_none());
@@ -27,9 +25,6 @@ fn test_diff_builder(cx: &mut TestAppContext) {
     let annotation = DiffAnnotation::line("review-comment", position.clone());
     let annotation_calls = Rc::new(RefCell::new(Vec::new()));
     let diff = Diff::new(&state)
-        .header_visible(false)
-        .line_number(false)
-        .syntax_highlight(false)
         .annotations([annotation.clone()])
         .render_header({
             let header_calls = header_calls.clone();
@@ -53,24 +48,14 @@ fn test_diff_builder(cx: &mut TestAppContext) {
         });
 
     assert_eq!(diff.state.entity_id(), state.entity_id());
-    assert!(!diff.header_visible && !diff.line_number);
-    assert!(!diff.syntax_highlight);
     assert_eq!(diff.annotations.items.len(), 1);
     assert_eq!(diff.annotations.items[0].id(), annotation.id());
     assert_eq!(diff.annotations.items[0].position(), Some(&position));
     assert_eq!(diff.annotations.lines[&position], [0]);
 
-    let compatibility = Diff::new(&state)
-        .header(|_, _, _| div().child("header"))
-        .header_prefix(|_, _, _| div().child("prefix"))
-        .header_title_suffix(|_, _, _| div().child("title suffix"))
-        .header_suffix(|_, _, _| div().child("suffix"))
-        .annotation_content(|_, _, _| div().child("annotation"));
-    assert!(compatibility.header.content.is_some());
-    assert!(compatibility.header.prefix.is_some());
-    assert!(compatibility.header.title_suffix.is_some());
-    assert!(compatibility.header.suffix.is_some());
-    assert!(compatibility.annotation_content.is_some());
+    let with_suffix = Diff::new(&state).render_header_suffix(|_, _, _| div().child("suffix"));
+    assert!(with_suffix.header.content.is_none());
+    assert!(with_suffix.header.suffix.is_some());
 
     let window = cx.add_empty_window();
     window.update(|window, cx| {

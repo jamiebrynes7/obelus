@@ -10,13 +10,12 @@ use gpui_kit::base::{
 };
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, LayoutId, ListState, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText,
-    TextLayout, Window, px,
+    HitboxBehavior, InspectorElementId, LayoutId, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, StyledText, TextLayout, Window, px,
 };
 
 use super::{
-    DiffFile, DiffLinePosition, DiffSide, DiffTextPosition, TextHoverHandler,
+    DiffFile, DiffSide,
     state::{decode_key, encode_key},
 };
 
@@ -36,56 +35,12 @@ pub(crate) struct SelectionGeometry {
     bounds: Bounds<Pixels>,
     scroll_offset: Point<Pixels>,
     multi_click: Cell<Option<(usize, Point<Pixels>, bool)>>,
-    text_hover: RefCell<Option<(Option<DiffTextPosition>, Modifiers)>>,
     runs: Vec<CodeRun>,
 }
 
 impl SelectionGeometry {
     pub fn clear(&mut self) {
         self.runs.clear();
-    }
-
-    pub fn text_hover_after(
-        &self,
-        point: Point<Pixels>,
-        modifiers: Modifiers,
-    ) -> Option<Option<DiffTextPosition>> {
-        let mut heard = self.text_hover.borrow_mut();
-        let (Some(_), before) = heard.as_ref()? else {
-            return None;
-        };
-        if *before == modifiers {
-            return None;
-        }
-        let hit = self.text_at(point);
-        *heard = Some((hit.clone(), modifiers));
-        Some(hit)
-    }
-
-    #[cfg(test)]
-    pub fn run_bounds(&self, side: DiffSide, line_ix: usize) -> Vec<Bounds<Pixels>> {
-        self.runs
-            .iter()
-            .filter(|run| run.side == side && run.line_ix == line_ix)
-            .map(|run| run.bounds)
-            .collect()
-    }
-
-    pub fn text_at(&self, point: Point<Pixels>) -> Option<DiffTextPosition> {
-        let run = self.runs.iter().find(|run| run.visible.contains(&point))?;
-        let ix = run.display_range.start + run.layout.index_for_position(point).ok()?;
-        let line = &run.document.lines(run.side)[run.line_ix];
-        (ix < line.display().len()).then(|| {
-            DiffTextPosition::new(
-                DiffLinePosition::new(
-                    run.document.path().clone(),
-                    run.side,
-                    run.document.line_number(run.side, run.line_ix),
-                ),
-                line.source_offset(ix),
-                line.text().clone(),
-            )
-        })
     }
 
     pub fn painted_width(&self) -> Pixels {
@@ -445,7 +400,6 @@ pub(crate) struct SelectionLayer {
     horizontal: ScrollHandle,
     selection: TextSelectionHandle,
     geometry: Rc<RefCell<SelectionGeometry>>,
-    on_text_hover: Option<TextHoverHandler>,
 }
 
 impl SelectionLayer {
@@ -455,7 +409,6 @@ impl SelectionLayer {
         horizontal: ScrollHandle,
         selection: TextSelectionHandle,
         geometry: Rc<RefCell<SelectionGeometry>>,
-        on_text_hover: Option<TextHoverHandler>,
     ) -> Self {
         Self {
             child,
@@ -463,7 +416,6 @@ impl SelectionLayer {
             horizontal,
             selection,
             geometry,
-            on_text_hover,
         }
     }
 }
@@ -531,41 +483,10 @@ impl Element for SelectionLayer {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut (),
-        hitbox: &mut Hitbox,
+        _: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(handler) = self.on_text_hover.clone() {
-            let report = {
-                let geometry = self.geometry.clone();
-                let hitbox = hitbox.clone();
-                move |point: Point<Pixels>,
-                      modifiers: Modifiers,
-                      window: &mut Window,
-                      cx: &mut App| {
-                    let hit = hitbox
-                        .is_hovered(window)
-                        .then(|| geometry.borrow().text_at(point))
-                        .flatten();
-                    let heard = Some((hit, modifiers));
-                    if *geometry.borrow().text_hover.borrow() == heard {
-                        return;
-                    }
-                    geometry.borrow().text_hover.replace(heard.clone());
-                    handler(
-                        heard.and_then(|(hit, _)| hit).as_ref(),
-                        modifiers,
-                        window,
-                        cx,
-                    );
-                }
-            };
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase.bubble() {
-                    report(event.position, event.modifiers, window, cx);
-                }
-            });
-        }
         let runs = self
             .geometry
             .borrow()

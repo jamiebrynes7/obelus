@@ -163,26 +163,13 @@ fn a_wheel_scroll_emits_scrolled(cx: &mut TestAppContext) {
     assert!(top.line() > 40, "top original line {}", top.line());
 }
 
-struct WrappedHost {
-    state: Entity<DiffState>,
-}
-
-impl Render for WrappedHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w(px(400.))
-            .h(px(200.))
-            .child(Diff::new(&self.state).soft_wrap(true).size_full())
-    }
-}
-
 #[gpui_kit::test]
 fn a_mode_switch_at_the_top_keeps_the_file_header_in_view(cx: &mut TestAppContext) {
     cx.update(crate::test_app::init);
     let line = |prefix: &str, ix: usize| {
         format!(
             "{prefix} {ix} {}\n",
-            "a long line that wraps in the column ".repeat(3)
+            "a line wider than its column ".repeat(3)
         )
     };
     let original = (0..40).map(|ix| line("old", ix)).collect::<String>();
@@ -191,7 +178,7 @@ fn a_mode_switch_at_the_top_keeps_the_file_header_in_view(cx: &mut TestAppContex
         cx.new(|cx| DiffState::new([fixture::modified("long.txt", &original, &modified)], cx));
     let (_, cx) = cx.add_window_view({
         let state = state.clone();
-        move |_, _| WrappedHost { state }
+        move |_, _| Host { state }
     });
     for _ in 0..3 {
         draw(cx);
@@ -394,42 +381,4 @@ fn collapsing_the_scrolled_file_shows_its_header(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(top, header, "the collapsed file's header tops the viewport");
-}
-
-struct AlwaysHost {
-    state: Entity<DiffState>,
-}
-
-impl Render for AlwaysHost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(400.)).h(px(200.)).child(
-            Diff::new(&self.state)
-                .horizontal_scrollbar_mode(gpui_kit::component::scroll::ScrollbarMode::Always)
-                .size_full(),
-        )
-    }
-}
-
-#[gpui_kit::test]
-fn an_always_shown_split_scrollbar_takes_a_press_without_a_hover(cx: &mut TestAppContext) {
-    cx.update(crate::test_app::init);
-    let wide = |tag: &str, ix: usize| format!("{tag} {ix} {}\n", "x".repeat(200));
-    let original = (0..3).map(|ix| wide("old", ix)).collect::<String>();
-    let modified = (0..3).map(|ix| wide("new", ix)).collect::<String>();
-    let state = cx.new(|cx| {
-        let mut state = DiffState::new([fixture::modified("wide.txt", &original, &modified)], cx);
-        state.set_mode(super::DiffMode::Split, cx);
-        state
-    });
-    let (_, cx) = cx.add_window_view({
-        let state = state.clone();
-        move |_, _| AlwaysHost { state }
-    });
-    for _ in 0..3 {
-        draw(cx);
-    }
-    cx.simulate_click(point(px(380.), px(195.)), Default::default());
-    draw(cx);
-    let offset = cx.update(|_, cx| state.read(cx).horizontal_scroll().offset().x);
-    assert!(offset < px(0.), "offset {offset:?}");
 }

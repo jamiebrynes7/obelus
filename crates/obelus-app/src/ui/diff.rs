@@ -13,8 +13,8 @@ use gpui_kit::{
     prelude::*, px,
 };
 use obelus_diff::{
-    Diff, DiffAnnotation, DiffChangeIndicator, DiffFile, DiffGutterMarker, DiffHoverHighlight,
-    DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    Diff, DiffAnnotation, DiffFile, DiffGutterMarker, DiffHoverHighlight, DiffLinePosition,
+    DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
 };
 
 use obelus_protocol::{Decision, SessionSummary};
@@ -161,7 +161,6 @@ impl ReviewDiff {
         Diff::new(&self.state)
             .size_full()
             .render_header(move |file, _, cx| file_header(file, &state, header_suffix.as_ref(), cx))
-            .change_indicator(DiffChangeIndicator::None)
             .span_highlights(self.matches.iter().cloned())
     }
 

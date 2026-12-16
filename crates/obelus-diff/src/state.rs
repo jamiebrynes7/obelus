@@ -12,16 +12,17 @@ use gpui_kit::base::{
 use gpui_kit::{
     App, Context, ElementId, EventEmitter, FocusHandle, Focusable, HighlightStyle, ListAlignment,
     ListOffset, ListState, Pixels, ScrollHandle, SharedString, Size, Subscription, Task, Window,
-    WindowId, point, px,
+    point, px,
 };
 
 use super::{
-    DiffAnnotation, DiffConflictResolution, DiffFile, DiffFileStatus, DiffInlineUnit,
-    DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
-    conflict::ConflictPart,
-    presentation::{DiffSyntaxHighlighter, FilePresentation, PresentationOptions},
+    DiffAnnotation, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    presentation::{DiffSyntaxHighlighter, FilePresentation},
     selection::SelectionGeometry,
 };
+
+pub(crate) const EXPANSION_LINES: usize = 20;
+const SHORTEST_FOLD: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DisplayRow {
@@ -35,11 +36,6 @@ pub(crate) enum DisplayRow {
         file: usize,
         pairs: Range<usize>,
     },
-    Conflict {
-        file: usize,
-        conflict: usize,
-        part: ConflictPart,
-    },
     Code {
         file: usize,
         original: Option<usize>,
@@ -52,10 +48,7 @@ impl DisplayRow {
     pub(crate) fn file(&self) -> usize {
         match self {
             Self::File(file) | Self::Notice(file) => *file,
-            Self::Hunk { file, .. }
-            | Self::Fold { file, .. }
-            | Self::Conflict { file, .. }
-            | Self::Code { file, .. } => *file,
+            Self::Hunk { file, .. } | Self::Fold { file, .. } | Self::Code { file, .. } => *file,
         }
     }
 }
@@ -75,7 +68,6 @@ pub enum DiffEvent {
     SelectionEnded(DiffLineRange),
     FileExpanded(SharedString),
     FileCollapsed(SharedString),
-    ConflictResolved(SharedString, usize),
     Scrolled,
 }
 
@@ -85,33 +77,23 @@ pub(crate) struct LayoutKey {
     font_size: Pixels,
     font_family: SharedString,
     mode: DiffMode,
-    line_number: bool,
     marker_lane: bool,
-    soft_wrap: bool,
-    split_ratio: f32,
 }
 
 impl LayoutKey {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         rem: Pixels,
         font_size: Pixels,
         font_family: SharedString,
         mode: DiffMode,
-        line_number: bool,
         marker_lane: bool,
-        soft_wrap: bool,
-        split_ratio: f32,
     ) -> Self {
         Self {
             rem,
             font_size,
             font_family,
             mode,
-            line_number,
             marker_lane,
-            soft_wrap,
-            split_ratio,
         }
     }
 }
@@ -159,30 +141,6 @@ impl SelectedLines {
             } => *selected == file && patch.contains(&files[file].patch_ix(side, ix)),
         }
     }
-
-    pub(crate) fn is_last(
-        &self,
-        files: &[DiffFile],
-        file: usize,
-        side: DiffSide,
-        ix: usize,
-    ) -> bool {
-        match self {
-            Self::Side {
-                file: selected,
-                side: selected_side,
-                lines,
-            } => {
-                *selected == file
-                    && *selected_side == side
-                    && files[file].line_number(side, ix) + 1 == lines.end
-            }
-            Self::Patch {
-                file: selected,
-                patch,
-            } => *selected == file && files[file].patch_ix(side, ix) + 1 == patch.end,
-        }
-    }
 }
 
 pub struct DiffState {
@@ -190,11 +148,8 @@ pub struct DiffState {
     file_ixs: HashMap<SharedString, usize>,
     mode: DiffMode,
     context_lines: Option<usize>,
-    expansion_lines: usize,
-    min_collapsed_lines: usize,
     expanded: Vec<Vec<Range<usize>>>,
     collapsed: HashSet<SharedString>,
-    resolutions: HashMap<(SharedString, usize), DiffConflictResolution>,
     file_rows: Vec<FileRows>,
     header_rows: Vec<usize>,
     rows: Rc<Vec<DisplayRow>>,
@@ -208,7 +163,6 @@ pub struct DiffState {
     selection_anchor: Option<DiffLinePosition>,
     selection_cursor: Option<DiffLinePosition>,
     selecting: bool,
-    presentation_options: PresentationOptions,
     syntax_highlighter: Option<DiffSyntaxHighlighter>,
     presentations: Vec<Option<Arc<FilePresentation>>>,
     viewport: Size<Pixels>,
@@ -217,10 +171,8 @@ pub struct DiffState {
     row_height: Option<Pixels>,
     pinned_bar: Option<Pixels>,
     last_pin: (Option<usize>, Pixels),
-    sticky_header: bool,
     hinted_width: Option<Pixels>,
     annotations: HashSet<(Option<DiffLinePosition>, SharedString, ElementId)>,
-    window: Option<WindowId>,
     presentation_generation: usize,
     preparing: Option<usize>,
     _presentation: Task<()>,
@@ -331,10 +283,7 @@ impl DiffState {
             files,
             mode: DiffMode::Unified,
             context_lines: Some(3),
-            expansion_lines: 20,
-            min_collapsed_lines: 2,
             collapsed: HashSet::new(),
-            resolutions: HashMap::new(),
             file_rows: Vec::new(),
             header_rows: Vec::new(),
             rows: Rc::default(),
@@ -348,11 +297,6 @@ impl DiffState {
             selection_anchor: None,
             selection_cursor: None,
             selecting: false,
-            presentation_options: PresentationOptions {
-                inline_unit: Some(DiffInlineUnit::Word),
-                inline_max_line_length: 1000,
-                syntax_max_line_length: 1000,
-            },
             syntax_highlighter: None,
             viewport: Size::default(),
             layout: None,
@@ -360,10 +304,8 @@ impl DiffState {
             row_height: None,
             pinned_bar: None,
             last_pin: (None, px(0.)),
-            sticky_header: true,
             hinted_width: None,
             annotations: HashSet::new(),
-            window: None,
             presentation_generation: 0,
             preparing: None,
             _presentation: Task::ready(()),
@@ -382,35 +324,6 @@ impl DiffState {
     pub fn with_context_lines(mut self, lines: Option<usize>) -> Self {
         self.context_lines = lines;
         self.rebuild(true);
-        self
-    }
-
-    pub fn with_expansion_lines(mut self, lines: usize) -> Self {
-        self.expansion_lines = lines.max(1);
-        self
-    }
-
-    pub fn with_min_collapsed_lines(mut self, lines: usize) -> Self {
-        self.min_collapsed_lines = lines.max(1);
-        self.rebuild(true);
-        self
-    }
-
-    pub fn with_inline_unit(mut self, unit: Option<DiffInlineUnit>) -> Self {
-        self.presentation_options.inline_unit = unit;
-        self.reset_presentation();
-        self
-    }
-
-    pub fn with_inline_max_line_length(mut self, length: usize) -> Self {
-        self.presentation_options.inline_max_line_length = length;
-        self.reset_presentation();
-        self
-    }
-
-    pub fn with_syntax_max_line_length(mut self, length: usize) -> Self {
-        self.presentation_options.syntax_max_line_length = length;
-        self.reset_presentation();
         self
     }
 
@@ -445,55 +358,6 @@ impl DiffState {
         cx.notify();
     }
 
-    pub fn set_expansion_lines(&mut self, lines: usize, cx: &mut Context<Self>) {
-        let lines = lines.max(1);
-        if self.expansion_lines == lines {
-            return;
-        }
-        self.expansion_lines = lines;
-        cx.notify();
-    }
-
-    pub fn set_min_collapsed_lines(&mut self, lines: usize, cx: &mut Context<Self>) {
-        let lines = lines.max(1);
-        if self.min_collapsed_lines == lines {
-            return;
-        }
-        self.min_collapsed_lines = lines;
-        self.rebuild_at_anchor();
-        cx.notify();
-    }
-
-    pub fn set_inline_unit(&mut self, unit: Option<DiffInlineUnit>, cx: &mut Context<Self>) {
-        if self.presentation_options.inline_unit == unit {
-            return;
-        }
-        self.presentation_options.inline_unit = unit;
-        self.reset_presentation();
-        self.ensure_presentation(cx);
-        cx.notify();
-    }
-
-    pub fn set_inline_max_line_length(&mut self, length: usize, cx: &mut Context<Self>) {
-        if self.presentation_options.inline_max_line_length == length {
-            return;
-        }
-        self.presentation_options.inline_max_line_length = length;
-        self.reset_presentation();
-        self.ensure_presentation(cx);
-        cx.notify();
-    }
-
-    pub fn set_syntax_max_line_length(&mut self, length: usize, cx: &mut Context<Self>) {
-        if self.presentation_options.syntax_max_line_length == length {
-            return;
-        }
-        self.presentation_options.syntax_max_line_length = length;
-        self.reset_presentation();
-        self.ensure_presentation(cx);
-        cx.notify();
-    }
-
     pub fn files(&self) -> &[DiffFile] {
         &self.files
     }
@@ -502,21 +366,6 @@ impl DiffState {
     }
     pub fn context_lines(&self) -> Option<usize> {
         self.context_lines
-    }
-    pub fn expansion_lines(&self) -> usize {
-        self.expansion_lines
-    }
-    pub fn min_collapsed_lines(&self) -> usize {
-        self.min_collapsed_lines
-    }
-    pub fn inline_unit(&self) -> Option<DiffInlineUnit> {
-        self.presentation_options.inline_unit
-    }
-    pub fn inline_max_line_length(&self) -> usize {
-        self.presentation_options.inline_max_line_length
-    }
-    pub fn syntax_max_line_length(&self) -> usize {
-        self.presentation_options.syntax_max_line_length
     }
     pub fn selected_lines(&self) -> Option<DiffLineRange> {
         self.selected_lines.clone()
@@ -555,17 +404,11 @@ impl DiffState {
     pub(crate) fn set_content_width(&mut self, width: Pixels) {
         self.content_width = width;
     }
-    pub(crate) fn record_paint(
-        &mut self,
-        viewport: Size<Pixels>,
-        painted_width: Pixels,
-        sticky_header: bool,
-    ) -> bool {
+    pub(crate) fn record_paint(&mut self, viewport: Size<Pixels>, painted_width: Pixels) -> bool {
         let wider = painted_width > self.content_width;
         if wider {
             self.content_width = painted_width;
         }
-        self.sticky_header = sticky_header;
         let resized = self.viewport != viewport;
         self.viewport = viewport;
         wider || resized
@@ -599,34 +442,6 @@ impl DiffState {
         moved
     }
 
-    pub fn set_files(&mut self, files: impl IntoIterator<Item = DiffFile>, cx: &mut Context<Self>) {
-        if let Some(window) = self.window
-            && self.selection_is_local(cx)
-        {
-            TextSelection::clear_for_window(window, cx);
-        }
-        self.files = files.into_iter().collect();
-        self.file_ixs = file_ixs(&self.files);
-        self.collapsed
-            .retain(|path| self.file_ixs.contains_key(path));
-        self.resolutions.clear();
-        self.expanded = vec![Vec::new(); self.files.len()];
-        self.reset_presentation();
-        self.layout = None;
-        self.annotations.clear();
-        self.selection.set_local_selection(false, cx);
-        self.selection.set_fallback_copy_text("", cx);
-        self.selected_lines = None;
-        self.selection_anchor = None;
-        self.selection_cursor = None;
-        self.selecting = false;
-        self.geometry.borrow_mut().clear();
-        self.rebuild(true);
-        self.horizontal_scroll.set_offset(point(px(0.), px(0.)));
-        self.ensure_presentation(cx);
-        cx.notify();
-    }
-
     pub fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         if self.mode == mode {
             return;
@@ -650,20 +465,6 @@ impl DiffState {
             return;
         }
         self.context_lines = lines;
-        self.expanded.iter_mut().for_each(Vec::clear);
-        self.rebuild_at_anchor();
-        cx.notify();
-    }
-
-    pub fn expand_unchanged(&mut self, cx: &mut Context<Self>) {
-        for (expanded, file) in self.expanded.iter_mut().zip(&self.files) {
-            *expanded = vec![0..file.pairs().len()];
-        }
-        self.rebuild_at_anchor();
-        cx.notify();
-    }
-
-    pub fn collapse_unchanged(&mut self, cx: &mut Context<Self>) {
         self.expanded.iter_mut().for_each(Vec::clear);
         self.rebuild_at_anchor();
         cx.notify();
@@ -693,11 +494,6 @@ impl DiffState {
         }
     }
 
-    pub fn set_all_files_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        let paths: Vec<SharedString> = self.files.iter().map(|file| file.path().clone()).collect();
-        self.set_files_collapsed(paths, collapsed, cx);
-    }
-
     pub fn set_file_collapsed(&mut self, path: &str, collapsed: bool, cx: &mut Context<Self>) {
         let Some(file) = self.file_ix(path) else {
             return;
@@ -712,62 +508,6 @@ impl DiffState {
             self.rebuild_at_anchor();
             cx.notify();
         }
-    }
-
-    pub fn conflict_resolution(&self, path: &str, ix: usize) -> Option<DiffConflictResolution> {
-        let file = &self.files[self.file_ix(path)?];
-        self.resolutions.get(&(file.path().clone(), ix)).copied()
-    }
-
-    pub fn resolve_conflict(
-        &mut self,
-        path: &str,
-        ix: usize,
-        resolution: Option<DiffConflictResolution>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(file) = self.file_ix(path) else {
-            return;
-        };
-        if ix >= self.files[file].conflicts().len() {
-            return;
-        }
-        let key = (self.files[file].path().clone(), ix);
-        let previous = match resolution {
-            Some(resolution) => self.resolutions.insert(key, resolution),
-            None => self.resolutions.remove(&key),
-        };
-        if previous != resolution {
-            self.rebuild_at_anchor();
-            cx.notify();
-        }
-    }
-
-    pub fn resolved_text(&self, path: &str) -> Option<String> {
-        let file = &self.files[self.file_ix(path)?];
-        if file.status() != DiffFileStatus::Conflicted {
-            return None;
-        }
-        let lines = file.lines(DiffSide::Modified);
-        let source = file.source(DiffSide::Modified);
-        let mut text = String::with_capacity(source.len());
-        let mut ix = 0;
-        for (conflict_ix, conflict) in file.conflicts().iter().enumerate() {
-            let resolution = *self.resolutions.get(&(file.path().clone(), conflict_ix))?;
-            for line in &lines[ix..conflict.source_lines().start] {
-                text.push_str(&source[line.source()]);
-            }
-            for range in conflict.kept(resolution) {
-                for line in &lines[range] {
-                    text.push_str(&source[line.source()]);
-                }
-            }
-            ix = conflict.source_lines().end;
-        }
-        for line in &lines[ix..] {
-            text.push_str(&source[line.source()]);
-        }
-        Some(text)
     }
 
     pub fn set_selected_lines(&mut self, range: Option<DiffLineRange>, cx: &mut Context<Self>) {
@@ -891,9 +631,6 @@ impl DiffState {
     }
 
     fn clear_pinned_header(&self) {
-        if !self.sticky_header {
-            return;
-        }
         let measured = self.pinned_bar;
         if let Some(clearance) = measured.or_else(|| self.row_height.map(|height| height * 2.)) {
             self.list.scroll_by(-clearance);
@@ -928,7 +665,7 @@ impl DiffState {
         expansion: FoldExpansion,
         cx: &mut Context<Self>,
     ) {
-        let lines = self.expansion_lines;
+        let lines = EXPANSION_LINES;
         let revealed = match expansion {
             FoldExpansion::All => pairs,
             FoldExpansion::Up => pairs.end.saturating_sub(lines).max(pairs.start)..pairs.end,
@@ -939,18 +676,6 @@ impl DiffState {
             self.rebuild_at_anchor();
             cx.notify();
         }
-    }
-
-    pub(crate) fn choose_conflict(
-        &mut self,
-        file: usize,
-        ix: usize,
-        resolution: Option<DiffConflictResolution>,
-        cx: &mut Context<Self>,
-    ) {
-        let path = self.files[file].path().clone();
-        self.resolve_conflict(&path, ix, resolution, cx);
-        cx.emit(DiffEvent::ConflictResolved(path, ix));
     }
 
     pub(crate) fn toggle_file_collapsed(&mut self, file: usize, cx: &mut Context<Self>) {
@@ -1127,10 +852,6 @@ impl DiffState {
         })
     }
 
-    pub(crate) fn set_window(&mut self, window: WindowId) {
-        self.window = Some(window);
-    }
-
     pub(crate) fn update_layout(&mut self, key: LayoutKey, row_height: Pixels) -> bool {
         if self.layout.as_ref() == Some(&key) {
             return false;
@@ -1223,13 +944,6 @@ impl DiffState {
             DiffLineRange::new(range.path().clone(), range.side(), start, end)
                 .with_end_side(range.end_side()),
         )
-    }
-
-    fn selection_is_local(&self, cx: &App) -> bool {
-        let entity = Some(self.selection.entity_id());
-        self.selection
-            .snapshot(cx)
-            .is_some_and(|snapshot| snapshot.anchor().entity_id() == entity)
     }
 
     fn active_side(&self, cx: &App) -> Option<(usize, DiffSide)> {
@@ -1332,10 +1046,7 @@ impl DiffState {
                 .pairs()
                 .get(pairs.start)
                 .and_then(|pair| pair_position(pair.original(), pair.modified())),
-            DisplayRow::File(_)
-            | DisplayRow::Notice(_)
-            | DisplayRow::Hunk { .. }
-            | DisplayRow::Conflict { .. } => self
+            DisplayRow::File(_) | DisplayRow::Notice(_) | DisplayRow::Hunk { .. } => self
                 .rows
                 .get(ix + 1)
                 .filter(|next| next.file() == file)
@@ -1413,21 +1124,6 @@ impl DiffState {
                     modified: Some(line),
                     changed: false,
                 }));
-            } else if file.status() == DiffFileStatus::Conflicted {
-                let resolutions = (0..file.conflicts().len())
-                    .map(|conflict| {
-                        self.resolutions
-                            .get(&(file.path().clone(), conflict))
-                            .copied()
-                    })
-                    .collect::<Vec<_>>();
-                let visible = visible_pairs(
-                    file,
-                    self.context_lines,
-                    self.min_collapsed_lines,
-                    &self.expanded[ix],
-                );
-                project_conflicts(&mut rows, ix, file, &visible, &resolutions);
             } else {
                 project_file(
                     &mut rows,
@@ -1435,7 +1131,6 @@ impl DiffState {
                     file,
                     self.mode,
                     self.context_lines,
-                    self.min_collapsed_lines,
                     &self.expanded[ix],
                 );
             }
@@ -1481,14 +1176,12 @@ impl DiffState {
         if pending.is_empty() {
             return;
         }
-        let options = self.presentation_options;
         let custom = self.syntax_highlighter.clone();
         self.preparing = Some(generation);
         self._presentation = cx.spawn(async move |this, cx| {
             for (ix, file) in pending {
                 let custom = custom.clone();
-                let prepare =
-                    async move { FilePresentation::prepare(&file, options, custom.as_ref()) };
+                let prepare = async move { FilePresentation::prepare(&file, custom.as_ref()) };
                 let prepared = cx.background_executor().spawn(prepare);
                 let presentation = prepared.await;
                 let current = this.update(cx, |state, cx| {
@@ -1565,10 +1258,7 @@ fn source_rows(files: &[DiffFile], rows: &[DisplayRow]) -> Vec<FileRows> {
                     map(*file, pair.original(), pair.modified());
                 }
             }
-            DisplayRow::File(_)
-            | DisplayRow::Notice(_)
-            | DisplayRow::Hunk { .. }
-            | DisplayRow::Conflict { .. } => {}
+            DisplayRow::File(_) | DisplayRow::Notice(_) | DisplayRow::Hunk { .. } => {}
         }
     }
     file_rows
@@ -1622,7 +1312,6 @@ fn hunk_ends(document: &DiffFile) -> Vec<usize> {
 fn visible_pairs(
     document: &DiffFile,
     context: Option<usize>,
-    min_collapsed_lines: usize,
     expanded: &[Range<usize>],
 ) -> Vec<bool> {
     let pairs = document.pairs();
@@ -1678,7 +1367,7 @@ fn visible_pairs(
         while ix < pairs.len() && ix < hunk_end[start] && !visible[ix] {
             ix += 1;
         }
-        if ix - start < min_collapsed_lines {
+        if ix - start < SHORTEST_FOLD {
             visible[start..ix].fill(true);
         }
     }
@@ -1691,13 +1380,12 @@ fn project_file(
     document: &DiffFile,
     mode: DiffMode,
     context: Option<usize>,
-    min_collapsed_lines: usize,
     expanded: &[Range<usize>],
 ) {
     let pairs = document.pairs();
     let hunks = document.hunks();
     let hunk_end = hunk_ends(document);
-    let visible = visible_pairs(document, context, min_collapsed_lines, expanded);
+    let visible = visible_pairs(document, context, expanded);
     let mut hunk_ix = 0;
     let mut ix = 0;
     while ix < pairs.len() {
@@ -1755,73 +1443,5 @@ fn project_file(
             });
             ix += 1;
         }
-    }
-}
-
-fn project_conflicts(
-    rows: &mut Vec<DisplayRow>,
-    file: usize,
-    document: &DiffFile,
-    visible: &[bool],
-    resolutions: &[Option<DiffConflictResolution>],
-) {
-    let code = |line: usize, changed: bool| DisplayRow::Code {
-        file,
-        original: None,
-        modified: Some(line),
-        changed,
-    };
-    let conflicts = document.conflicts();
-    let mut next = 0;
-    let mut ix = 0;
-    while ix < visible.len() {
-        if let Some(conflict) = conflicts.get(next)
-            && conflict.source_lines().start == ix
-        {
-            match resolutions[next] {
-                None => {
-                    for part in [
-                        ConflictPart::Current,
-                        ConflictPart::Base,
-                        ConflictPart::Incoming,
-                    ] {
-                        if let Some(lines) = conflict.part(part) {
-                            rows.push(DisplayRow::Conflict {
-                                file,
-                                conflict: next,
-                                part,
-                            });
-                            rows.extend(lines.map(|line| code(line, true)));
-                        }
-                    }
-                }
-                Some(resolution) => {
-                    rows.push(DisplayRow::Conflict {
-                        file,
-                        conflict: next,
-                        part: ConflictPart::Current,
-                    });
-                    for lines in conflict.kept(resolution) {
-                        rows.extend(lines.map(|line| code(line, false)));
-                    }
-                }
-            }
-            ix = conflict.source_lines().end;
-            next += 1;
-            continue;
-        }
-        if visible[ix] {
-            rows.push(code(ix, false));
-            ix += 1;
-            continue;
-        }
-        let start = ix;
-        while ix < visible.len() && !visible[ix] {
-            ix += 1;
-        }
-        rows.push(DisplayRow::Fold {
-            file,
-            pairs: start..ix,
-        });
     }
 }
