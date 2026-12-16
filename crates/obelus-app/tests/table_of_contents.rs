@@ -2,7 +2,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
 use obelus_app::test_support::{AnnotationId, listed_titles};
 use obelus_client::{Client, ConnectOptions};
@@ -100,15 +100,18 @@ fn open_doc(cx: &mut TestAppContext, daemon: &TestDaemon, snapshot: &str) -> Any
     window
 }
 
-fn contents_entries(window: &Window) -> Vec<String> {
-    window
-        .elements()
+fn contents_entries(window: &Window) -> Option<Vec<String>> {
+    let contents = window
+        .find_all_by_role(Role::List)
         .into_iter()
-        .filter(|element| {
-            matches!(element.path().last(), Some(ElementId::NamedInteger(name, _)) if name == "contents-entry")
-        })
-        .filter_map(|element| element.label().map(str::to_owned))
-        .collect()
+        .find(|list| list.label() == Some("Contents"))?;
+    let entries = window
+        .find_all_by_role(Role::ListItem)
+        .into_iter()
+        .filter(|entry| entry.path().starts_with(contents.path()))
+        .map(|entry| entry.label().unwrap_or_default().to_owned())
+        .collect();
+    Some(entries)
 }
 
 fn commented_entries(window: &Window) -> Vec<usize> {
@@ -132,7 +135,10 @@ fn an_annotate_session_lists_its_headings_as_contents(cx: &mut TestAppContext) {
     let window = open_doc(cx, &daemon, SECTIONED);
 
     act(cx, window, |window, _| {
-        assert_eq!(contents_entries(window), ["Plan", "Scope", "Later"]);
+        assert_eq!(
+            contents_entries(window).unwrap(),
+            ["Plan", "Scope", "Later"]
+        );
     });
 }
 
@@ -189,6 +195,10 @@ fn an_entry_is_marked_while_its_section_carries_a_comment(cx: &mut TestAppContex
     });
     act(cx, window, |window, _| {
         assert_eq!(commented_entries(window), [2]);
+        assert_eq!(
+            contents_entries(window).unwrap(),
+            ["Plan", "Scope, commented", "Later"]
+        );
     });
 
     act(cx, window, |window, cx| {
@@ -219,7 +229,7 @@ fn hiding_the_contents_hides_the_file_tree_of_a_diff_too(cx: &mut TestAppContext
         window.click("hide-table-of-contents", cx)
     });
     wait_until(cx, window, "the contents are hidden", |window, _| {
-        window.try_find("show-table-of-contents").is_some() && contents_entries(window).is_empty()
+        window.try_find("show-table-of-contents").is_some() && contents_entries(window).is_none()
     });
     open(cx, window, &diff, "Tighten socket handling");
 
