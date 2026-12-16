@@ -5,9 +5,9 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-04T21:42:13Z
-updated_at: 2026-12-16T21:20:42Z
+updated_at: 2026-12-16T22:35:49Z
 blocked_by:
-    - obelus-wnuy
+    - obelus-idkd
 ---
 
 Spawned by obelus-ph8c (user acceptance note on the diff-lines-commented-across-sides render).
@@ -26,3 +26,25 @@ Look chosen by the user: a translucent fill over the selected rows, with the red
 - [ ] The selection reads clearly without hiding which lines were removed or added, or their word-level highlights
 - [ ] It looks the same for a start-comment drag, a line-number drag and a keyboard selection
 - [ ] Before/after renders of `diff-lines-being-picked`, `diff-lines-selected-from-the-keyboard` and `diff-lines-commented-across-sides`, plus a split-view selection, in light and dark
+
+## Now done in obelus-diff
+
+obelus is taking its own copy of the Diff component (docs/specs/2026-12-16-own-the-diff.md), so this change is made there, not upstream. This replaces any step here about waiting for, bumping or raising it in gpui-kit.
+
+Notes moved from obelus-wnuy:
+
+The Diff component hardcodes how selected lines look (`code_line` and `line_highlights` in `crates/component/src/diff/mod.rs`; the same in 0.13.0, 1.0.0 and `main` on 2026-12-16):
+
+- the row's `.bg(theme.selection)` replaces the added/removed tint instead of lying over it;
+- `line_highlights` puts the same fill behind the text, hiding word-level changes, and a translucent colour would be applied twice there.
+
+So making the theme's `selection` colour translucent does not fix it, and would change every text selection too. `DiffDecoration` does not help either: it is skipped on selected lines.
+
+Proposed upstream change: an opt-in builder option on `Diff` giving selected lines a fill and a left edge colour. The default keeps today's look. When set:
+
+- the fill is an overlay above the change tint, like a decoration's, and the fill behind the text is dropped, so the tint and word-level changes show through;
+- a narrow solid edge runs down the left of each selected row, without shifting the gutters or code;
+- in split view, the fill and edge stay in the selected side's column;
+- dragging across text still shows the ordinary text selection.
+
+The option's name and shape are open.

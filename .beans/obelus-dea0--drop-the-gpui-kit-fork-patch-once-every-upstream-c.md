@@ -1,11 +1,11 @@
 ---
 # obelus-dea0
 title: Drop the gpui-kit fork patch once every upstream change is released
-status: todo
+status: scrapped
 type: task
 priority: normal
 created_at: 2026-12-11T16:58:01Z
-updated_at: 2026-12-16T21:20:46Z
+updated_at: 2026-12-16T22:35:49Z
 parent: obelus-yzuw
 blocked_by:
     - obelus-x9va
@@ -37,3 +37,7 @@ Fill in the PR and release columns as they happen. If an upstream PR is declined
 - [ ] Every PR above is merged upstream
 - [ ] obelus is bumped to a release that contains them all
 - [ ] `[patch.crates-io]` is removed; local validation and `nix flake check` pass
+
+## Reasons for Scrapping
+
+obelus is taking its own copy of gpui-kit's Diff component (docs/specs/2026-12-16-own-the-diff.md), so this is no longer an upstream change. The fork patch stays for future changes outside the diff (the user's decision), and no upstream change is left to track.

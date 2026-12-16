@@ -5,8 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-16T15:10:26Z
-updated_at: 2026-12-16T15:21:56Z
-parent: obelus-yzuw
+updated_at: 2026-12-16T22:35:49Z
 blocking:
     - obelus-x9va
     - obelus-a2jm
@@ -28,3 +27,7 @@ The bump keeps the patch in place even if no topic is left to carry, as the doc'
 - [ ] `[patch.crates-io]` and `[workspace.dependencies]` point at 1.0.0; `Cargo.lock` pins the commit
 - [ ] Code compiles and behaves against 1.0.0 (UI scenarios render as before)
 - [ ] Local validation and `nix flake check` pass
+
+## obelus-diff
+
+The fork's diff topics are scrapped and obelus-dea0 with them, so there are no topics to carry and no table to fill in; the patch stays. Once obelus-yuiw lands, this bump also adapts `obelus-diff` to the 1.0.0 API. Our copy does not pick up 1.0.0's diff changes automatically; list them and decide which to port.

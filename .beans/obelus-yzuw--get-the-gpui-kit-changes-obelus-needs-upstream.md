@@ -1,11 +1,11 @@
 ---
 # obelus-yzuw
 title: Get the gpui-kit changes obelus needs upstream
-status: todo
+status: scrapped
 type: epic
 priority: normal
 created_at: 2026-12-05T15:49:15Z
-updated_at: 2026-12-16T21:20:46Z
+updated_at: 2026-12-16T22:35:49Z
 ---
 
 Obelus bugs and features that can only be fixed in gpui-kit (longbridge/gpui-kit, crates/component), because obelus can't reach the state involved or the component owns the layout.
@@ -32,3 +32,7 @@ An upstream task is done once its change is on the integration branch and its PR
 | obelus-wnuy: a fill and left edge for selected diff lines | obelus-29ft |
 
 Beans that might also need gpui-kit but have not been checked yet: obelus-vtsa (Button aria label), obelus-e4w9 (is a line visible).
+
+## Reasons for Scrapping
+
+obelus is taking its own copy of gpui-kit's Diff component (docs/specs/2026-12-16-own-the-diff.md), so this is no longer an upstream change. All seven upstream tasks were Diff changes and are now obelus work. The fork stays set up for future changes outside the diff.
