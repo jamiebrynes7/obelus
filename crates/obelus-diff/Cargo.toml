@@ -17,4 +17,6 @@ unicode-segmentation.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
+gpui-platform = { workspace = true, features = ["test-support"] }

@@ -1,11 +1,11 @@
 ---
 # obelus-1425
 title: Trim the diff features you choose to drop
-status: todo
+status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-16T22:35:48Z
-updated_at: 2026-12-16T22:39:30Z
+updated_at: 2026-12-16T22:51:04Z
 parent: obelus-zkkb
 blocked_by:
     - obelus-yuiw
