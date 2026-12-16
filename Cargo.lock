@@ -4788,7 +4788,9 @@ dependencies = [
 name = "obelus-diff"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "gpui-kit",
+ "gpui-pre-platform",
  "similar",
  "smallvec",
  "syntect",
