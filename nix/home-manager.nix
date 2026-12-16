@@ -13,6 +13,7 @@ let
   daemonLog = "${logDirectory}/obelusd.log";
   lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
   installedApp = "${cfg.package}/${cfg.package.appPath}";
+  kLSApplicationNotFoundErr = "-10814";
 in
 {
   options.programs.obelus = {
@@ -58,7 +59,10 @@ in
     home.activation.registerObelusApp = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
       for bundle in /nix/store/*/${lib.escapeShellArg cfg.package.appPath}; do
         if [ -d "$bundle" ] && [ ! -L "$bundle" ] && [ "$bundle" != ${lib.escapeShellArg installedApp} ]; then
-          run ${lsregister} -u "$bundle" || warnEcho "obelus: failed to unregister superseded $bundle"
+          if ! unregisterOutput=$(run ${lsregister} -u "$bundle" 2>&1) \
+            && [[ $unregisterOutput != *${kLSApplicationNotFoundErr}* ]]; then
+            warnEcho "obelus: failed to unregister superseded $bundle: $unregisterOutput"
+          fi
         fi
       done
       run ${lsregister} -f ${lib.escapeShellArg installedApp}

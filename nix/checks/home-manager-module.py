@@ -53,14 +53,17 @@ sweep_start = activation.find(f"for bundle in /nix/store/*/{app_path}; do")
 sweep_guard = activation.find(
     f'if [ -d "$bundle" ] && [ ! -L "$bundle" ] && [ "$bundle" != {installed_app} ]; then'
 )
+unregister = activation.find(f'if ! unregisterOutput=$(run {lsregister} -u "$bundle" 2>&1)')
+never_registered_tolerated = activation.find("[[ $unregisterOutput != *-10814* ]]; then", unregister)
 tolerated_unregister = activation.find(
-    f'run {lsregister} -u "$bundle" || warnEcho "obelus: failed to unregister superseded $bundle"'
+    'warnEcho "obelus: failed to unregister superseded $bundle: $unregisterOutput"',
+    never_registered_tolerated,
 )
 register_installed = activation.find(f"run {lsregister} -f {installed_app}\n")
 assert sweep_start != -1, "activation does not look for superseded Obelus.app bundles in the store"
 assert (
-    sweep_start < sweep_guard < tolerated_unregister
-), "activation does not unregister only the existing, non-symlinked store Obelus.app bundles other than the installed one, warning on failure"
+    sweep_start < sweep_guard < unregister < never_registered_tolerated < tolerated_unregister
+), "activation does not unregister only the existing, non-symlinked store Obelus.app bundles other than the installed one, warning on failure unless the bundle was never registered"
 assert (
     register_installed > tolerated_unregister
 ), "activation does not register the installed Obelus.app, failing the switch if it cannot, after unregistering superseded ones"
