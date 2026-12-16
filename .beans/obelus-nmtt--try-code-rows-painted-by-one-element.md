@@ -5,7 +5,7 @@ status: in-progress
 type: task
 priority: normal
 created_at: 2026-12-16T22:35:48Z
-updated_at: 2026-12-16T23:25:41Z
+updated_at: 2026-12-16T23:33:08Z
 parent: obelus-zkkb
 blocked_by:
     - obelus-1425
@@ -56,3 +56,7 @@ The real-patch worst frame stayed at or below 1.05ms with new rows; old rows rea
 **Looks:** of 84 UI scenarios, 62 were pixel-identical. 21 differ in a one-pixel-wide highlight edge; one differs in the scrollbar's fade.
 
 **Gaps if kept:** highlight underline and strikethrough are not painted (obelus uses neither today); a very long line is assembled whole; `UI scenarios` that click a row by element id need another way to find it.
+
+## Where this stands
+
+2026-12-16: the user tried the demo, including with every CPU core busy, and found the new rows "definitely less affected by the background load". They have not yet said whether to keep them; that is the next step, then obelus-idkd.
