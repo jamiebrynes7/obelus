@@ -171,23 +171,22 @@ fn shown_patch(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     match patch {
-        ShownPatch::Diff(review) => div()
-            .size_full()
-            .flex()
-            .child(file_tree(
-                review,
-                reviewed_files_of(decision),
-                navigator_column,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(diff::diff(review, decision, cx)),
-            )
-            .into_any_element(),
+        ShownPatch::Diff(review) => {
+            let tree = match review.panes().filter(|_| !navigator_column.hidden) {
+                Some(panes) => panes.file_tree(navigator_column),
+                None => file_tree(review, reviewed_files_of(decision), navigator_column, cx),
+            };
+            let body = match review.panes() {
+                Some(panes) => panes.diff(),
+                None => diff::diff(review, decision, cx),
+            };
+            div()
+                .size_full()
+                .flex()
+                .child(tree)
+                .child(div().flex_1().min_w_0().h_full().child(body))
+                .into_any_element()
+        }
         ShownPatch::Empty => scrolling_patch(notice::notice(
             "empty-patch",
             "This patch changes no files",

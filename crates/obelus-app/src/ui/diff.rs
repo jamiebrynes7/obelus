@@ -33,6 +33,7 @@ use crate::ui::file_tree_source::{FileTreeSource, root_items};
 use crate::ui::find_query::FindQuery;
 use crate::ui::finished_annotation::{Frame, recorded_annotation};
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
+use crate::ui::review_panes::ReviewPanes;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::selection_gestures::{SelectionGestureFollowers, SelectionGestures};
 use crate::ui::step_direction::StepDirection;
@@ -61,6 +62,7 @@ pub struct ReviewDiff {
     state: Entity<DiffState>,
     file_paths: Rc<[SharedString]>,
     file_filter: Option<FileFilterField>,
+    panes: Option<ReviewPanes>,
     file_changes: Rc<FileChanges>,
     file_tree_source: FileTreeSource,
     selection_gestures: Entity<SelectionGestures>,
@@ -106,6 +108,7 @@ impl ReviewDiff {
             state,
             file_paths,
             file_filter: None,
+            panes: None,
             file_changes,
             file_tree_source,
             selection_gestures,
@@ -133,6 +136,16 @@ impl ReviewDiff {
             let field = FileFilterField::new(self.file_tree_source.clone(), window, cx);
             self.file_filter = Some(field);
         }
+    }
+
+    pub fn prepare_panes(&mut self, cx: &mut Context<QueueWindow>) {
+        if self.panes.is_none() {
+            self.panes = Some(ReviewPanes::new(cx));
+        }
+    }
+
+    pub fn panes(&self) -> Option<&ReviewPanes> {
+        self.panes.as_ref()
     }
 
     pub fn file_tree_source(&self) -> &FileTreeSource {
