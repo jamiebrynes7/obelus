@@ -199,7 +199,7 @@ fn shown_patch(
     }
 }
 
-fn reviewed_files_of<'a>(decision: Option<&OpenDecision<'a>>) -> Option<&'a ReviewedFiles> {
+pub fn reviewed_files_of<'a>(decision: Option<&OpenDecision<'a>>) -> Option<&'a ReviewedFiles> {
     match decision {
         Some(OpenDecision::Drafting(draft)) => Some(draft.reviewed_files()),
         Some(OpenDecision::Decided(_)) | None => None,

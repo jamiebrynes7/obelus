@@ -18,7 +18,7 @@ use crate::queue::{PendingOrder, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
-use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
+use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision, reviewed_files_of};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
@@ -970,6 +970,20 @@ impl QueueWindow {
         }
     }
 
+    fn label_reviewed_files_in_the_file_tree(&self, decidable: Option<&SessionId>, cx: &mut App) {
+        let Some(source) = self.shown_diff().map(ReviewDiff::file_tree_source) else {
+            return;
+        };
+        let nothing_reviewed = ReviewedFiles::default();
+        let open_decision = self.open_decision(decidable, cx);
+        let reviewed_files = reviewed_files_of(open_decision.as_ref()).unwrap_or(&nothing_reviewed);
+        if source.labels_reviewed(reviewed_files) {
+            return;
+        }
+        let reviewed_files = reviewed_files.clone();
+        source.label_reviewed(reviewed_files, cx);
+    }
+
     fn show_every_carried_line_once_decided(&self, decidable: Option<&SessionId>, cx: &mut App) {
         let decided = matches!(
             self.open_decision(decidable, cx),
@@ -1082,6 +1096,7 @@ impl Render for QueueWindow {
             self.decision_drafts.insert(id.clone(), draft);
         }
         self.show_every_carried_line_once_decided(decidable.as_ref(), cx);
+        self.label_reviewed_files_in_the_file_tree(decidable.as_ref(), cx);
         let open_decision = self.open_decision(decidable.as_ref(), cx);
         let shown_session = match &self.open_session {
             OpenSession::Showing { id, content } => self

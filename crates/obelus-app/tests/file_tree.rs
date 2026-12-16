@@ -496,6 +496,74 @@ fn filtering_opens_a_collapsed_folder_to_show_its_matches(cx: &mut TestAppContex
     });
 }
 
+fn tick(cx: &mut TestAppContext, window: AnyWindowHandle, path: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let at = window
+            .find_by_label(&format!("Reviewed {path}"))
+            .bounds()
+            .center();
+        window.pointer_down(at, MouseButton::Left, cx);
+        window.pointer_up(at, MouseButton::Left, cx);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn ticking_a_file_leaves_a_collapsed_folder_collapsed(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+    click_tree_row(cx, window, "daemon");
+    wait_until(cx, window, "the daemon folder is collapsed", |window, _| {
+        tree_rows(window)
+            == [
+                "crates",
+                "cli",
+                "src",
+                "connect.rs, modified",
+                "daemon",
+                "README.md, modified",
+            ]
+    });
+
+    tick(cx, window, "README.md");
+
+    wait_until(
+        cx,
+        window,
+        "README.md is announced reviewed with the daemon folder still collapsed",
+        |window, _| {
+            tree_rows(window)
+                == [
+                    "crates",
+                    "cli",
+                    "src",
+                    "connect.rs, modified",
+                    "daemon",
+                    "README.md, modified, reviewed",
+                ]
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn ticking_a_file_leaves_the_selected_file_selected(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = open_across_folders(cx, &daemon);
+    click_tree_row(cx, window, "socket.rs, modified");
+    wait_until(cx, window, "socket.rs is selected", |window, _| {
+        selected_rows(window) == ["socket.rs, modified"]
+    });
+
+    tick(cx, window, "crates/daemon/src/socket.rs");
+
+    wait_until(
+        cx,
+        window,
+        "socket.rs is announced reviewed and still selected",
+        |window, _| selected_rows(window) == ["socket.rs, modified, reviewed"],
+    );
+}
+
 fn selected_rows(window: &Window) -> Vec<String> {
     window
         .find_all_by_role(Role::TreeItem)
