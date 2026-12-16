@@ -180,20 +180,17 @@ impl QueueWindow {
         let reconnected_during_fetch =
             self.link.read(cx).times_connected() != connected_before_fetch;
         let diff_mode = self.diff_mode;
-        let nothing_reviewed = ReviewedFiles::default();
-        let reviewed_files = self
-            .decision_drafts
-            .get(id)
-            .map_or(&nothing_reviewed, DecisionDraft::reviewed_files);
+        let reviewed_files = reviewed_files_of(self.decision_of(id, cx).as_ref())
+            .cloned()
+            .unwrap_or_default();
         let resolved = self
             .open_session
             .resolve(id, loaded, |(parsed, shown_lines)| {
-                parsed.show(diff_mode, shown_lines, reviewed_files, cx)
+                parsed.show(diff_mode, shown_lines, &reviewed_files, cx)
             });
         if resolved == Resolved::Shown && self.shown_doc_of(id).is_some() {
-            let decidable = self.decidable_session(cx);
             let commented = self
-                .open_decision(decidable.as_ref(), cx)
+                .open_decision(cx)
                 .is_some_and(|decision| decision.has_doc_annotations());
             self.comments_column = self.comments_column.for_opened_session(commented);
         }
@@ -345,8 +342,7 @@ impl QueueWindow {
     fn recorded_under_lightbox_pointer(&self, cx: &App) -> Option<usize> {
         let doc = self.shown_doc()?;
         let lightbox = doc.lightboxed()?;
-        let decidable = self.decidable_session(cx);
-        let decision = self.open_decision(decidable.as_ref(), cx);
+        let decision = self.open_decision(cx);
         lightbox.recorded_under_pointer(&recorded_in(decision.as_ref(), doc.annotated()))
     }
 
@@ -433,8 +429,7 @@ impl QueueWindow {
     }
 
     fn lightbox_mode(&self, cx: &App) -> LightboxMode {
-        let decidable = self.decidable_session(cx);
-        LightboxMode::of(self.open_decision(decidable.as_ref(), cx).as_ref())
+        LightboxMode::of(self.open_decision(cx).as_ref())
     }
 
     fn shown_lightbox_mut(&mut self) -> Option<&mut Lightbox> {
@@ -956,26 +951,28 @@ impl QueueWindow {
         }
     }
 
-    fn open_decision<'a>(
-        &'a self,
-        decidable: Option<&SessionId>,
-        cx: &'a App,
-    ) -> Option<OpenDecision<'a>> {
-        match (decidable, &self.open_session) {
-            (Some(id), _) => self.decision_drafts.get(id).map(OpenDecision::Drafting),
-            (None, OpenSession::Showing { id, .. }) => {
-                self.queue.read(cx).decision(id).map(OpenDecision::Decided)
-            }
-            (None, _) => None,
+    fn open_decision<'a>(&'a self, cx: &'a App) -> Option<OpenDecision<'a>> {
+        match &self.open_session {
+            OpenSession::Showing { id, .. } => self.decision_of(id, cx),
+            _ => None,
         }
     }
 
-    fn label_reviewed_files_in_the_file_tree(&self, decidable: Option<&SessionId>, cx: &mut App) {
+    fn decision_of<'a>(&'a self, id: &SessionId, cx: &'a App) -> Option<OpenDecision<'a>> {
+        let queue = self.queue.read(cx);
+        if queue.is_pending(id) {
+            self.decision_drafts.get(id).map(OpenDecision::Drafting)
+        } else {
+            queue.decision(id).map(OpenDecision::Decided)
+        }
+    }
+
+    fn label_reviewed_files_in_the_file_tree(&self, cx: &mut App) {
         let Some(source) = self.shown_diff().map(ReviewDiff::file_tree_source) else {
             return;
         };
         let nothing_reviewed = ReviewedFiles::default();
-        let open_decision = self.open_decision(decidable, cx);
+        let open_decision = self.open_decision(cx);
         let reviewed_files = reviewed_files_of(open_decision.as_ref()).unwrap_or(&nothing_reviewed);
         if source.labels_reviewed(reviewed_files) {
             return;
@@ -984,11 +981,8 @@ impl QueueWindow {
         source.label_reviewed(reviewed_files, cx);
     }
 
-    fn show_every_carried_line_once_decided(&self, decidable: Option<&SessionId>, cx: &mut App) {
-        let decided = matches!(
-            self.open_decision(decidable, cx),
-            Some(OpenDecision::Decided(_))
-        );
+    fn show_every_carried_line_once_decided(&self, cx: &mut App) {
+        let decided = matches!(self.open_decision(cx), Some(OpenDecision::Decided(_)));
         if decided && let Some(review) = self.shown_diff() {
             review.show_every_carried_line_from_the_top(cx);
         }
@@ -1095,9 +1089,9 @@ impl Render for QueueWindow {
             let draft = DecisionDraft::new(window, cx);
             self.decision_drafts.insert(id.clone(), draft);
         }
-        self.show_every_carried_line_once_decided(decidable.as_ref(), cx);
-        self.label_reviewed_files_in_the_file_tree(decidable.as_ref(), cx);
-        let open_decision = self.open_decision(decidable.as_ref(), cx);
+        self.show_every_carried_line_once_decided(cx);
+        self.label_reviewed_files_in_the_file_tree(cx);
+        let open_decision = self.open_decision(cx);
         let shown_session = match &self.open_session {
             OpenSession::Showing { id, content } => self
                 .queue
@@ -1858,6 +1852,77 @@ mod tests {
                     connected,
                     cx,
                 );
+                assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_pending_session_reopens_with_its_ticked_files_collapsed(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let ticked = file_review(&daemon, "Ticked");
+        let other = file_review(&daemon, "Other");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &ticked);
+        window
+            .update(cx, |queue_window, _, cx| {
+                queue_window.mark_file_reviewed("a.txt".into(), true, cx);
+            })
+            .unwrap();
+        open_and_show(cx, window, &other);
+
+        open_and_show(cx, window, &ticked);
+
+        window
+            .update(cx, |queue_window, _, cx| {
+                assert!(shown_file_collapsed(queue_window, "a.txt", cx));
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_decided_session_opens_with_no_file_collapsed_by_its_leftover_draft(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let id = file_review(&daemon, "Decided");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+            .unwrap()
+            .decide(
+                id.clone(),
+                Ruling {
+                    verdict: Verdict::Approved,
+                    comment: None,
+                    annotations: Vec::new(),
+                },
+            )
+            .unwrap();
+        let give_up_at = Instant::now() + DEADLINE;
+        while queue.read_with(cx, |queue, _| queue.decision(&id).is_none()) {
+            assert!(
+                Instant::now() < give_up_at,
+                "timed out waiting for the decision"
+            );
+            thread::sleep(RECONNECT_INTERVAL);
+            cx.run_until_parked();
+        }
+
+        window
+            .update(cx, |queue_window, window, cx| {
+                let mut draft = DecisionDraft::new(window, cx);
+                assert!(draft.mark_file_reviewed("a.txt".into(), true));
+                queue_window.decision_drafts.insert(id.clone(), draft);
+            })
+            .unwrap();
+        open_and_show(cx, window, &id);
+
+        window
+            .update(cx, |queue_window, _, cx| {
+                assert!(queue_window.decision_drafts.contains_key(&id));
+                assert!(reviewed_files_of(queue_window.open_decision(cx).as_ref()).is_none());
                 assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
             })
             .unwrap();
