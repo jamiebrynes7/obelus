@@ -66,7 +66,7 @@ fn written<'s>(image: &Node, source: &'s str) -> &'s str {
     &source[position.start.offset..position.end.offset]
 }
 
-fn alt_of(image: &Node) -> &str {
+pub(super) fn alt_of(image: &Node) -> &str {
     match image {
         Node::Image(image) => &image.alt,
         Node::ImageReference(reference) => &reference.alt,
