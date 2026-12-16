@@ -17,7 +17,7 @@ obelus review --title "<what is under review>" [--base origin/main] --descriptio
 
 - The caller says which diff to file. Without `--base`, the diff is the working tree, untracked files included, against `HEAD`: the uncommitted change only. With `--base origin/main`, it is the working tree against the merge-base with `origin/main`: everything on the branch, committed or not.
 - The title names the change so it stands apart in the queue: for a bean, `<bean-id>: <bean title>`.
-- Write the description to a file outside the repo (`mktemp`). It is markdown the user reads above the diff: what changed and why, and where to start reading. Leave `--description-file` off only when the diff explains itself.
+- Write the description to `f=$(mktemp -d)/description.md`, outside the repo, and pass `--description-file "$f"` in the same shell command. Do not use `mktemp -t <prefix>`: the devShell's GNU `mktemp` rejects it and prints nothing, so the description lands in the repo as `.md` and is filed as part of the diff. The description is markdown the user reads above the diff: what changed and why, and where to start reading. Leave `--description-file` off only when the diff explains itself.
 - The description describes; it does not ask. The user can annotate diff lines but not the description, and an approval does not wait on it, so settle any question with the user before filing.
 
 **A document:**
