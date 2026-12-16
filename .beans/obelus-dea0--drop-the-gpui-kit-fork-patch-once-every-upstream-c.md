@@ -3,8 +3,9 @@
 title: Drop the gpui-kit fork patch once every upstream change is released
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-11T16:58:01Z
-updated_at: 2026-12-11T16:58:01Z
+updated_at: 2026-12-16T21:20:46Z
 parent: obelus-yzuw
 blocked_by:
     - obelus-x9va
@@ -13,6 +14,7 @@ blocked_by:
     - obelus-585p
     - obelus-r3y2
     - obelus-iler
+    - obelus-wnuy
 ---
 
 Last step of obelus-yzuw. Follows docs/gpui-kit-fork.md ("Bumping gpui-kit" and "Retiring the fork").
@@ -27,6 +29,7 @@ Each upstream task under obelus-yzuw is done once its change is on the integrati
 | obelus-585p: full-width split-view line annotations | — | — |
 | obelus-r3y2: a click anywhere on a file header toggles its collapse | — | — |
 | obelus-iler: one line-number column in the unified diff | — | — |
+| obelus-wnuy: a fill and left edge for selected diff lines | — | — |
 
 Fill in the PR and release columns as they happen. If an upstream PR is declined, decide with the user whether obelus keeps carrying it on the integration branch or drops the feature.
 

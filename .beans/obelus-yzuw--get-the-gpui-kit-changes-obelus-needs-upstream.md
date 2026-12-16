@@ -5,7 +5,7 @@ status: todo
 type: epic
 priority: normal
 created_at: 2026-12-05T15:49:15Z
-updated_at: 2026-12-11T16:58:20Z
+updated_at: 2026-12-16T21:20:46Z
 ---
 
 Obelus bugs and features that can only be fixed in gpui-kit (longbridge/gpui-kit, crates/component), because obelus can't reach the state involved or the component owns the layout.
@@ -29,5 +29,6 @@ An upstream task is done once its change is on the integration branch and its PR
 | obelus-585p: full-width split-view line annotations | obelus-fiti |
 | obelus-r3y2: a click anywhere on a file header toggles its collapse | drops obelus-app's copied file header |
 | obelus-iler: one line-number column in the unified diff | obelus-zo6e |
+| obelus-wnuy: a fill and left edge for selected diff lines | obelus-29ft |
 
 Beans that might also need gpui-kit but have not been checked yet: obelus-vtsa (Button aria label), obelus-e4w9 (is a line visible).
