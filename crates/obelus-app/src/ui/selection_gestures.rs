@@ -26,7 +26,6 @@ struct LineHoverBatch {
 }
 
 pub struct SelectionGestureFollowers {
-    pub _redraw: Subscription,
     pub _annotate: Subscription,
 }
 

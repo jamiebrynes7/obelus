@@ -6,9 +6,9 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task, Window, div,
-    px,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task,
+    Window, div, px,
 };
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
@@ -22,6 +22,7 @@ use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision, reviewed
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
+use crate::ui::file_tree::file_tree;
 use crate::ui::find_bar::{
     CloseFind, Find, FindBar, FindNext, FindPrevious, find_bar, query_from_selection,
 };
@@ -39,7 +40,7 @@ use crate::ui::shown_doc::ShownDoc;
 use crate::ui::sidebar::{SidebarSessions, SidebarView, SidebarWidth};
 use crate::ui::step_direction::StepDirection;
 use crate::ui::title_bar::{TitleBarPress, TitleBarRows};
-use crate::ui::{content, sidebar};
+use crate::ui::{content, diff, sidebar};
 
 pub const QUEUE_WINDOW_CONTEXT: &str = "QueueWindow";
 const NARROWEST_OPEN_SESSION: Pixels = px(360.);
@@ -591,6 +592,17 @@ impl QueueWindow {
         }
     }
 
+    pub fn shown_file_tree(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let review = self.shown_diff()?;
+        let reviewed_files = reviewed_files_of(self.open_decision(cx).as_ref());
+        Some(file_tree(review, reviewed_files, self.navigator_column, cx))
+    }
+
+    pub fn shown_diff_body(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let review = self.shown_diff()?;
+        Some(diff::diff(review, self.open_decision(cx).as_ref(), cx))
+    }
+
     fn shown_diff_mut(&mut self) -> Option<&mut ReviewDiff> {
         match &mut self.open_session {
             OpenSession::Showing { content, .. } => content.shown_diff_mut(),
@@ -1073,8 +1085,8 @@ impl Render for QueueWindow {
         });
         if let Some(review) = self.shown_diff_mut() {
             review.prepare_file_filter(window, cx);
+            review.prepare_panes(cx);
             review.follow_selection_gestures_once(|selection_gestures| SelectionGestureFollowers {
-                _redraw: cx.observe(selection_gestures, |_, _, cx| cx.notify()),
                 _annotate: cx.subscribe_in(
                     selection_gestures,
                     window,
@@ -1194,10 +1206,14 @@ mod tests {
 
     use gpui_kit::component::ThemeMode;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
-    use gpui_kit::{ElementId, TestAppContext, WindowHandle, point};
+    use gpui_kit::{
+        ElementId, InputEvent, Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext,
+        WindowHandle, point,
+    };
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::{
-        PATCH_SNAPSHOT, annotate_filing, annotate_session, review_session, session_id, summary,
+        PATCH_SNAPSHOT, annotate_filing, annotate_session, review_filing, review_session,
+        session_id, summary,
     };
     use obelus_protocol::{
         AttachmentData, AttachmentDeclaration, AttachmentKind, ErrorCode, NewSession, Ruling,
@@ -1206,8 +1222,10 @@ mod tests {
     use obelusd::test_support::TestDaemon;
 
     use super::*;
+    use crate::ui::file_filter::FileFilter;
     use crate::ui::find_query::{FindQuery, MatchCase};
     use crate::ui::matches::MatchCount;
+    use crate::ui::review_panes::renders;
     use crate::ui::shown_doc::ContentRef;
     use crate::ui::title_bar::{
         CONTENT_TITLE_BAR_ID, SIDEBAR_TITLE_BAR_ID, TITLE_BAR_ROW_HEIGHT, TRAFFIC_LIGHTS_CLEARANCE,
@@ -1578,6 +1596,203 @@ mod tests {
             .unwrap();
 
         assert_eq!(staged_verdict(cx, window, &id), Verdict::ChangesRequested);
+    }
+
+    const LONG_FILE_PATCH: &str = include_str!("../../tests/fixtures/long-file.patch");
+    const LONG_FILE: &str = "src/long.rs";
+
+    fn open_long_review(cx: &mut TestAppContext) -> (TestDaemon, WindowHandle<QueueWindow>) {
+        let daemon = TestDaemon::start();
+        let id =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap()
+                .create(NewSession {
+                    filing: review_filing("Review", "/repo"),
+                    snapshot: LONG_FILE_PATCH.to_owned(),
+                    description: None,
+                    attachments: Vec::new(),
+                })
+                .unwrap();
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        open_and_show(cx, window, &id);
+        render_so_the_decision_draft_exists(cx, window);
+        draw_as_the_app_draws(cx, window);
+        (daemon, window)
+    }
+
+    fn draw_as_the_app_draws(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+
+    fn file_tree_renders_drawing_after(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        change: impl FnOnce(&mut QueueWindow, &mut Window, &mut Context<QueueWindow>),
+    ) -> usize {
+        let before = renders::of_file_tree();
+        window.update(cx, change).unwrap();
+        draw_as_the_app_draws(cx, window);
+        renders::of_file_tree() - before
+    }
+
+    fn file_tree_shows(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        id: &'static str,
+    ) -> bool {
+        cx.update_window(window.into(), |_, window, _| {
+            window.within("file-tree").try_find(id).is_some()
+        })
+        .unwrap()
+    }
+
+    fn top_of_line(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+        line: u32,
+    ) -> Pixels {
+        cx.update_window(window.into(), |_, window, _| {
+            window
+                .find_by_label(&format!("Select Modified line {line}"))
+                .bounds()
+                .top()
+        })
+        .unwrap()
+    }
+
+    fn point_at_the_diff(
+        cx: &mut TestAppContext,
+        window: WindowHandle<QueueWindow>,
+    ) -> Point<Pixels> {
+        let center = cx
+            .update_window(window.into(), |_, window, cx| {
+                let center = window.find("diff-body").bounds().center();
+                window.dispatch_event(
+                    MouseMoveEvent {
+                        position: center,
+                        pressed_button: None,
+                        modifiers: Modifiers::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                center
+            })
+            .unwrap();
+        draw_as_the_app_draws(cx, window);
+        center
+    }
+
+    #[gpui_kit::test]
+    fn scrolling_the_diff_does_not_redraw_the_file_tree(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+        let pointer = point_at_the_diff(cx, window);
+        let line_top = top_of_line(cx, window, 10);
+        let before = renders::of_file_tree();
+
+        for _ in 0..3 {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: pointer,
+                        delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                        ..ScrollEvent::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                )
+            })
+            .unwrap();
+            draw_as_the_app_draws(cx, window);
+        }
+
+        assert!(top_of_line(cx, window, 10) < line_top);
+        assert_eq!(renders::of_file_tree(), before);
+    }
+
+    #[gpui_kit::test]
+    fn any_change_to_the_queue_window_redraws_the_file_tree(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+
+        let renders = file_tree_renders_drawing_after(cx, window, |_, _, cx| cx.notify());
+
+        assert_eq!(renders, 1);
+    }
+
+    #[gpui_kit::test]
+    fn ticking_a_file_reviewed_redraws_the_file_tree_with_its_mark(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+        assert!(!file_tree_shows(cx, window, "file-reviewed-mark"));
+
+        let renders = file_tree_renders_drawing_after(cx, window, |window, _, cx| {
+            window.mark_file_reviewed(LONG_FILE.into(), true, cx)
+        });
+
+        assert!(renders > 0);
+        assert!(file_tree_shows(cx, window, "file-reviewed-mark"));
+    }
+
+    #[gpui_kit::test]
+    fn narrowing_the_tree_redraws_the_file_tree(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+
+        let renders = file_tree_renders_drawing_after(cx, window, |window, _, cx| {
+            let source = window.shown_diff().unwrap().file_tree_source().clone();
+            source.narrow_to(FileFilter::new("nothing-is-called-this"), cx);
+        });
+
+        assert!(renders > 0);
+        assert!(file_tree_shows(cx, window, "no-matching-files"));
+    }
+
+    #[gpui_kit::test]
+    fn typing_a_file_filter_redraws_the_file_tree(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+
+        let renders = file_tree_renders_drawing_after(cx, window, |window, gpui_window, cx| {
+            let input = window
+                .shown_diff()
+                .unwrap()
+                .file_filter()
+                .unwrap()
+                .input()
+                .clone();
+            input.update(cx, |input, cx| input.set_value("long", gpui_window, cx));
+        });
+
+        assert!(renders > 0);
+    }
+
+    #[gpui_kit::test]
+    fn resizing_the_file_tree_redraws_it_at_the_new_width(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+        let width = NavigatorWidth::clamped(px(320.));
+
+        let renders = file_tree_renders_drawing_after(cx, window, |window, _, cx| {
+            window.resize_navigator(width, cx)
+        });
+
+        assert!(renders > 0);
+        let shown = cx
+            .update_window(window.into(), |_, window, _| {
+                window.find("file-tree").bounds().size.width
+            })
+            .unwrap();
+        assert_eq!(shown, width.pixels());
+    }
+
+    #[gpui_kit::test]
+    fn switching_light_and_dark_redraws_the_file_tree(cx: &mut TestAppContext) {
+        let (_daemon, window) = open_long_review(cx);
+
+        let renders = file_tree_renders_drawing_after(cx, window, |_, _, cx| {
+            crate::theme::change_mode(ThemeMode::Dark, cx)
+        });
+
+        assert!(renders > 0);
     }
 
     fn hide_sidebar(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
