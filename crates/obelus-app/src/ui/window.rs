@@ -1212,8 +1212,8 @@ mod tests {
     };
     use obelus_client::{Client, ConnectOptions};
     use obelus_protocol::test_support::{
-        PATCH_SNAPSHOT, annotate_filing, annotate_session, review_filing, review_session,
-        session_id, summary,
+        PATCH_SNAPSHOT, annotate_decision, annotate_filing, annotate_session, decided,
+        review_filing, review_session, session_id, summary,
     };
     use obelus_protocol::{
         AttachmentData, AttachmentDeclaration, AttachmentKind, ErrorCode, NewSession, Ruling,
@@ -1374,6 +1374,41 @@ mod tests {
                 OpenSession::Nothing | OpenSession::Loading { .. } => false,
             },
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_decided_session_opened_before_the_queue_arrives_is_listed_under_done(
+        cx: &mut TestAppContext,
+    ) {
+        let mut unreachable_daemon = TestDaemon::start();
+        unreachable_daemon.stop();
+        let (window, queue) = queue_window_and_its_queue(&unreachable_daemon, cx);
+        let id = session_id("ob-aaaaa1");
+        let sidebar_view = |cx: &mut TestAppContext| {
+            window
+                .read_with(cx, |window, _| window.sidebar_view)
+                .unwrap()
+        };
+
+        window
+            .update(cx, |window, _, cx| window.open(id.clone(), cx))
+            .unwrap();
+        assert_eq!(sidebar_view(cx), SidebarView::Pending);
+
+        queue.update(cx, |queue, cx| {
+            queue.replace(vec![decided(
+                summary(
+                    id.as_str(),
+                    "2026-11-29T10:00:00Z",
+                    annotate_filing("Plan", "/repo"),
+                ),
+                annotate_decision("2026-11-29T11:00:00Z"),
+            )]);
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        assert_eq!(sidebar_view(cx), SidebarView::Done);
     }
 
     fn begin_fetch(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>, id: &SessionId) {
