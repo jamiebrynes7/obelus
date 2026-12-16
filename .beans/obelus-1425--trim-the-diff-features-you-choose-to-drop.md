@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-16T22:35:48Z
-updated_at: 2026-12-16T22:35:48Z
+updated_at: 2026-12-16T22:39:30Z
 parent: obelus-zkkb
 blocked_by:
     - obelus-yuiw
@@ -33,21 +33,23 @@ Not used by obelus on 2026-12-16, from a name search of the component's public A
 
 | Group | What it does | Keep or drop |
 | --- | --- | --- |
-| Merge conflicts | Parses conflict markers, shows and resolves conflicts | |
-| Reference views | Shows a whole unchanged file, or excerpts of one | |
-| Soft wrap | Wraps long lines instead of scrolling sideways | |
-| Change signs and bars | `+`/`−` signs or coloured bars beside changed lines (obelus shows neither) | |
-| Next and previous change | Jumps between changed groups | |
-| Top visible line | Reports the source line at the top of the view; may help obelus-2o5h | |
-| Expand or collapse everything | All unchanged code, or all files, at once | |
-| Built-in add-comment button | obelus draws its own in the gutter | |
-| Line and text clicks, text hover, text cursor | Hooks for things like go-to-definition links | |
-| Line decorations | Background marks such as diagnostics | |
-| Underlined or recoloured text spans | Extra styling for highlighted spans | |
-| Default header slots | Prefix, title suffix and suffix. The header-click bean needs the suffix slot | |
-| Display options | Hide line numbers, headers, pinned header, syntax colours or change tint; hunk separator style; split ratio; scrollbar mode | |
-| Custom syntax highlighter | Swaps in the app's own highlighter | |
-| Tuning limits | Lines per expansion, shortest fold, inline comparison unit, length limits | |
-| Replacing files in place | Swaps the files without rebuilding the view | |
-| Patch details | Language override, git extended headers, binary flag, accepting cut-off patches | |
-| Compatibility aliases | Second names for other options | |
+| Merge conflicts | Parses conflict markers, shows and resolves conflicts | drop |
+| Reference views | Shows a whole unchanged file, or excerpts of one | keep |
+| Soft wrap | Wraps long lines instead of scrolling sideways | drop |
+| Change signs and bars | `+`/`−` signs or coloured bars beside changed lines (obelus shows neither) | drop |
+| Next and previous change | Jumps between changed groups | keep |
+| Top visible line | Reports the source line at the top of the view; may help obelus-2o5h | keep |
+| Expand or collapse everything | All unchanged code, or all files, at once | drop |
+| Built-in add-comment button | obelus draws its own in the gutter | drop |
+| Line and text clicks, text hover, text cursor | Hooks for things like go-to-definition links | drop |
+| Line decorations | Background marks such as diagnostics | drop |
+| Underlined or recoloured text spans | Extra styling for highlighted spans | drop |
+| Default header slots | Prefix, title suffix and suffix. The header-click bean needs the suffix slot | keep the suffix slot, drop the rest |
+| Display options | Hide line numbers, headers, pinned header, syntax colours or change tint; hunk separator style; split ratio; scrollbar mode | drop |
+| Custom syntax highlighter | Swaps in the app's own highlighter | keep |
+| Tuning limits | Lines per expansion, shortest fold, inline comparison unit, length limits | drop |
+| Replacing files in place | Swaps the files without rebuilding the view | drop |
+| Patch details | Language override, git extended headers, binary flag, accepting cut-off patches | drop |
+| Compatibility aliases | Second names for other options | drop |
+
+The user chose on 2026-12-16. The aliases and header slots were not asked about: the aliases are second names only, and obelus-jvvt needs the suffix slot. A dropped setting is fixed at the value obelus uses now.

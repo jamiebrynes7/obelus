@@ -1,4 +1,4 @@
-use gpui_kit::component::diff::{DiffEvent, DiffLineRange};
+use obelus_diff::{DiffEvent, DiffLineRange};
 
 #[derive(Debug, Default)]
 pub struct LineNumberSelection {
@@ -34,7 +34,7 @@ impl LineNumberSelection {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::diff::{DiffLineRange, DiffSide};
+    use obelus_diff::{DiffLineRange, DiffSide};
 
     use super::*;
 

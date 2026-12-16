@@ -115,7 +115,7 @@ pub fn file_tree_items<'a>(
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::component::diff::DiffFile;
+    use obelus_diff::DiffFile;
 
     use super::*;
 

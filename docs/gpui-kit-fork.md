@@ -1,28 +1,30 @@
 # Patching gpui-kit through a fork
 
 Obelus depends on gpui-kit (longbridge/gpui-kit) from crates.io. Some obelus bugs and features can
-only be fixed inside gpui-kit, mostly in its Diff component (`crates/component/src/diff`). We fix
-those upstream, but we don't wait for a release to use the fix: obelus builds against a fork of
+only be fixed inside gpui-kit. We fix those upstream, but we don't wait for a release to use the fix: obelus builds against a fork of
 gpui-kit that carries our unreleased changes on top of the release we're on.
 
-Upstream stays the home of the code. The fork only carries changes that are on their way upstream,
-and once a release contains all of them, obelus goes back to crates.io.
+Upstream stays the home of the code. The fork only carries changes that are on their way upstream.
 
-Work is tracked under the epic obelus-yzuw.
+The Diff component is the exception: obelus has its own copy, `crates/obelus-diff`, and diff changes
+are made there and stay there.
 
-## Why not vendor the component
+The fork carries no changes as of 2026-12-16. It stays in place for the next one.
 
-We considered copying the Diff component into the workspace as our own crate. That makes every
-change easy to make and hard to give back: our copy would drift from upstream `main`, and each fix
-would have to be ported back by hand. It would also bring several hundred upstream comments into a
-repo that bans them. A fork keeps upstream as the source of truth and keeps that code out of this
-repo.
+## Why the Diff component is vendored and the rest is not
+
+A fork keeps upstream as the source of truth, which suits a small fix: it goes upstream, reaches a
+release within about a week, and drops out of the fork. A vendored copy drifts, and upstream's fixes
+have to be ported by hand.
+
+For the Diff component the drift is the point. Every change we had queued for upstream was a diff
+change, and redrawing its code rows for faster scrolling is too large to offer upstream or to carry
+across version bumps. `docs/specs/2026-12-16-own-the-diff.md` records the decision.
 
 ## Upstream's cadence
 
 gpui-kit releases about once a week, tagged `vX.Y.Z` on `main`. `main` moves fast as a whole (around
-250 commits a week), but the Diff component moves slowly: as of 2026-12-11, the only diff changes on
-`main` since `v0.13.0` are word-selection fixes. So a change written against `main` usually
+250 commits a week), but most components move slowly. So a change written against `main` usually
 cherry-picks cleanly onto the latest release, and a merged change reaches a release within about a
 week.
 
@@ -32,7 +34,7 @@ The fork is `jamiebrynes7/gpui-kit`, a GitHub fork of `longbridge/gpui-kit`.
 
 | Branch | Based on | Holds | Used by |
 | --- | --- | --- | --- |
-| `diff/<topic>` (or `<area>/<topic>` outside the diff) | upstream `main` | one change, with its upstream test | the upstream PR |
+| `<area>/<topic>` | upstream `main` | one change, with its upstream test | the upstream PR |
 | `obelus/vX.Y.Z` | the release tag `vX.Y.Z` | the tag plus a cherry-pick of every topic not yet in that release | obelus's `[patch.crates-io]` |
 
 - A topic branch is what upstream reviews, so it follows upstream's conventions (its commit style,
@@ -64,7 +66,7 @@ builds are reproducible without a branch lookup.
 
 ## Landing a change
 
-1. Make the change on a `diff/<topic>` branch from upstream `main`, with a test in upstream's
+1. Make the change on a `<area>/<topic>` branch from upstream `main`, with a test in upstream's
    suite.
 2. Cherry-pick it onto `obelus/vX.Y.Z`, push, and move obelus's `Cargo.lock` to the new commit
    (`cargo update -p gpui-component`). The obelus change that uses it lands in the same obelus PR or
@@ -87,12 +89,11 @@ On a bump to release `vA.B.C`:
    contain; topics merged before the tag drop out on their own.
 3. Point every `[patch.crates-io]` entry at the new branch, bump `[workspace.dependencies]`, and
    update `Cargo.lock`. Do this even when nothing is left to cherry-pick: a bump never drops the
-   patch, because upstream changes still queued under obelus-yzuw will land on that branch.
+   patch, so the fork is ready for the next change.
 4. Keep old integration branches until no obelus commit on `main` needs them; deleting the branch an
    older obelus commit pins breaks building that commit.
 
 ## Retiring the fork
 
-Only obelus-dea0 removes `[patch.crates-io]`: once every upstream change queued under obelus-yzuw
-is in a release, the bump to that release deletes the section instead of cutting a new integration
-branch, and obelus is back on crates.io alone. The fork can stay for the next upstream change; it costs nothing while unused.
+Nothing removes `[patch.crates-io]` today: we chose to keep the fork in place for the next change.
+While it carries nothing, dropping the section and building from crates.io gives the same code.

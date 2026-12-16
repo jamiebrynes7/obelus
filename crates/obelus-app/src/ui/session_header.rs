@@ -2,7 +2,6 @@ use std::path::Path;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants, DropdownButton};
-use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable};
@@ -10,6 +9,7 @@ use gpui_kit::{
     AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
     Styled, TestSupportExt, div, prelude::*,
 };
+use obelus_diff::DiffMode;
 use obelus_protocol::{SessionSummary, Verdict, display_path};
 
 use crate::ui::QueueWindow;

@@ -1,5 +1,5 @@
-use gpui_kit::component::diff::{DiffFile, DiffMode};
 use gpui_kit::{App, SharedString};
+use obelus_diff::{DiffFile, DiffMode};
 
 use crate::content::{AnnotatedDoc, SessionContent, markdown_as_plain_text};
 use crate::ui::diff::{ReviewDiff, ShownLines};
@@ -153,7 +153,7 @@ impl<Diff, Doc> ShownContent<Diff, Doc> {
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use gpui_kit::component::diff::DiffFileStatus;
+    use obelus_diff::DiffFileStatus;
     use obelus_protocol::DiffStat;
 
     use super::*;
@@ -172,6 +172,7 @@ mod tests {
     fn show(patch: &str, cx: &mut TestAppContext) -> Outline {
         cx.update(|cx| {
             gpui_kit::init(cx);
+            obelus_diff::init(cx);
             let review = SessionContent::Review {
                 patch: patch.to_owned(),
                 description: None,

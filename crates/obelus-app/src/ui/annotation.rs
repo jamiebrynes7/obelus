@@ -1,9 +1,9 @@
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::{App, Entity, SharedString};
+use obelus_diff::{DiffFile, DiffLinePosition, DiffLineRange, DiffSide};
 use obelus_protocol::{
     Anchor, Annotation, ColumnRange, DiffLines, FileLines, FileSpan, ImageRegion, LineRange,
     PixelRegion,

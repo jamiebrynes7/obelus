@@ -421,6 +421,7 @@ mod tests {
 
     fn found(source: &str, query: &str, cx: &mut TestAppContext) -> ShownDoc {
         cx.update(gpui_kit::init);
+        cx.update(obelus_diff::init);
         let mut doc = cx.update(|cx| shown(source, cx));
         cx.run_until_parked();
         cx.update(|cx| doc.find(&FindQuery::new(query, MatchCase::Ignore), cx));

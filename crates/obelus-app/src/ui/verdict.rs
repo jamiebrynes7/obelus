@@ -86,6 +86,7 @@ mod tests {
     fn start(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
+            obelus_diff::init(cx);
             install(cx).expect("the theme installs");
         });
     }

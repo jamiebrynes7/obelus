@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::diff::{DiffFile, DiffFileStatus, DiffState};
 use gpui_kit::component::h_flex;
 use gpui_kit::{
     AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, TestSupportExt, div, prelude::*,
 };
+use obelus_diff::{DiffFile, DiffFileStatus, DiffState};
 
 use crate::ui::line_counts::{CountedLabel, LineCounts};
 

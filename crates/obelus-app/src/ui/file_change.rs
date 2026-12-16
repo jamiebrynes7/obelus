@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::ThemeColor;
-use gpui_kit::component::diff::{DiffFile, DiffFileStatus};
 use gpui_kit::{Hsla, SharedString};
+use obelus_diff::{DiffFile, DiffFileStatus};
 
 use crate::ui::change_colors;
 

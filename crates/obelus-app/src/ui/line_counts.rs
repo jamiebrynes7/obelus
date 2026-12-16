@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use gpui_kit::component::ThemeColor;
-use gpui_kit::component::diff::DiffFile;
 use gpui_kit::{HighlightStyle, Hsla, StyledText};
+use obelus_diff::DiffFile;
 use obelus_protocol::DiffStat;
 
 use crate::ui::change_colors;

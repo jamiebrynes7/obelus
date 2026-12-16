@@ -24,15 +24,22 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotificationContent", "UNNotificationRequest", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 obelus-app = { path = "crates/obelus-app" }
 obelus-client = { path = "crates/obelus-client" }
+obelus-diff = { path = "crates/obelus-diff" }
 obelus-protocol = { path = "crates/obelus-protocol" }
 obelusd = { path = "crates/obelusd" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+similar = { version = "2.7", features = ["unicode"] }
+smallvec = "1"
+syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "parsing", "regex-fancy"] }
 tempfile = "3.27.0"
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
 
 [patch.crates-io]
 gpui-kit = { git = "https://github.com/jamiebrynes7/gpui-kit", branch = "obelus/v0.13.0" }

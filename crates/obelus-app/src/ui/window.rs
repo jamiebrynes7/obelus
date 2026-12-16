@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::base::TextSelection;
-use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
     IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task,
     Window, div, px,
 };
+use obelus_diff::DiffMode;
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
 use crate::content::{DocRef, LoadFailure, OpenSession, Resolved, SessionContent};
@@ -1244,6 +1244,7 @@ mod tests {
     ) -> (WindowHandle<QueueWindow>, Entity<SessionQueue>) {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
+        cx.update(obelus_diff::init);
         let queue = cx.new(|_| SessionQueue::default());
         let link = cx
             .update(|cx| {

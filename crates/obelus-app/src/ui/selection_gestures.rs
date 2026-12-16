@@ -1,7 +1,5 @@
-use gpui_kit::component::diff::{
-    DiffEvent, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState,
-};
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, Subscription};
+use obelus_diff::{DiffEvent, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffState};
 
 use crate::ui::annotation::LineAnchor;
 use crate::ui::line_number_selection::{LineNumberSelection, SelectionEnd};
@@ -229,8 +227,8 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use gpui_kit::component::diff::DiffFile;
     use gpui_kit::{AppContext, TestAppContext};
+    use obelus_diff::DiffFile;
 
     use super::*;
 
@@ -246,6 +244,7 @@ mod tests {
     fn selecting(mode: DiffMode, cx: &mut TestAppContext) -> Selecting {
         cx.update(|cx| {
             gpui_kit::init(cx);
+            obelus_diff::init(cx);
             let files = DiffFile::parse(SOCKET).unwrap();
             let state = cx.new(|cx| DiffState::new(files, cx).with_mode(mode));
             let selection_gestures = cx.new(|cx| SelectionGestures::new(&state, cx));
