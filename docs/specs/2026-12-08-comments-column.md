@@ -67,7 +67,7 @@ source), cut with an ellipsis where it overflows.
 | Code block | Its first non-blank line of code |
 | Table cell | The cell's rendered text, alongside the card's existing cell location |
 | Whole table | The header row's cells, joined with ` · ` |
-| Image, or a region of one | The `Image` icon, then the image's alt text, or its name when the alt text is empty; a region comment keeps its existing region location |
+| Image, or a region of one | The `Image` icon, then the image's alt text, or its name when the alt text is empty; a region comment shows the same, with no location line, since the lightbox outline shows where the region is |
 | Rendered text is empty | The block kind's name ("Code block", "Table", ...) |
 
 Rendered text comes from the spot's `TextViewState::rendered_text`, the same source find
