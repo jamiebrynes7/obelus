@@ -24,20 +24,34 @@ fn main() -> ExitCode {
     };
     let application = gpui_kit::application().with_assets(AppAssets);
     application.on_reopen(|cx| {
-        if let Err(error) = obelus_app::show_queue_window(cx) {
-            tracing::error!(%error, "failed to reopen the queue window");
-        }
+        let reopening = obelus_app::show_queue_window(cx);
+        cx.spawn(async move |_| {
+            if let Err(error) = reopening.await {
+                tracing::error!(%error, "failed to reopen the queue window");
+            }
+        })
+        .detach();
     });
     let (opened_urls, urls_to_open) = mpsc::unbounded();
     application.on_open_urls(move |urls| {
         let _ignored_once_the_app_has_quit = opened_urls.unbounded_send(urls);
     });
     application.run(move |cx| {
-        if let Err(error) = obelus_app::start(&config, cx) {
-            tracing::error!(%error, "failed to open the queue window");
-            cx.quit();
-            return;
-        }
+        let opening = match obelus_app::start(&config, cx) {
+            Ok(opening) => opening,
+            Err(error) => {
+                tracing::error!(%error, "failed to start the app");
+                cx.quit();
+                return;
+            }
+        };
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                tracing::error!(%error, "failed to open the queue window");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         if let Err(error) = obelus_app::follow_pending_count_in_dock(cx) {
             tracing::error!(%error, "failed to follow the pending count in the dock");
         }
@@ -57,7 +71,18 @@ async fn open_urls_as_they_arrive(
 }
 
 fn open_url(url: &str, cx: &mut App) {
-    if let Err(error) = obelus_app::open_session_url(url, cx) {
-        tracing::warn!(url, %error, "failed to open a url");
-    }
+    let opening = match obelus_app::open_session_url(url, cx) {
+        Ok(opening) => opening,
+        Err(error) => {
+            tracing::warn!(url, %error, "failed to open a url");
+            return;
+        }
+    };
+    let url = url.to_owned();
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            tracing::warn!(url, %error, "failed to open a url");
+        }
+    })
+    .detach();
 }

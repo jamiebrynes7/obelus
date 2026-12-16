@@ -13,7 +13,7 @@ use obelus_app::test_support::{
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
-use obelus_protocol::{Home, SessionId};
+use obelus_protocol::{Home, SessionId, SessionUrl};
 use obelusd::test_support::TestDaemon;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
@@ -42,7 +42,12 @@ fn start_app_for_user(
         user_home,
         reconnect_interval: RECONNECT_INTERVAL,
     };
-    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+    obelus_app::test_support::start_and_wait_for_window(&config, cx)
+}
+
+fn show_queue_window(cx: &mut TestAppContext) -> anyhow::Result<AnyWindowHandle> {
+    let showing = cx.update(obelus_app::show_queue_window);
+    cx.foreground_executor().block_test(showing)
 }
 
 fn wait_until(
@@ -364,7 +369,7 @@ fn closing_the_window_keeps_the_app_and_its_queue_running(cx: &mut TestAppContex
 
     assert!(cx.windows().is_empty());
     assert!(!quit_requested.get());
-    let reopened = cx.update(obelus_app::show_queue_window).unwrap();
+    let reopened = show_queue_window(cx).unwrap();
     wait_until(
         cx,
         reopened,
@@ -380,15 +385,85 @@ fn showing_the_queue_window_while_it_is_open_reuses_it(cx: &mut TestAppContext) 
     let daemon = TestDaemon::start();
     let window = start_app(daemon.home(), cx);
 
-    let shown_again = cx.update(obelus_app::show_queue_window).unwrap();
+    let shown_again = show_queue_window(cx).unwrap();
 
     assert_eq!(shown_again, window);
     assert_eq!(cx.windows(), [window]);
 }
 
 #[gpui_kit::test]
+fn showing_the_queue_window_while_it_is_opening_waits_for_that_window(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    let (first, second) = cx.update(|cx| {
+        (
+            obelus_app::show_queue_window(cx),
+            obelus_app::show_queue_window(cx),
+        )
+    });
+    let first = cx.foreground_executor().block_test(first).unwrap();
+    let second = cx.foreground_executor().block_test(second).unwrap();
+
+    assert_eq!(first, second);
+    assert_eq!(cx.windows(), [first]);
+}
+
+#[gpui_kit::test]
+fn a_window_closed_before_it_finished_opening_is_opened_afresh_next_time(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    let showing = cx.update(obelus_app::show_queue_window);
+    while cx.windows().is_empty() {
+        assert!(cx.executor().tick(), "the window was never created");
+    }
+    let [half_open] = cx.windows()[..] else {
+        panic!("expected one window, got {:?}", cx.windows());
+    };
+    cx.update_window(half_open, |_, window, _| window.remove_window())
+        .unwrap();
+    let closed_while_opening = cx.foreground_executor().block_test(showing);
+    let shown_again = show_queue_window(cx).unwrap();
+
+    assert!(closed_while_opening.is_err());
+    assert_eq!(cx.windows(), [shown_again]);
+}
+
+#[gpui_kit::test]
+fn a_session_url_while_the_window_is_opening_opens_that_session_in_it(cx: &mut TestAppContext) {
+    let daemon = TestDaemon::start();
+    let window = start_app(daemon.home(), cx);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let filed = file(&daemon, "/repos/alpha", "Filed while closed");
+    let url = SessionUrl::of(filed).to_string();
+
+    let (showing, opening_url) = cx.update(|cx| {
+        (
+            obelus_app::show_queue_window(cx),
+            obelus_app::open_session_url(&url, cx).unwrap(),
+        )
+    });
+    let shown = cx.foreground_executor().block_test(showing).unwrap();
+    cx.foreground_executor().block_test(opening_url).unwrap();
+
+    assert_eq!(cx.windows(), [shown]);
+    wait_until(cx, shown, "the url's session is open", |window, _| {
+        open_session_title(window).as_deref() == Some("Filed while closed")
+    });
+}
+
+#[gpui_kit::test]
 fn showing_the_queue_window_before_the_app_starts_is_an_error(cx: &mut TestAppContext) {
-    let shown = cx.update(obelus_app::show_queue_window);
+    let shown = show_queue_window(cx);
 
     assert!(shown.is_err());
     assert!(cx.windows().is_empty());

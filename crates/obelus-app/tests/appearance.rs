@@ -20,7 +20,7 @@ fn start_app(home: Home, configured: Option<&str>, cx: &mut TestAppContext) -> A
         user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
     };
-    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+    obelus_app::test_support::start_and_wait_for_window(&config, cx)
 }
 
 fn theme_mode(cx: &mut TestAppContext) -> ThemeMode {
