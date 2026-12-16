@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use super::{
     DiffAnnotation, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    assembled_text::ShapedPieces,
     presentation::{DiffSyntaxHighlighter, FilePresentation},
     selection::SelectionGeometry,
 };
@@ -159,6 +160,7 @@ pub struct DiffState {
     focus: FocusHandle,
     selection: TextSelectionHandle,
     geometry: Rc<RefCell<SelectionGeometry>>,
+    pieces: Rc<RefCell<ShapedPieces>>,
     selected_lines: Option<DiffLineRange>,
     selection_anchor: Option<DiffLinePosition>,
     selection_cursor: Option<DiffLinePosition>,
@@ -293,6 +295,7 @@ impl DiffState {
             focus,
             selection,
             geometry,
+            pieces: Rc::default(),
             selected_lines: None,
             selection_anchor: None,
             selection_cursor: None,
@@ -391,6 +394,9 @@ impl DiffState {
     }
     pub(crate) fn geometry(&self) -> &Rc<RefCell<SelectionGeometry>> {
         &self.geometry
+    }
+    pub(crate) fn pieces(&self) -> &Rc<RefCell<ShapedPieces>> {
+        &self.pieces
     }
     pub(crate) fn presentations(&self) -> &[Option<Arc<FilePresentation>>] {
         &self.presentations

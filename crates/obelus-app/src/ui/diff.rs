@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use obelus_diff::{
     Diff, DiffAnnotation, DiffFile, DiffGutterMarker, DiffHoverHighlight, DiffLinePosition,
-    DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState, RowDrawing,
 };
 
 use obelus_protocol::{Decision, SessionSummary};
@@ -367,6 +367,21 @@ pub fn mode_toggle(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoEleme
         .small()
         .child(mode_button("unified-diff", "Unified", DiffMode::Unified))
         .child(mode_button("split-diff", "Split", DiffMode::Split))
+}
+
+pub fn row_drawing_toggle(cx: &App) -> impl IntoElement + use<> {
+    let shown = RowDrawing::current(cx);
+    let drawing_button = |id: &'static str, label: &'static str, drawing: RowDrawing| {
+        Button::new(id)
+            .label(label)
+            .selected(shown == drawing)
+            .on_click(move |_: &ClickEvent, _, cx| drawing.apply(cx))
+    };
+    ButtonGroup::new("row-drawing")
+        .outline()
+        .small()
+        .child(drawing_button("old-rows", "Old rows", RowDrawing::Elements))
+        .child(drawing_button("new-rows", "New rows", RowDrawing::Painted))
 }
 
 fn annotated_diff(

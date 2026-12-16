@@ -4,14 +4,17 @@
     reason = "kept as copied from gpui-kit"
 )]
 
+mod assembled_text;
 mod decoration;
 mod document;
 mod language_name;
+mod painted_row;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
 mod presentation;
 mod reference_view;
+mod row_drawing;
 mod selection;
 mod state;
 mod syntax_names;
@@ -19,6 +22,7 @@ mod syntax_names;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
 pub use parser::DiffParseError;
+pub use row_drawing::RowDrawing;
 pub use state::{DiffEvent, DiffState};
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
@@ -41,6 +45,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, TextRun, Window, div, list, point,
     prelude::FluentBuilder as _, px,
 };
+use painted_row::{Gutters, LineCell, PaintedLineInput, PaintedRow, RowCell};
 use presentation::FilePresentation;
 use selection::{CodeText, SelectionLayer};
 use state::{DisplayRow, EXPANSION_LINES, FoldExpansion, LayoutKey, SelectedLines};
@@ -363,8 +368,14 @@ fn render_diff(
         selection: state.selection().clone(),
         selected: state.selected_span(),
         geometry: state.geometry().clone(),
+        pieces: state.pieces().clone(),
+        drawing: RowDrawing::current(cx),
         state: cx.entity(),
     });
+    let painted_input = PaintedLineInput {
+        state: cx.entity(),
+        on_line_hover: code.on_line_hover.clone(),
+    };
     let rows = state.rows().clone();
     let scrollbar = state.list().clone();
     let horizontal = state.horizontal_scroll().clone();
@@ -423,6 +434,9 @@ fn render_diff(
                         &scrollbar,
                         list(scrollbar.clone(), move |ix, window, cx| {
                             let row = &rows[ix];
+                            if let Some(painted) = painted_row(row, &code, window, cx) {
+                                return painted;
+                            }
                             div()
                                 .id(("diff-file", row.file()))
                                 .w_full()
@@ -442,6 +456,7 @@ fn render_diff(
             horizontal.clone(),
             state.selection().clone(),
             state.geometry().clone(),
+            painted_input,
         ))
         .when(has_rows, |this| {
             this.child(
@@ -623,6 +638,8 @@ struct CodePresentation {
     selection: gpui_kit::base::TextSelectionHandle,
     selected: Option<SelectedLines>,
     geometry: Rc<std::cell::RefCell<selection::SelectionGeometry>>,
+    pieces: Rc<std::cell::RefCell<assembled_text::ShapedPieces>>,
+    drawing: RowDrawing,
     state: Entity<DiffState>,
 }
 
@@ -634,6 +651,11 @@ impl CodePresentation {
             side,
             document.line_number(side, ix),
         )
+    }
+
+    fn marker_at(&self, file: usize, side: DiffSide, ix: usize) -> Option<&DiffGutterMarker> {
+        self.gutter_marker_content.as_ref()?;
+        self.gutter_markers.at(&self.position(file, side, ix))
     }
 
     fn is_selected(&self, file: usize, side: DiffSide, ix: usize) -> bool {
@@ -713,6 +735,86 @@ fn measure_code_width(
         })
         .fold(px(0.), Pixels::max);
     code_width(width, gutter_width, lane_width, window.rem_size(), mode)
+}
+
+fn painted_row(
+    row: &DisplayRow,
+    code: &Rc<CodePresentation>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if code.drawing != RowDrawing::Painted {
+        return None;
+    }
+    let DisplayRow::Code {
+        file,
+        original,
+        modified,
+        changed,
+    } = *row
+    else {
+        return None;
+    };
+    let single_column = code.files[file].is_single_column();
+    let lines: &[(DiffSide, Option<usize>, Option<usize>)] = &[
+        (DiffSide::Original, original, modified),
+        (DiffSide::Modified, modified, original),
+    ];
+    for (side, ix, other_ix) in lines {
+        let Some(ix) = *ix else { continue };
+        let other_ix = if code.mode == DiffMode::Split && !single_column {
+            *other_ix
+        } else {
+            code.files[file].lines(*side)[ix].counterpart()
+        };
+        if code.marker_at(file, *side, ix).is_some()
+            || !line_extras(file, *side, ix, other_ix, changed, code, window, cx).is_empty()
+        {
+            return None;
+        }
+    }
+    let line = |side, ix, gutters| {
+        RowCell::Line(LineCell {
+            side,
+            ix,
+            changed,
+            gutters,
+        })
+    };
+    let row = if code.mode == DiffMode::Split && !single_column {
+        let cells = [
+            (DiffSide::Original, original),
+            (DiffSide::Modified, modified),
+        ]
+        .map(|(side, ix)| {
+            ix.map_or(RowCell::Empty, |ix| {
+                line(side, ix, [Some((side, Some(ix))), None])
+            })
+        });
+        PaintedRow::new(code.clone(), file, &cells)
+    } else {
+        let (side, ix) = modified
+            .map(|ix| (DiffSide::Modified, ix))
+            .or(original.map(|ix| (DiffSide::Original, ix)))?;
+        let gutters = unified_gutters(original, modified, single_column);
+        PaintedRow::new(code.clone(), file, &[line(side, ix, gutters)])
+    };
+    Some(row.into_any_element())
+}
+
+fn unified_gutters(
+    original: Option<usize>,
+    modified: Option<usize>,
+    single_column: bool,
+) -> Gutters {
+    if single_column {
+        [Some((DiffSide::Modified, modified)), None]
+    } else {
+        [
+            Some((DiffSide::Original, original)),
+            Some((DiffSide::Modified, modified)),
+        ]
+    }
 }
 
 fn render_row(
@@ -1260,14 +1362,7 @@ fn render_unified_cell(
             cx,
         ));
     }
-    let gutters = if single_column {
-        [Some((DiffSide::Modified, modified)), None]
-    } else {
-        [
-            Some((DiffSide::Original, original)),
-            Some((DiffSide::Modified, modified)),
-        ]
-    };
+    let gutters = unified_gutters(original, modified, single_column);
     v_flex()
         .w(if single_column {
             code.content_width
@@ -1356,6 +1451,71 @@ fn line_highlights(
     highlights
 }
 
+struct LineLook {
+    status: Hsla,
+    selected: bool,
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    text_side: DiffSide,
+    text_ix: usize,
+    description: String,
+}
+
+impl LineLook {
+    fn resolve(
+        file: usize,
+        side: DiffSide,
+        ix: usize,
+        changed: bool,
+        gutters: &Gutters,
+        code: &CodePresentation,
+        cx: &App,
+    ) -> Self {
+        let document = &code.files[file];
+        let line = &document.lines(side)[ix];
+        let status = if side == DiffSide::Original {
+            cx.theme().danger
+        } else {
+            cx.theme().success
+        };
+        let selected = code.is_selected(file, side, ix)
+            || (code.mode == DiffMode::Unified
+                && !changed
+                && gutters
+                    .iter()
+                    .flatten()
+                    .any(|(side, ix)| ix.is_some_and(|ix| code.is_selected(file, *side, ix))));
+        let (text_side, text_ix) = if code.mode == DiffMode::Unified
+            && !changed
+            && let Some((selected_file, selected_side, _)) =
+                selection::selected_source_range(&code.selection, cx)
+            && selected_file == file
+            && selected_side != side
+            && let Some(other_ix) = line.counterpart()
+        {
+            (selected_side, other_ix)
+        } else {
+            (side, ix)
+        };
+        Self {
+            status,
+            selected,
+            highlights: line_highlights(file, side, ix, changed, selected, status, code, cx),
+            text_side,
+            text_ix,
+            description: format!(
+                "{} line {}{}",
+                side_label(text_side),
+                document.line_number(text_side, text_ix),
+                match (changed, side) {
+                    (false, _) => "",
+                    (true, DiffSide::Original) => ", removed",
+                    (true, DiffSide::Modified) => ", added",
+                }
+            ),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn code_line(
     file: usize,
@@ -1363,37 +1523,22 @@ fn code_line(
     ix: usize,
     changed: bool,
     code: Rc<CodePresentation>,
-    gutters: [Option<(DiffSide, Option<usize>)>; 2],
+    gutters: Gutters,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    if code.drawing == RowDrawing::Painted {
+        return painted_line_with_marker(file, side, ix, changed, code, gutters, window, cx);
+    }
     let document = &code.files[file];
-    let line = &document.lines(side)[ix];
-    let status = if side == DiffSide::Original {
-        cx.theme().danger
-    } else {
-        cx.theme().success
-    };
-    let selected = code.is_selected(file, side, ix)
-        || (code.mode == DiffMode::Unified
-            && !changed
-            && gutters
-                .iter()
-                .flatten()
-                .any(|(side, ix)| ix.is_some_and(|ix| code.is_selected(file, *side, ix))));
-    let highlights = line_highlights(file, side, ix, changed, selected, status, &code, cx);
-    let (text_side, text_ix) = if code.mode == DiffMode::Unified
-        && !changed
-        && let Some((selected_file, selected_side, _)) =
-            selection::selected_source_range(&code.selection, cx)
-        && selected_file == file
-        && selected_side != side
-        && let Some(other_ix) = line.counterpart()
-    {
-        (selected_side, other_ix)
-    } else {
-        (side, ix)
-    };
+    let LineLook {
+        status,
+        selected,
+        highlights,
+        text_side,
+        text_ix,
+        description,
+    } = LineLook::resolve(file, side, ix, changed, &gutters, &code, cx);
     let position = code.position(file, text_side, text_ix);
     let source_line = &document.lines(text_side)[text_ix];
     let split_offset = code
@@ -1450,16 +1595,7 @@ fn code_line(
         .when_some(split_offset, |this, offset| this.relative().left(-offset))
         .role(gpui_kit::accesskit::Role::Label)
         .aria_value(source_line.text().clone())
-        .aria_description(format!(
-            "{} line {}{}",
-            side_label(text_side),
-            position.line(),
-            match (changed, side) {
-                (false, _) => "",
-                (true, DiffSide::Original) => ", removed",
-                (true, DiffSide::Modified) => ", added",
-            }
-        ))
+        .aria_description(description)
         .child(text);
     h_flex()
         .id("line-row")
@@ -1505,6 +1641,52 @@ fn code_line(
                 this.child(source)
             }
         })
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn painted_line_with_marker(
+    file: usize,
+    side: DiffSide,
+    ix: usize,
+    changed: bool,
+    code: Rc<CodePresentation>,
+    gutters: Gutters,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let gutters_width = code.gutter_width * gutters.iter().flatten().count() as f32;
+    let marker = gutters
+        .iter()
+        .flatten()
+        .find_map(|(side, ix)| code.marker_at(file, *side, (*ix)?))
+        .zip(code.gutter_marker_content.as_ref())
+        .map(|(marker, render)| render(marker, window, cx));
+    let row_height = code.row_height;
+    let cell = RowCell::Line(LineCell {
+        side,
+        ix,
+        changed,
+        gutters,
+    });
+    div()
+        .id("line-row")
+        .group("diff-line")
+        .relative()
+        .w_full()
+        .h(row_height)
+        .child(PaintedRow::new(code, file, &[cell]))
+        .children(marker.map(|marker| {
+            div()
+                .absolute()
+                .top_0()
+                .left(window.rem_size() / 2. + gutters_width)
+                .size(row_height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(marker)
+        }))
         .into_any_element()
 }
 
@@ -1639,6 +1821,8 @@ mod header_tests;
 mod newline_tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod row_drawing_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]

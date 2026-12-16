@@ -68,6 +68,7 @@ pub fn session_header(
                         .flex_shrink_0()
                         .items_center()
                         .gap_3()
+                        .children(diff_mode.map(|_| diff::row_drawing_toggle(cx)))
                         .children(diff_mode.map(|shown| diff::mode_toggle(shown, cx)))
                         .children(actions),
                 ),
