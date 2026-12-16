@@ -133,7 +133,7 @@ fn start_app_for_user(
         user_home,
         reconnect_interval: RECONNECT_INTERVAL,
     };
-    cx.update(|cx| obelus_app::start(&config, cx)).unwrap()
+    obelus_app::test_support::start_and_wait_for_window(&config, cx)
 }
 
 fn wait_until(

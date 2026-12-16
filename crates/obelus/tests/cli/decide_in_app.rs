@@ -145,7 +145,7 @@ fn each_button_releases_a_running_wait_with_its_decision_and_the_overall_comment
         user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
     };
-    let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
+    let window = obelus_app::test_support::start_and_wait_for_window(&config, cx);
     let mut reviewer = Reviewer { cx, window };
 
     for ((id, mut waiting), (verdict, decision, comment)) in filed.into_iter().zip(decisions) {

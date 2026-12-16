@@ -45,9 +45,13 @@ impl Harness {
             user_home: Some(USER_HOME.into()),
             reconnect_interval: RECONNECT_INTERVAL,
         };
-        let window = cx
+        let opening = cx
             .update(|cx| obelus_app::start(&config, cx))
             .context("failed to start the app")?;
+        let window = cx
+            .foreground_executor()
+            .block_test(opening)
+            .context("failed to open the queue window")?;
         Ok(Self { cx, window, daemon })
     }
 

@@ -75,7 +75,7 @@ fn start_annotating_with_images(
         user_home: None,
         reconnect_interval: RECONNECT_INTERVAL,
     };
-    let window = cx.update(|cx| obelus_app::start(&config, cx)).unwrap();
+    let window = obelus_app::test_support::start_and_wait_for_window(&config, cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window)
             .iter()

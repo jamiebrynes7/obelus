@@ -13,8 +13,8 @@ block2 = { version = "0.6.2", default-features = false, features = ["std"] }
 clap = { version = "4.6.10", features = ["derive"] }
 futures = "0.3.34"
 getrandom = "0.4.3"
-gpui-kit = { version = "0.12.0", default-features = false, features = ["assets", "component", "gpui-pre", "syntect"] }
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.15", features = ["runtime_shaders"] }
+gpui-kit = { version = "0.13.0", default-features = false, features = ["assets", "component", "gpui-pre", "syntect"] }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["runtime_shaders"] }
 imagesize = { version = "0.15.0", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jiff = { version = "1.0.3", features = ["serde"] }
 markdown = "1.0.0"
