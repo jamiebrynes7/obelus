@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::list::ListItem;
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    AnyElement, App, Context, IntoElement, ParentElement, Pixels, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*, px,
 };
 
@@ -35,6 +35,16 @@ struct ContentsEntry {
     level: u8,
     title: Arc<str>,
     commented: bool,
+}
+
+impl ContentsEntry {
+    fn accessible_name(&self) -> SharedString {
+        if self.commented {
+            format!("{}, commented", self.title).into()
+        } else {
+            self.title.clone().into()
+        }
+    }
 }
 
 fn contents_of(doc: &MarkdownDoc, is_commented: impl Fn(usize) -> bool) -> Vec<ContentsEntry> {
@@ -77,6 +87,9 @@ pub fn table_of_contents(
     } else {
         div()
             .id("contents-entries")
+            .role(Role::List)
+            .test_support()
+            .aria_label(TABLE_OF_CONTENTS.title)
             .flex_1()
             .min_h_0()
             .py_1()
@@ -106,9 +119,10 @@ fn no_headings(cx: &App) -> AnyElement {
 fn contents_entry(entry: ContentsEntry, shown: &ShownDoc, cx: &App) -> AnyElement {
     let rows = shown.rows();
     let block = entry.block;
-    let title = SharedString::from(entry.title.to_string());
+    let title = SharedString::from(entry.title.clone());
     ListItem::new(("contents-entry", block))
-        .accessibility_label(title.clone())
+        .role(Role::ListItem)
+        .accessibility_label(entry.accessible_name())
         .pl(px(12.) + INDENT_PER_LEVEL * f32::from(entry.level))
         .pr_2()
         .py_0p5()
@@ -135,7 +149,6 @@ fn commented_section_mark(cx: &App) -> AnyElement {
     div()
         .id("commented-section")
         .test_support()
-        .aria_label("Commented")
         .flex_shrink_0()
         .size_2()
         .rounded_full()
@@ -183,6 +196,19 @@ mod tests {
                 (4, 1, "Risks", true),
             ]
         );
+    }
+
+    #[test]
+    fn an_entry_is_named_by_its_title_and_says_when_its_section_is_commented() {
+        let entry = |commented| ContentsEntry {
+            block: 0,
+            level: 0,
+            title: "Plan".into(),
+            commented,
+        };
+
+        assert_eq!(entry(false).accessible_name().as_ref(), "Plan");
+        assert_eq!(entry(true).accessible_name().as_ref(), "Plan, commented");
     }
 
     #[test]

@@ -1,10 +1,11 @@
 ---
 # obelus-l71v
 title: Check VoiceOver reads a table of contents entry and its Commented mark
-status: todo
+status: completed
 type: task
+priority: normal
 created_at: 2026-12-08T22:01:14Z
-updated_at: 2026-12-08T22:01:14Z
+updated_at: 2026-12-16T14:30:28Z
 parent: obelus-255b
 ---
 
@@ -19,4 +20,8 @@ The table of contents (crates/obelus-app/src/ui/table_of_contents.rs) has the sa
 Check what the accessibility tree actually holds for a contents entry (`find_all_by_role` in a test). If the entry or its mark is not exposed, give the entry a role and fold "commented" into its label, as obelus-r3lb did for file tree rows ("connect.rs, renamed from …").
 
 ## Acceptance
-- [ ] A table of contents entry is exposed to VoiceOver with its title, and says when its section is commented
+- [x] A table of contents entry is exposed to VoiceOver with its title, and says when its section is commented
+
+## Summary of Changes
+
+Confirmed via the accessibility tree that neither the entry (gpui-component ListItem sets no role) nor its unroled "Commented" mark reached VoiceOver. The entries container is now a Role::List labelled "Contents" and each entry a Role::ListItem labelled with its title, plus ", commented" when its section carries an annotation (e.g. "Scope, commented"). The mark's dead aria_label is gone. The integration tests read the entries by role from the accessibility tree (they fail without the role), and the spec records the announcement. Follow-up: obelus-btcq.
