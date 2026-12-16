@@ -5,9 +5,9 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-04T21:49:45Z
-updated_at: 2026-12-11T16:58:07Z
+updated_at: 2026-12-16T22:35:48Z
 blocked_by:
-    - obelus-n4nb
+    - obelus-1425
 ---
 
 Spawned by obelus-ph8c.
@@ -19,3 +19,11 @@ Spawned by obelus-ph8c.
 Offer longbridge/gpui-kit a small `DiffFile` accessor that gives each patch row both positions (same shape as #4139). Once it's on the gpui-kit integration branch (obelus-n4nb, docs/gpui-kit-fork.md), use it in `LineAnchor::of` (crates/obelus-app/src/ui/annotation.rs) so both cases work, and decide whether `old` should then include context lines.
 
 - [ ] obelus uses it
+
+## Now done in obelus-diff
+
+obelus is taking its own copy of the Diff component (docs/specs/2026-12-16-own-the-diff.md), so this change is made there, not upstream. This replaces any step here about waiting for, bumping or raising it in gpui-kit.
+
+Notes moved from obelus-n4nb:
+
+`DiffFile::source_lines()` reports a context line once, at its modified position, the same way as an added line. Offer a small `DiffFile` accessor that gives each patch row both positions (same shape as gpui-kit #4139).

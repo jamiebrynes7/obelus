@@ -3,8 +3,11 @@
 title: Hand the diff a prebuilt span-highlight index
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-15T16:12:20Z
-updated_at: 2026-12-15T16:12:20Z
+updated_at: 2026-12-16T22:35:49Z
+blocked_by:
+    - obelus-1425
 ---
 
 Spawned by obelus-e4w9.
@@ -14,3 +17,9 @@ ReviewDiff now caches its find highlights with the matches, but gpui-kit 0.12's 
 Needs gpui-kit to accept a prebuilt or shared (Rc) highlight index, so obelus can build it once per find/step/theme change.
 
 - [ ] A diff render does not re-index the find highlights
+
+## Now done in obelus-diff
+
+obelus is taking its own copy of the Diff component (docs/specs/2026-12-16-own-the-diff.md), so this change is made there, not upstream. This replaces any step here about waiting for, bumping or raising it in gpui-kit.
+
+`obelus-diff` can accept a prebuilt highlight index, so this no longer waits on gpui-kit.
