@@ -382,3 +382,46 @@ fn collapsing_the_scrolled_file_shows_its_header(cx: &mut TestAppContext) {
     });
     assert_eq!(top, header, "the collapsed file's header tops the viewport");
 }
+
+#[gpui_kit::test]
+fn a_click_on_the_pinned_header_does_not_reach_the_line_beneath(cx: &mut TestAppContext) {
+    let (state, cx) = long_patch(cx);
+    let position = DiffLinePosition::new("long.txt", DiffSide::Modified, 150);
+    state.update(cx, |state, cx| state.scroll_to_line(position, cx));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let top = cx.update(|_, cx| state.read(cx).list().viewport_bounds().top());
+    cx.simulate_click(point(px(16.), top + px(4.)), Default::default());
+    for _ in 0..3 {
+        draw(cx);
+    }
+    assert_eq!(cx.update(|_, cx| state.read(cx).selected_lines()), None);
+}
+
+#[gpui_kit::test]
+fn the_wheel_over_the_pinned_header_still_scrolls_the_diff(cx: &mut TestAppContext) {
+    let (state, cx) = long_patch(cx);
+    let position = DiffLinePosition::new("long.txt", DiffSide::Modified, 150);
+    state.update(cx, |state, cx| state.scroll_to_line(position, cx));
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let (top, before) = cx.update(|_, cx| {
+        let list = state.read(cx).list();
+        (
+            list.viewport_bounds().top(),
+            list.logical_scroll_top().item_ix,
+        )
+    });
+    cx.simulate_event(ScrollEvent {
+        position: point(px(100.), top + px(4.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-200.))),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+    let after = cx.update(|_, cx| state.read(cx).list().logical_scroll_top().item_ix);
+    assert!(after > before, "scrolled from row {before} to {after}");
+}

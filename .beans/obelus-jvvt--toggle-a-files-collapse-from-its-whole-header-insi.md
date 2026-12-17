@@ -1,11 +1,11 @@
 ---
 # obelus-jvvt
 title: Toggle a file's collapse from its whole header inside obelus-diff
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-16T22:35:49Z
-updated_at: 2026-12-17T22:37:17Z
+updated_at: 2026-12-17T23:39:42Z
 blocked_by:
     - obelus-1425
 ---
@@ -23,9 +23,13 @@ Until the copy is gone, re-diff obelus's `file_header.rs` against gpui's `file_h
 Once it is on the integration branch, replace obelus's `file_header` with `render_header_suffix` for the reviewed tickbox.
 
 
-- [ ] A click on the header row toggles the file, and a click on a suffix control does not, with a test in `obelus-diff`
-- [ ] Drop crates/obelus-app/src/ui/file_header.rs
+- [x] A click on the header row toggles the file, and a click on a suffix control does not, with a test in `obelus-diff`
+- [x] Drop crates/obelus-app/src/ui/file_header.rs
 
 ## Note from obelus-zo6e
 
 `crates/obelus-app/src/ui/file_header.rs` keeps a private copy of `is_single_column` (obelus-diff's is `DiffFile::is_single_column` in `document.rs`) and of the file-status labels (`lib.rs`, file header). Removing the header copy here should take both duplicates with it; check nothing in obelus-app still needs them.
+
+## Summary of Changes
+
+obelus-diff's file header row toggles collapse on a click anywhere, through `DiffState::toggle_file_collapsed`, so a click now scrolls the header into view and emits the collapse events. The chevron toggles once and the suffix slot keeps its own clicks. obelus-app's copied header (`file_header.rs`), along with its duplicate `is_single_column` and status labels, is gone; the Reviewed tickbox goes through `render_header_suffix`. `render_header`/`HeaderSlots` are removed. The header looks the same (renders byte-identical): obelus-diff now colours its counts through the new `change_color` and writes them with `append_line_counts`, both shared with obelus-app. The code review found that a press on the pinned header reached the line beneath it; the pinned header now blocks mouse presses but still scrolls. Code review approved (ob-h679ow). Follow-ups: obelus-zhdv, obelus-mnjp.

@@ -183,7 +183,7 @@ fn clicking_a_file_header_collapses_the_file_and_clicking_again_expands_it(
 }
 
 #[gpui_kit::test]
-fn a_file_headers_click_target_spans_the_header_bar_beside_the_chevron(cx: &mut TestAppContext) {
+fn a_file_headers_click_target_spans_the_whole_header_bar(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let window = open(cx, &daemon, "Two files", TWO_FILES);
     wait_until(cx, window, "both files are rendered", |window, _| {
@@ -197,7 +197,11 @@ fn a_file_headers_click_target_spans_the_header_bar_beside_the_chevron(cx: &mut 
             let bar = file.find("file-header").bounds();
             let chevron = file.find("collapse-file").bounds();
             assert_eq!(target.right(), bar.right(), "the target reaches the bar's right edge");
-            assert_eq!(target.left(), chevron.right(), "the target starts at the chevron");
+            assert_eq!(target.left(), bar.left(), "the target starts at the bar's left edge");
+            assert!(
+                target.left() < chevron.left() && chevron.right() < target.right(),
+                "the target {target:?} takes in the chevron {chevron:?}"
+            );
             assert!(
                 target.top() < chevron.top() && chevron.bottom() < target.bottom(),
                 "the target {target:?} spans the bar's padding above and below the chevron {chevron:?}"
