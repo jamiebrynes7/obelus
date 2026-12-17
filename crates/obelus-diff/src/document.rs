@@ -3,8 +3,6 @@ use std::{ops::Range, sync::Arc};
 use gpui_kit::SharedString;
 
 use super::parser::DiffParseError;
-use smallvec::{SmallVec, smallvec};
-use unicode_segmentation::UnicodeSegmentation as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiffSide {
@@ -101,17 +99,10 @@ pub(crate) struct SourceLine {
     line_number: usize,
     text: SharedString,
     display: SharedString,
-    chunks: SmallVec<[DisplayChunk; 1]>,
     counterpart: Option<usize>,
     display_tabs: Vec<DisplayTab>,
     source: Range<usize>,
     content_end: usize,
-}
-
-#[derive(Debug)]
-struct DisplayChunk {
-    range: Range<usize>,
-    text: SharedString,
 }
 
 #[derive(Debug)]
@@ -131,9 +122,6 @@ impl SourceLine {
     pub(crate) fn display(&self) -> &SharedString {
         &self.display
     }
-    pub(crate) fn chunk_ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
-        self.chunks.iter().map(|chunk| chunk.range.clone())
-    }
     pub(crate) fn counterpart(&self) -> Option<usize> {
         self.counterpart
     }
@@ -142,23 +130,6 @@ impl SourceLine {
     }
     pub(crate) fn content_end(&self) -> usize {
         self.content_end
-    }
-
-    pub(crate) fn chunk_text(&self, range: &Range<usize>) -> SharedString {
-        if range.start == 0 && range.end == self.display.len() {
-            return self.display.clone();
-        }
-        let ix = self
-            .chunks
-            .partition_point(|chunk| chunk.range.start < range.start);
-        if let Some(chunk) = self.chunks.get(ix)
-            && chunk.range == *range
-        {
-            return chunk.text.clone();
-        }
-        self.display
-            .get(range.clone())
-            .map_or_else(SharedString::default, SharedString::from)
     }
 
     pub(crate) fn source_offset(&self, display_offset: usize) -> usize {
@@ -583,22 +554,10 @@ fn source_line(source: &str, range: Range<usize>, line_number: usize) -> SourceL
     } else {
         (text.clone(), Vec::new())
     };
-    let chunks = display_chunks(&display)
-        .into_iter()
-        .map(|range| {
-            let text = if range.start == 0 && range.end == display.len() {
-                display.clone()
-            } else {
-                SharedString::from(display[range.clone()].to_owned())
-            };
-            DisplayChunk { range, text }
-        })
-        .collect();
     SourceLine {
         line_number,
         text,
         display,
-        chunks,
         counterpart: None,
         display_tabs,
         content_end: range.start + content.len(),
@@ -617,36 +576,6 @@ pub(crate) fn source_lines(text: &str) -> Vec<SourceLine> {
             source_line(text, range, index + 1)
         })
         .collect()
-}
-
-pub(crate) fn display_chunks(text: &str) -> SmallVec<[Range<usize>; 1]> {
-    const MAX_BYTES: usize = 512;
-    if text.len() <= MAX_BYTES {
-        return smallvec![0..text.len()];
-    }
-    let mut chunks = SmallVec::new();
-    let mut start = 0;
-    let mut end = 0;
-    for (ix, grapheme) in text.grapheme_indices(true) {
-        if ix + grapheme.len() - start > MAX_BYTES && start < ix {
-            chunks.push(start..ix);
-            start = ix;
-        }
-        if grapheme.len() > MAX_BYTES {
-            for (relative, character) in grapheme.char_indices() {
-                let offset = ix + relative;
-                if offset + character.len_utf8() - start > MAX_BYTES {
-                    chunks.push(start..offset);
-                    start = offset;
-                }
-            }
-        }
-        end = ix + grapheme.len();
-    }
-    if start < end {
-        chunks.push(start..end);
-    }
-    chunks
 }
 
 #[cfg(test)]
@@ -899,59 +828,5 @@ mod tests {
         assert_eq!(long_line[0].text.as_ptr(), long_line[0].display.as_ptr());
         let long_tab_line = source_lines(&format!("{}\t", "a".repeat(100_000)));
         assert_eq!(long_tab_line[0].display_tabs.len(), 1);
-    }
-
-    #[test]
-    fn display_chunks_retain_complete_utf8_source() {
-        let ordinary = "an ordinary line uses the existing shared display string";
-        let long_grapheme = format!("a{}", "\u{301}".repeat(600));
-        for text in [
-            String::new(),
-            ordinary.to_owned(),
-            "é👩‍💻中".repeat(200),
-            long_grapheme,
-        ] {
-            let chunks = display_chunks(&text);
-            let mut previous_end = 0;
-            for range in &chunks {
-                assert_eq!(range.start, previous_end);
-                assert!(range.len() <= 512);
-                assert!(text.is_char_boundary(range.start) && text.is_char_boundary(range.end));
-                previous_end = range.end;
-            }
-            assert_eq!(previous_end, text.len());
-            assert_eq!(
-                chunks
-                    .iter()
-                    .map(|range| &text[range.clone()])
-                    .collect::<String>(),
-                text
-            );
-            if text.is_empty() {
-                continue;
-            }
-            let lines = source_lines(&text);
-            let line = &lines[0];
-            assert_eq!(line.chunks.len(), chunks.len());
-            assert_eq!(line.chunk_text(&(0..line.display.len())), line.display);
-            for chunk in &line.chunks {
-                let retained = line.chunk_text(&chunk.range);
-                assert_eq!(retained.as_str(), &text[chunk.range.clone()]);
-                if retained.len() > 23 {
-                    assert_eq!(retained.as_ptr(), chunk.text.as_ptr());
-                }
-            }
-        }
-        let normal_graphemes = "é👩‍💻中".repeat(200);
-        let boundaries = normal_graphemes
-            .grapheme_indices(true)
-            .map(|(ix, _)| ix)
-            .chain([normal_graphemes.len()])
-            .collect::<Vec<_>>();
-        for range in display_chunks(&normal_graphemes) {
-            assert!(boundaries.contains(&range.start) && boundaries.contains(&range.end));
-        }
-        let line = &source_lines(ordinary)[0];
-        assert_eq!(line.display.as_ptr(), line.chunks[0].text.as_ptr());
     }
 }

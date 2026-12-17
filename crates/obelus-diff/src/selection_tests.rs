@@ -2,8 +2,9 @@ use gpui_kit::{Bounds, HighlightStyle, point, px, rgb, size};
 
 use super::{
     DiffSide,
+    code_layer::line_distance,
     document::fixture,
-    selection::{clip_highlight, line_distance, merge_highlights, word_range},
+    selection::{merge_highlights, word_range},
 };
 
 #[test]
@@ -158,16 +159,7 @@ fn highlight_sweep_restores_lower_precedence_after_edges_and_clamps_invalid_rang
 }
 
 #[test]
-fn highlight_chunks_clip_and_rebase_without_duplicating_adjacent_boundaries() {
-    assert_eq!(clip_highlight(4..12, &(8..16)), Some(0..4));
-    assert_eq!(clip_highlight(12..20, &(8..16)), Some(4..8));
-    assert_eq!(clip_highlight(8..16, &(8..16)), Some(0..8));
-    assert_eq!(clip_highlight(4..8, &(8..16)), None);
-    assert_eq!(clip_highlight(16..20, &(8..16)), None);
-}
-
-#[test]
-fn native_word_selection_crosses_render_chunks_and_respects_unicode_and_flank_bounds() {
+fn native_word_selection_respects_unicode_and_flank_bounds() {
     let token = "a".repeat(1024);
     assert_eq!(word_range(&token, 512), Some(384..641));
     assert_eq!(word_range("  foo_bar  !", 4), Some(2..9));

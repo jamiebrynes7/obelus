@@ -18,8 +18,8 @@ use gpui_kit::{
 use super::{
     DiffAnnotation, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     assembled_text::ShapedPieces,
+    code_layer::CodeGeometry,
     presentation::{DiffSyntaxHighlighter, FilePresentation},
-    selection::SelectionGeometry,
 };
 
 pub(crate) const EXPANSION_LINES: usize = 20;
@@ -159,7 +159,7 @@ pub struct DiffState {
     horizontal_scroll: ScrollHandle,
     focus: FocusHandle,
     selection: TextSelectionHandle,
-    geometry: Rc<RefCell<SelectionGeometry>>,
+    geometry: Rc<RefCell<CodeGeometry>>,
     pieces: Rc<RefCell<ShapedPieces>>,
     selected_lines: Option<DiffLineRange>,
     selection_anchor: Option<DiffLinePosition>,
@@ -192,7 +192,7 @@ impl DiffState {
     pub fn new(files: impl IntoIterator<Item = DiffFile>, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         let selection = TextSelectionHandle::new("", cx);
-        let geometry = Rc::new(RefCell::new(SelectionGeometry::default()));
+        let geometry = Rc::new(RefCell::new(CodeGeometry::default()));
         let weak = cx.entity().downgrade();
         selection.resolve_content_key_with(
             {
@@ -392,7 +392,7 @@ impl DiffState {
     pub(crate) fn selection(&self) -> &TextSelectionHandle {
         &self.selection
     }
-    pub(crate) fn geometry(&self) -> &Rc<RefCell<SelectionGeometry>> {
+    pub(crate) fn geometry(&self) -> &Rc<RefCell<CodeGeometry>> {
         &self.geometry
     }
     pub(crate) fn pieces(&self) -> &Rc<RefCell<ShapedPieces>> {

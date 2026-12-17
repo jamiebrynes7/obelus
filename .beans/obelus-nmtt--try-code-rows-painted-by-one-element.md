@@ -1,11 +1,11 @@
 ---
 # obelus-nmtt
 title: Try code rows painted by one element
-status: in-progress
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-16T22:35:48Z
-updated_at: 2026-12-16T23:33:08Z
+updated_at: 2026-12-17T18:54:36Z
 parent: obelus-zkkb
 blocked_by:
     - obelus-1425
@@ -24,7 +24,7 @@ A prototype on a branch: a release build where the user can switch between the o
 - [x] Benchmark numbers for both are recorded here
 - [x] Recorded here, with evidence: whether such a row can give VoiceOver today's per-line label
 - [x] Recorded here, with evidence: whether the hover comment button, line-number drags, line clicks and text selection work from the row's own geometry
-- [ ] The user's decision to keep or drop it is recorded here
+- [x] The user's decision to keep or drop it is recorded here
 
 ## Constraints
 
@@ -60,3 +60,11 @@ The real-patch worst frame stayed at or below 1.05ms with new rows; old rows rea
 ## Where this stands
 
 2026-12-16: the user tried the demo, including with every CPU core busy, and found the new rows "definitely less affected by the background load". They have not yet said whether to keep them; that is the next step, then obelus-idkd.
+
+## Decision
+
+2026-12-17: the user decided to **keep** the new rows. obelus-idkd lands them.
+
+## Summary of Changes
+
+Added code rows painted by one element beside the old ones, a running switch, tests that run the same gestures on both, a benchmark of both and a demo script.

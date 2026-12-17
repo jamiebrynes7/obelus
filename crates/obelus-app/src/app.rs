@@ -9,12 +9,11 @@ use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Task, Window,
     WindowBounds, WindowId, WindowOptions, px, size,
 };
-use obelus_diff::RowDrawing;
 use obelus_protocol::SessionUrl;
 
 use crate::app_menu::{
-    self, CloseWindow, Hide, HideOthers, Minimize, Quit, ShowAll, SwitchCodeRows,
-    UseDarkAppearance, UseDefaultAppearance, UseLightAppearance, UseSystemAppearance,
+    self, CloseWindow, Hide, HideOthers, Minimize, Quit, ShowAll, UseDarkAppearance,
+    UseDefaultAppearance, UseLightAppearance, UseSystemAppearance,
 };
 use crate::appearance::{Appearance, SystemAppearance};
 use crate::config::Config;
@@ -105,7 +104,6 @@ fn handle_app_menu_actions(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Minimize, cx| update_active_window(cx, |window| window.minimize_window()));
     cx.on_action(|_: &CloseWindow, cx| update_active_window(cx, |window| window.remove_window()));
-    cx.on_action(|_: &SwitchCodeRows, cx| RowDrawing::toggle(cx));
     cx.on_action(|_: &UseDefaultAppearance, cx| settings::reset::<Appearance>(cx));
     cx.on_action(|_: &UseSystemAppearance, cx| settings::set::<Appearance>(Appearance::System, cx));
     cx.on_action(|_: &UseLightAppearance, cx| {
