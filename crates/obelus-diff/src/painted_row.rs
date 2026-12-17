@@ -17,14 +17,11 @@ use super::{
     side_label,
 };
 
-pub(crate) type Gutters = [Option<(DiffSide, Option<usize>)>; 2];
-
 #[derive(Clone, Copy)]
 pub(crate) struct LineCell {
     pub side: DiffSide,
     pub ix: usize,
     pub changed: bool,
-    pub gutters: Gutters,
 }
 
 pub(crate) enum RowCell {
@@ -56,14 +53,14 @@ impl LineId {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LineHover {
     pub line: Option<LineId>,
-    pub gutter: Option<DiffSide>,
+    pub in_gutter: bool,
     pub number: Option<LineId>,
 }
 
 struct GutterTarget {
-    side: DiffSide,
+    line: LineId,
     bounds: Bounds<Pixels>,
-    number: Option<(LineId, Bounds<Pixels>)>,
+    number: Bounds<Pixels>,
 }
 
 pub(crate) struct PaintedLine {
@@ -75,7 +72,7 @@ pub(crate) struct PaintedLine {
     pub line_height: Pixels,
     pub marker_lane: Option<Bounds<Pixels>>,
     visible_row: Bounds<Pixels>,
-    gutters: SmallVec<[GutterTarget; 2]>,
+    gutter: GutterTarget,
 }
 
 impl PaintedLine {
@@ -98,16 +95,11 @@ impl PaintedLine {
         if !self.visible_row.contains(&at) {
             return None;
         }
-        let gutter = self
-            .gutters
-            .iter()
-            .find(|gutter| gutter.bounds.contains(&at));
+        let gutter = &self.gutter;
         Some(LineHover {
             line: Some(self.id),
-            gutter: gutter.map(|gutter| gutter.side),
-            number: gutter
-                .and_then(|gutter| gutter.number)
-                .and_then(|(line, target)| target.contains(&at).then_some(line)),
+            in_gutter: gutter.bounds.contains(&at),
+            number: gutter.number.contains(&at).then_some(gutter.line),
         })
     }
 }
@@ -170,37 +162,28 @@ impl PaintedRow {
         let code = &self.code;
         let file = self.file;
         let document = &code.files[file];
-        let look = LineLook::resolve(
-            file,
-            cell.side,
-            cell.ix,
-            cell.changed,
-            &cell.gutters,
-            code,
-            cx,
-        );
-        let columns = code.columns(cell.gutters.iter().flatten().count(), window.rem_size());
+        let look = LineLook::resolve(file, cell.side, cell.ix, cell.changed, code, cx);
+        let columns = code.columns(window.rem_size());
         let text_top = window.pixel_snap(bounds.top() + (bounds.size.height - line_height) / 2.);
 
-        let gutters: SmallVec<[PlacedGutter; 2]> = cell
-            .gutters
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(column, (side, ix))| {
-                let bounds = Bounds::new(
-                    point(bounds.left() + columns.gutter_left(column), bounds.top()),
-                    size(columns.gutter_width, bounds.size.height),
-                );
-                PlacedGutter {
-                    side,
-                    bounds,
-                    number: ix.map(|ix| {
-                        self.place_number(LineId { file, side, ix }, bounds, text_top, window, cx)
-                    }),
-                }
-            })
-            .collect();
+        let gutter_bounds = Bounds::new(
+            point(bounds.left() + columns.gutter_left(), bounds.top()),
+            size(columns.gutter_width, bounds.size.height),
+        );
+        let gutter = PlacedGutter {
+            bounds: gutter_bounds,
+            number: self.place_number(
+                LineId {
+                    file,
+                    side: cell.side,
+                    ix: cell.ix,
+                },
+                gutter_bounds,
+                text_top,
+                window,
+                cx,
+            ),
+        };
         let marker_lane = code.gutter_marker_content.is_some().then(|| {
             Bounds::new(
                 point(bounds.left() + columns.lane_left(), bounds.top()),
@@ -248,17 +231,11 @@ impl PaintedRow {
             line_height,
             marker_lane,
             visible_row: bounds.intersect(&mask),
-            gutters: gutters
-                .iter()
-                .map(|gutter| GutterTarget {
-                    side: gutter.side,
-                    bounds: gutter.bounds.intersect(&mask),
-                    number: gutter
-                        .number
-                        .as_ref()
-                        .map(|number| (number.line, number.target.intersect(&mask))),
-                })
-                .collect(),
+            gutter: GutterTarget {
+                line: gutter.number.line,
+                bounds: gutter.bounds.intersect(&mask),
+                number: gutter.number.target.intersect(&mask),
+            },
         });
         PlacedLine {
             id,
@@ -269,7 +246,7 @@ impl PaintedRow {
             } else {
                 cell.changed.then(|| look.status.opacity(0.12))
             },
-            gutters,
+            gutter,
             marker_lane,
             text,
             text_bounds,
@@ -325,9 +302,8 @@ struct PlacedNumber {
 }
 
 struct PlacedGutter {
-    side: DiffSide,
     bounds: Bounds<Pixels>,
-    number: Option<PlacedNumber>,
+    number: PlacedNumber,
 }
 
 struct PlacedLine {
@@ -335,7 +311,7 @@ struct PlacedLine {
     column: DiffSide,
     bounds: Bounds<Pixels>,
     background: Option<Hsla>,
-    gutters: SmallVec<[PlacedGutter; 2]>,
+    gutter: PlacedGutter,
     marker_lane: Option<Bounds<Pixels>>,
     text: Rc<AssembledText>,
     text_bounds: Bounds<Pixels>,
@@ -346,12 +322,6 @@ struct PlacedLine {
 }
 
 impl PlacedLine {
-    fn numbers(&self) -> impl Iterator<Item = &PlacedNumber> {
-        self.gutters
-            .iter()
-            .filter_map(|gutter| gutter.number.as_ref())
-    }
-
     fn place_over(
         &self,
         row: (DiffSide, usize),
@@ -386,26 +356,25 @@ impl PlacedLine {
         use gpui_kit::StatefulInteractiveElement as _;
         use gpui_kit::base::TestSupportExt as _;
 
-        let numbers = self.numbers().map(|number| {
-            div()
-                .id(match number.line.side {
-                    DiffSide::Original => "old-gutter",
-                    DiffSide::Modified => "new-gutter",
-                })
-                .child(
-                    over(number.target, self.bounds.origin)
-                        .id(("line", number.line.ix))
-                        .test_support()
-                        .aria_label(number.label.clone()),
-                )
-                .into_any_element()
-        });
+        let number = &self.gutter.number;
+        let number = div()
+            .id(match number.line.side {
+                DiffSide::Original => "old-gutter",
+                DiffSide::Modified => "new-gutter",
+            })
+            .child(
+                over(number.target, self.bounds.origin)
+                    .id(("line", number.line.ix))
+                    .test_support()
+                    .aria_label(number.label.clone()),
+            )
+            .into_any_element();
         let source = over(self.text_bounds, self.bounds.origin)
             .id("source")
             .test_support()
             .aria_value(self.spoken.clone())
             .into_any_element();
-        numbers.chain([source]).collect()
+        vec![number, source]
     }
 
     fn paint(
@@ -419,14 +388,11 @@ impl PlacedLine {
         if let Some(background) = self.background {
             window.paint_quad(fill(self.bounds, background));
         }
-        let hovered_gutter = (hover.line == Some(self.id)
-            && highlight == DiffHoverHighlight::LineNumber)
-            .then_some(hover.gutter)
-            .flatten();
-        for gutter in &self.gutters {
-            if hovered_gutter == Some(gutter.side) {
-                window.paint_quad(fill(gutter.bounds, cx.theme().list_hover));
-            }
+        if hover.in_gutter
+            && hover.line == Some(self.id)
+            && highlight == DiffHoverHighlight::LineNumber
+        {
+            window.paint_quad(fill(self.gutter.bounds, cx.theme().list_hover));
         }
         let clip = gpui_kit::ContentMask {
             bounds: self.text_clip,
@@ -436,12 +402,11 @@ impl PlacedLine {
             self.text.paint_backgrounds(origin, line_height, window)
         });
         window.paint_layer(|window| {
-            for number in self.numbers() {
-                let recolor = (hover.number == Some(number.line)).then_some(cx.theme().foreground);
-                number
-                    .digits
-                    .paint_glyphs(number.origin, line_height, recolor, window);
-            }
+            let number = &self.gutter.number;
+            let recolor = (hover.number == Some(number.line)).then_some(cx.theme().foreground);
+            number
+                .digits
+                .paint_glyphs(number.origin, line_height, recolor, window);
             window.with_content_mask(Some(clip), |window| {
                 self.text.paint_glyphs(origin, line_height, None, window)
             });
@@ -640,13 +605,12 @@ impl Element for PaintedRow {
         let mut marker_nodes = builder.parent_node().children().to_vec().into_iter();
         let mut reading_order = Vec::new();
         for line in &placed.lines {
-            for number in line.numbers() {
-                let id = builder.synthetic_node_id(("number", number.line.side as u8));
-                let node = number_node(&number.label, number.target, placed.scale);
-                if builder.push_child(id, node) {
-                    reading_order.push(id);
-                    placed.number_nodes.push((id, number.line));
-                }
+            let number = &line.gutter.number;
+            let id = builder.synthetic_node_id(("number", number.line.side as u8));
+            let node = number_node(&number.label, number.target, placed.scale);
+            if builder.push_child(id, node) {
+                reading_order.push(id);
+                placed.number_nodes.push((id, number.line));
             }
             if line.has_marker {
                 reading_order.extend(marker_nodes.next());

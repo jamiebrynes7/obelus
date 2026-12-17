@@ -417,6 +417,11 @@ impl AssembledText {
         self.width
     }
 
+    #[cfg(test)]
+    pub(crate) fn background_colors(&self) -> impl Iterator<Item = Hsla> + '_ {
+        self.backgrounds.iter().map(|(_, color)| *color)
+    }
+
     pub(crate) fn paint_backgrounds(
         &self,
         origin: Point<Pixels>,

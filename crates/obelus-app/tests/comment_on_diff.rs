@@ -74,19 +74,19 @@ const fn shown_line(side: Gutter, shown_at: usize) -> Line {
     }
 }
 
-const fn second_hunk_new_line(number: usize) -> Line {
-    shown_line(
-        Gutter::New,
-        number - TWO_HUNKS_SECOND_HUNK_STARTS_AT + TWO_HUNKS_FIRST_HUNK_NEW_LINES,
-    )
-}
-
-const fn context_line(old: usize, new: usize) -> Line {
+const fn unchanged_old_side(old: usize, new: usize) -> Line {
     Line {
         side: Gutter::Old,
         row: (Gutter::New, new - 1),
         shown_at: old - 1,
     }
+}
+
+const fn second_hunk_new_line(number: usize) -> Line {
+    shown_line(
+        Gutter::New,
+        number - TWO_HUNKS_SECOND_HUNK_STARTS_AT + TWO_HUNKS_FIRST_HUNK_NEW_LINES,
+    )
 }
 
 fn start_reviewing(daemon: &TestDaemon, cx: &mut TestAppContext) -> (AnyWindowHandle, SessionId) {
@@ -460,10 +460,19 @@ fn mode_button(mode: DiffMode) -> &'static str {
     }
 }
 
-fn first_old_line(mode: DiffMode) -> Line {
+fn is_shown_as(window: &Window, mode: DiffMode) -> bool {
+    let numbered = |line: Line| {
+        let row = row_id(line);
+        let gutter = ElementId::from(line.side.gutter());
+        window
+            .find_all(("line", line.shown_at))
+            .iter()
+            .any(|number| number.path().contains(&row) && number.path().contains(&gutter))
+    };
+    let (old, new) = (line(Gutter::Old, 1), line(Gutter::New, 1));
     match mode {
-        DiffMode::Split => line(Gutter::Old, 1),
-        DiffMode::Unified => context_line(1, 1),
+        DiffMode::Split => numbered(old) && numbered(new),
+        DiffMode::Unified => numbered(new) && !numbered(unchanged_old_side(1, 1)),
         mode => panic!("no row layout is known for {mode:?} mode"),
     }
 }
@@ -474,19 +483,11 @@ fn show_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: DiffMode) {
 }
 
 fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: DiffMode) {
-    let first = first_old_line(mode);
-    let row = row_id(first);
-    let gutter = ElementId::from(first.side.gutter());
     wait_until(
         cx,
         window,
         "the diff is shown in the chosen mode",
-        |window, _| {
-            window
-                .find_all(("line", 0usize))
-                .iter()
-                .any(|number| number.path().contains(&row) && number.path().contains(&gutter))
-        },
+        |window, _| is_shown_as(window, mode),
     );
 }
 
@@ -603,15 +604,20 @@ fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
 fn dragging_upwards_over_unchanged_lines_anchors_the_old_side_in_order(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
+    show_as(cx, window, DiffMode::Split);
 
     comment_on(
         cx,
         window,
-        context_line(2, 2),
-        context_line(1, 1),
+        line(Gutter::Old, 2),
+        line(Gutter::Old, 1),
         0,
         "sort these",
     );
+    show_as(cx, window, DiffMode::Unified);
+    act(cx, window, |window, _| {
+        assert!(comment_beneath(window, 0, unchanged_old_side(2, 2)));
+    });
     request_changes(cx, window);
 
     assert_eq!(

@@ -47,7 +47,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _, px,
 };
 use line_columns::LineColumns;
-use painted_row::{Gutters, LineCell, LineId, PaintedRow, RowCell};
+use painted_row::{LineCell, LineId, PaintedRow, RowCell};
 use presentation::FilePresentation;
 use state::{DisplayRow, EXPANSION_LINES, FoldExpansion, LayoutKey, SelectedLines};
 
@@ -321,7 +321,6 @@ fn render_diff(
     let lane_width = if marker_lane { row_height } else { px(0.) };
     let column_count = if mode == DiffMode::Split { 2 } else { 1 };
     let columns = LineColumns {
-        gutters: 2 / column_count,
         gutter_width,
         lane_width,
         rem,
@@ -641,13 +640,40 @@ impl CodePresentation {
         LineId { file, side, ix }.position(&self.files)
     }
 
-    fn columns(&self, gutters: usize, rem: Pixels) -> LineColumns {
+    fn columns(&self, rem: Pixels) -> LineColumns {
         LineColumns {
-            gutters,
             gutter_width: self.gutter_width,
             lane_width: self.lane_width,
             rem,
         }
+    }
+
+    fn is_unified_row(&self, file: usize) -> bool {
+        self.mode == DiffMode::Unified || self.files[file].is_single_column()
+    }
+
+    fn counterpart_in_row(
+        &self,
+        file: usize,
+        side: DiffSide,
+        ix: usize,
+        changed: bool,
+    ) -> Option<usize> {
+        if !self.is_unified_row(file) || changed {
+            return None;
+        }
+        self.files[file].lines(side)[ix].counterpart()
+    }
+
+    fn lines_in_row(
+        &self,
+        file: usize,
+        side: DiffSide,
+        ix: usize,
+        changed: bool,
+    ) -> impl Iterator<Item = (DiffSide, usize)> {
+        let counterpart = self.counterpart_in_row(file, side, ix, changed);
+        std::iter::once((side, ix)).chain(counterpart.map(|other_ix| (side.other(), other_ix)))
     }
 
     fn marker_at(&self, file: usize, side: DiffSide, ix: usize) -> Option<&DiffGutterMarker> {
@@ -724,24 +750,14 @@ fn render_code_row(
     cx: &mut App,
 ) -> AnyElement {
     let [original, modified] = sides;
-    let single_column = code.files[file].is_single_column();
-    if code.mode == DiffMode::Split && !single_column {
+    if !code.is_unified_row(file) {
         let cells = [
             (DiffSide::Original, original, modified),
             (DiffSide::Modified, modified, original),
         ]
         .map(|(side, ix, other_ix)| match ix {
             Some(ix) => (
-                line_cell(
-                    file,
-                    side,
-                    ix,
-                    changed,
-                    [Some((side, Some(ix))), None],
-                    &code,
-                    window,
-                    cx,
-                ),
+                line_cell(file, side, ix, changed, &code, window, cx),
                 line_extras(file, side, ix, other_ix, changed, &code, window, cx),
             ),
             None => (RowCell::Empty, Vec::new()),
@@ -774,19 +790,20 @@ fn render_code_row(
             .children(below)
             .into_any_element();
     }
-    let (side, ix, other_ix) = match (original, modified) {
-        (original, Some(modified)) => (DiffSide::Modified, modified, original),
-        (Some(original), None) => (DiffSide::Original, original, None),
+    let (side, ix) = match (original, modified) {
+        (_, Some(modified)) => (DiffSide::Modified, modified),
+        (Some(original), None) => (DiffSide::Original, original),
         (None, None) => unreachable!("a code row shows at least one side"),
     };
     let counterpart = code.files[file].lines(side)[ix].counterpart();
     let extras = line_extras(file, side, ix, counterpart, changed, &code, window, cx);
-    let other_extras = other_ix.filter(|_| !changed).map(|other_ix| {
-        let annotations = line_annotations(file, side.other(), other_ix, &code, window, cx);
-        (other_ix, annotations)
-    });
-    let gutters = unified_gutters(original, modified, single_column);
-    let cell = line_cell(file, side, ix, changed, gutters, &code, window, cx);
+    let other_extras = code
+        .counterpart_in_row(file, side, ix, changed)
+        .map(|other_ix| {
+            let annotations = line_annotations(file, side.other(), other_ix, &code, window, cx);
+            (other_ix, annotations)
+        });
+    let cell = line_cell(file, side, ix, changed, &code, window, cx);
     v_flex()
         .w_full()
         .child(PaintedRow::new(code, file, [cell]))
@@ -801,30 +818,22 @@ fn render_code_row(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn line_cell(
     file: usize,
     side: DiffSide,
     ix: usize,
     changed: bool,
-    gutters: Gutters,
     code: &CodePresentation,
     window: &mut Window,
     cx: &mut App,
 ) -> RowCell {
-    let marker = gutters
-        .iter()
-        .flatten()
-        .find_map(|(side, ix)| code.marker_at(file, *side, (*ix)?))
+    let marker = code
+        .lines_in_row(file, side, ix, changed)
+        .find_map(|(side, ix)| code.marker_at(file, side, ix))
         .zip(code.gutter_marker_content.as_ref())
         .map(|(marker, render)| render(marker, window, cx));
     RowCell::Line {
-        line: LineCell {
-            side,
-            ix,
-            changed,
-            gutters,
-        },
+        line: LineCell { side, ix, changed },
         marker,
     }
 }
@@ -858,21 +867,6 @@ fn below_line(side: DiffSide, ix: usize, extras: Vec<AnyElement>) -> Stateful<Di
 
 fn empty_side_color(cx: &App) -> Hsla {
     cx.theme().muted.opacity(0.3)
-}
-
-fn unified_gutters(
-    original: Option<usize>,
-    modified: Option<usize>,
-    single_column: bool,
-) -> Gutters {
-    if single_column {
-        [Some((DiffSide::Modified, modified)), None]
-    } else {
-        [
-            Some((DiffSide::Original, original)),
-            Some((DiffSide::Modified, modified)),
-        ]
-    }
 }
 
 fn render_row(
@@ -1261,23 +1255,25 @@ fn line_highlights(
             },
         ));
     }
-    if let Some(spans) = code.span_highlights.at(&code.position(file, side, ix)) {
-        for span in spans {
-            let range = line.display_range(span.span());
-            if range.is_empty() {
-                continue;
-            }
-            highlights.push((
-                range,
-                HighlightStyle {
-                    background_color: Some(
-                        span.background()
-                            .unwrap_or_else(|| cx.theme().warning.opacity(0.5)),
-                    ),
-                    ..Default::default()
-                },
-            ));
+    let spans = code
+        .lines_in_row(file, side, ix, changed)
+        .filter_map(|(side, ix)| code.span_highlights.at(&code.position(file, side, ix)))
+        .flatten();
+    for span in spans {
+        let range = line.display_range(span.span());
+        if range.is_empty() {
+            continue;
         }
+        highlights.push((
+            range,
+            HighlightStyle {
+                background_color: Some(
+                    span.background()
+                        .unwrap_or_else(|| cx.theme().warning.opacity(0.5)),
+                ),
+                ..Default::default()
+            },
+        ));
     }
     highlights
 }
@@ -1297,7 +1293,6 @@ impl LineLook {
         side: DiffSide,
         ix: usize,
         changed: bool,
-        gutters: &Gutters,
         code: &CodePresentation,
         cx: &App,
     ) -> Self {
@@ -1308,14 +1303,10 @@ impl LineLook {
         } else {
             cx.theme().success
         };
-        let selected = code.is_selected(file, side, ix)
-            || (code.mode == DiffMode::Unified
-                && !changed
-                && gutters
-                    .iter()
-                    .flatten()
-                    .any(|(side, ix)| ix.is_some_and(|ix| code.is_selected(file, *side, ix))));
-        let (text_side, text_ix) = if code.mode == DiffMode::Unified
+        let selected = code
+            .lines_in_row(file, side, ix, changed)
+            .any(|(side, ix)| code.is_selected(file, side, ix));
+        let (text_side, text_ix) = if code.is_unified_row(file)
             && !changed
             && let Some((selected_file, selected_side, _)) =
                 selection::selected_source_range(&code.selection, cx)
@@ -1335,8 +1326,8 @@ impl LineLook {
             text_ix,
             description: format!(
                 "{} line {}{}",
-                side_label(text_side),
-                document.line_number(text_side, text_ix),
+                side_label(side),
+                document.line_number(side, ix),
                 match (changed, side) {
                     (false, _) => "",
                     (true, DiffSide::Original) => ", removed",
