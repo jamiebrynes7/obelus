@@ -12,7 +12,6 @@ mod drawn_image;
 mod excerpt;
 mod file_change;
 mod file_filter;
-mod file_header;
 mod file_tree;
 mod file_tree_items;
 mod file_tree_source;

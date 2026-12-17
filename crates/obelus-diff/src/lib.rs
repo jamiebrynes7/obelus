@@ -5,11 +5,13 @@
 )]
 
 mod assembled_text;
+mod change_color;
 mod code_layer;
 mod decoration;
 mod document;
 mod language_name;
 mod line_columns;
+mod line_counts;
 mod painted_row;
 mod parser;
 #[cfg(test)]
@@ -20,8 +22,10 @@ mod selection;
 mod state;
 mod syntax_names;
 
+pub use change_color::change_color;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
+pub use line_counts::{LineCountRuns, append_line_counts};
 pub use parser::DiffParseError;
 pub use state::{DiffEvent, DiffState};
 
@@ -43,8 +47,8 @@ use gpui_kit::{
     AnyElement, App, Axis, ClipboardItem, Context, Div, ElementId, Entity, Focusable as _,
     HighlightStyle, Hsla, InteractiveElement as _, IntoElement, KeyBinding, ListOffset, ListState,
     MouseButton, ParentElement as _, Pixels, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, TextRun, Window, div, list, point,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, StyledText, TextRun, Window, div,
+    list, point, prelude::FluentBuilder as _, px,
 };
 use line_columns::LineColumns;
 use painted_row::{LineCell, LineId, PaintedRow, RowCell};
@@ -159,12 +163,6 @@ type MarkerRenderer = Rc<dyn Fn(&DiffGutterMarker, &mut Window, &mut App) -> Any
 type HoverHandler = Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>;
 
 #[derive(Default)]
-struct HeaderSlots {
-    content: Option<FileRenderer>,
-    suffix: Option<FileRenderer>,
-}
-
-#[derive(Default)]
 struct Annotations {
     items: Vec<DiffAnnotation>,
     lines: HashMap<DiffLinePosition, Vec<usize>>,
@@ -176,7 +174,7 @@ pub struct Diff {
     state: Entity<DiffState>,
     style: StyleRefinement,
     hover_highlight: DiffHoverHighlight,
-    header: HeaderSlots,
+    header_suffix: Option<FileRenderer>,
     annotations: Rc<Annotations>,
     annotation_content: Option<AnnotationRenderer>,
     span_highlights: Rc<SpanHighlights>,
@@ -199,7 +197,7 @@ impl Diff {
             state: state.clone(),
             style: StyleRefinement::default(),
             hover_highlight: DiffHoverHighlight::default(),
-            header: HeaderSlots::default(),
+            header_suffix: None,
             annotations: Rc::default(),
             annotation_content: None,
             span_highlights: Rc::default(),
@@ -261,20 +259,12 @@ impl Diff {
         }));
         self
     }
-    pub fn render_header<F, E>(mut self, render: F) -> Self
-    where
-        F: Fn(&DiffFile, &mut Window, &mut App) -> E + 'static,
-        E: IntoElement,
-    {
-        self.header.content = Some(file_renderer(render));
-        self
-    }
     pub fn render_header_suffix<F, E>(mut self, render: F) -> Self
     where
         F: Fn(&DiffFile, &mut Window, &mut App) -> E + 'static,
         E: IntoElement,
     {
-        self.header.suffix = Some(file_renderer(render));
+        self.header_suffix = Some(file_renderer(render));
         self
     }
     pub fn on_line_hover<F>(mut self, handler: F) -> Self
@@ -355,7 +345,7 @@ fn render_diff(
         gutter_width,
         lane_width,
         hover_highlight: props.hover_highlight,
-        header: props.header,
+        header_suffix: props.header_suffix,
         annotations: props.annotations.clone(),
         annotation_content: props.annotation_content,
         span_highlights: props.span_highlights,
@@ -621,7 +611,7 @@ struct CodePresentation {
     gutter_width: Pixels,
     lane_width: Pixels,
     hover_highlight: DiffHoverHighlight,
-    header: HeaderSlots,
+    header_suffix: Option<FileRenderer>,
     annotations: Rc<Annotations>,
     annotation_content: Option<AnnotationRenderer>,
     span_highlights: Rc<SpanHighlights>,
@@ -1032,6 +1022,7 @@ fn render_pinned_header(
 ) -> AnyElement {
     div()
         .id(("diff-pinned-header", file))
+        .block_mouse_except_scroll()
         .absolute()
         .top_0()
         .left_0()
@@ -1068,58 +1059,22 @@ fn file_header_bar(
     let foreground = cx.theme().muted_foreground;
     let border = cx.theme().border;
     let collapsed = placement.collapsed;
-    let content = if let Some(render) = &code.header.content {
-        render(document, window, cx)
-    } else {
-        let name: SharedString = match (document.original_path(), document.modified_path()) {
-            (Some(old), Some(new)) if old != new => format!("{old} → {new}").into(),
-            _ => document.path().clone(),
-        };
-        let suffix = code
-            .header
-            .suffix
-            .as_ref()
-            .map(|render| render(document, window, cx));
-        let status = match document.status() {
-            DiffFileStatus::Added => Some("Added file"),
-            DiffFileStatus::Deleted => Some("Deleted file"),
-            DiffFileStatus::Renamed => Some("Renamed"),
-            DiffFileStatus::Copied => Some("Copied"),
-            _ => None,
-        };
-        let statistics = !document.is_single_column();
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .gap_2()
-            .child(
-                h_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .child(div().min_w_0().truncate().font_medium().child(name)),
-            )
-            .when(statistics, |this| {
-                this.child(div().text_xs().text_color(foreground).child(format!(
-                    "+{} −{}",
-                    document.additions(),
-                    document.deletions()
-                )))
-            })
-            .when_some(status, |this, status| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(foreground)
-                        .child(status.to_string()),
-                )
-            })
-            .children(suffix)
-            .into_any_element()
+    let name: SharedString = match (document.original_path(), document.modified_path()) {
+        (Some(old), Some(new)) if old != new => format!("{old} → {new}").into(),
+        _ => document.path().clone(),
     };
+    let suffix = code
+        .header_suffix
+        .as_ref()
+        .map(|render| render(document, window, cx));
+    let status = status_label(document.status());
+    let statistics = !document.is_single_column();
     let state = code.state.clone();
-    let name = document.path().clone();
+    let path = document.path().clone();
     let pin = placement.pin;
     let viewport = placement.viewport;
+    let toggle = toggle_file(state, file);
+    let toggle_from_row = toggle.clone();
     v_flex()
         .id("file-header")
         .map(|this| {
@@ -1134,12 +1089,16 @@ fn file_header_bar(
         .border_color(border)
         .child(
             h_flex()
+                .id("file-header-toggle")
+                .test_support()
                 .w_full()
                 .min_w_0()
                 .pl_1()
                 .pr_3()
                 .py_1()
                 .gap_1()
+                .cursor_pointer()
+                .on_click(move |_, _, cx| toggle_from_row(cx))
                 .child(
                     Button::new("collapse-file")
                         .ghost()
@@ -1149,20 +1108,77 @@ fn file_header_bar(
                         } else {
                             IconName::ChevronDown
                         })
-                        .accessibility_label(
-                            if collapsed {
-                                format!("Expand {name}", name = name.as_str())
-                            } else {
-                                format!("Collapse {name}", name = name.as_str())
-                            }
-                            .to_string(),
-                        )
+                        .accessibility_label(if collapsed {
+                            format!("Expand {path}")
+                        } else {
+                            format!("Collapse {path}")
+                        })
                         .on_click(move |_, _, cx| {
-                            state.update(cx, |state, cx| state.toggle_file_collapsed(file, cx))
+                            cx.stop_propagation();
+                            toggle(cx)
                         }),
                 )
-                .child(div().flex_1().min_w_0().child(content)),
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_medium()
+                                .child(name),
+                        )
+                        .when(statistics, |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(foreground)
+                                    .child(line_counts_label(document, cx)),
+                            )
+                        })
+                        .when_some(status, |this, status| {
+                            this.child(div().text_xs().text_color(foreground).child(status))
+                        })
+                        .when_some(suffix, |this, suffix| {
+                            this.child(
+                                div()
+                                    .id("file-header-suffix")
+                                    .on_click(|_, _, cx| cx.stop_propagation())
+                                    .child(suffix),
+                            )
+                        }),
+                ),
         )
+}
+
+fn toggle_file(state: Entity<DiffState>, file: usize) -> impl Fn(&mut App) + Clone + 'static {
+    move |cx| state.update(cx, |state, cx| state.toggle_file_collapsed(file, cx))
+}
+
+fn status_label(status: DiffFileStatus) -> Option<&'static str> {
+    match status {
+        DiffFileStatus::Added => Some("Added file"),
+        DiffFileStatus::Deleted => Some("Deleted file"),
+        DiffFileStatus::Renamed => Some("Renamed"),
+        DiffFileStatus::Copied => Some("Copied"),
+        _ => None,
+    }
+}
+
+fn line_counts_label(document: &DiffFile, cx: &App) -> StyledText {
+    let mut text = String::new();
+    let runs = append_line_counts(&mut text, document.additions(), document.deletions());
+    let colored = |side: DiffSide| HighlightStyle {
+        color: Some(change_color(side, cx.theme())),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(text).with_highlights(vec![
+        (runs.additions, colored(DiffSide::Modified)),
+        (runs.deletions, colored(DiffSide::Original)),
+    ])
 }
 
 fn file_annotations(
@@ -1287,11 +1303,7 @@ impl LineLook {
     ) -> Self {
         let document = &code.files[file];
         let line = &document.lines(side)[ix];
-        let status = if side == DiffSide::Original {
-            cx.theme().danger
-        } else {
-            cx.theme().success
-        };
+        let status = change_color(side, cx.theme());
         let selected = code
             .lines_in_row(file, side, ix, changed)
             .any(|(side, ix)| code.is_selected(file, side, ix));

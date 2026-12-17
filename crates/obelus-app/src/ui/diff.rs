@@ -27,7 +27,6 @@ use crate::ui::content::OpenDecision;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::file_change::FileChanges;
 use crate::ui::file_filter::FileFilterField;
-use crate::ui::file_header::{HeaderSuffix, file_header};
 use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::file_tree_source::{FileTreeSource, root_items};
 use crate::ui::find_query::FindQuery;
@@ -157,10 +156,11 @@ impl ReviewDiff {
     }
 
     fn view(&self, header_suffix: Option<HeaderSuffix>) -> Diff {
-        let state = self.state.clone();
         Diff::new(&self.state)
             .size_full()
-            .render_header(move |file, _, cx| file_header(file, &state, header_suffix.as_ref(), cx))
+            .when_some(header_suffix, |diff, suffix| {
+                diff.render_header_suffix(move |file, _, cx| suffix(file, cx))
+            })
             .span_highlights(self.matches.iter().cloned())
     }
 
@@ -529,6 +529,8 @@ fn drafted_diff(
     })
     .into_any_element()
 }
+
+type HeaderSuffix = Rc<dyn Fn(&DiffFile, &mut App) -> AnyElement>;
 
 fn reviewed_checkbox_suffix(
     draft: &DecisionDraft,

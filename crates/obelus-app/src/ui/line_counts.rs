@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{HighlightStyle, Hsla, StyledText};
-use obelus_diff::DiffFile;
+use obelus_diff::{LineCountRuns, append_line_counts};
 use obelus_protocol::DiffStat;
 
 use crate::ui::change_colors;
@@ -21,25 +21,12 @@ impl LineCounts {
             deletions: count(stat.deletions),
         }
     }
-
-    pub fn of_file(file: &DiffFile) -> Self {
-        Self {
-            additions: file.additions(),
-            deletions: file.deletions(),
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CountedLabel {
     text: String,
-    counts: Option<CountRanges>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct CountRanges {
-    additions: Range<usize>,
-    deletions: Range<usize>,
+    counts: Option<LineCountRuns>,
 }
 
 impl CountedLabel {
@@ -47,21 +34,12 @@ impl CountedLabel {
         Self { text, counts: None }
     }
 
-    pub fn counts(counts: LineCounts) -> Self {
-        Self::ending_in(String::new(), counts)
-    }
-
     pub fn ending_in(lead: String, counts: LineCounts) -> Self {
         let mut text = lead;
-        let additions = appended(&mut text, '+', counts.additions);
-        text.push(' ');
-        let deletions = appended(&mut text, '−', counts.deletions);
+        let runs = append_line_counts(&mut text, counts.additions, counts.deletions);
         Self {
             text,
-            counts: Some(CountRanges {
-                additions,
-                deletions,
-            }),
+            counts: Some(runs),
         }
     }
 
@@ -90,13 +68,6 @@ impl CountedLabel {
             ),
         ]
     }
-}
-
-fn appended(text: &mut String, sign: char, count: usize) -> Range<usize> {
-    let start = text.len();
-    text.push(sign);
-    text.push_str(&count.to_string());
-    start..text.len()
 }
 
 fn colored(color: Hsla) -> HighlightStyle {
@@ -134,11 +105,14 @@ mod tests {
     }
 
     #[test]
-    fn counts_alone_are_the_whole_label() {
-        let label = CountedLabel::counts(LineCounts {
-            additions: 0,
-            deletions: 107,
-        });
+    fn counts_after_an_empty_lead_are_the_whole_label() {
+        let label = CountedLabel::ending_in(
+            String::new(),
+            LineCounts {
+                additions: 0,
+                deletions: 107,
+            },
+        );
 
         assert_eq!(label.text(), "+0 −107");
         assert_eq!(runs(&label), Some(("+0", "−107")));
@@ -155,10 +129,13 @@ mod tests {
     #[test]
     fn additions_take_the_added_colour_and_deletions_the_removed_colour() {
         let theme = ThemeColor::light();
-        let label = CountedLabel::counts(LineCounts {
-            additions: 3,
-            deletions: 1,
-        });
+        let label = CountedLabel::ending_in(
+            String::new(),
+            LineCounts {
+                additions: 3,
+                deletions: 1,
+            },
+        );
 
         let colours: Vec<_> = label
             .highlights(&theme)
