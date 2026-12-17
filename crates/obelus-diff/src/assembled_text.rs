@@ -1,9 +1,11 @@
-use std::{collections::HashMap, ops::Range, rc::Rc};
+use std::{collections::HashMap, mem, ops::Range, rc::Rc};
 
 use gpui_kit::{
-    Bounds, Font, FontId, GlyphId, HighlightStyle, Hsla, Pixels, Point, SharedString, TextRun,
-    Window, fill, point, px, size,
+    Bounds, Font, FontId, GlyphId, HighlightStyle, Hsla, Pixels, Point, SharedString,
+    StrikethroughStyle, TextRun, UnderlineStyle, Window, fill, point, px, size,
 };
+
+use super::painted_row::LineId;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PieceGlyph {
@@ -25,11 +27,29 @@ struct Piece {
 pub(crate) struct ShapedPieces {
     by_font: HashMap<(FontId, u32), HashMap<SharedString, Rc<Piece>>>,
     count: usize,
+    lines: HashMap<LineId, KeptLine>,
+    lines_last_frame: HashMap<LineId, KeptLine>,
+}
+
+type Highlights = Vec<(Range<usize>, HighlightStyle)>;
+
+struct KeptLine {
+    text: SharedString,
+    highlights: Highlights,
+    base: CodeFont,
+    assembled: Rc<AssembledText>,
+}
+
+impl KeptLine {
+    fn shows(&self, text: &SharedString, highlights: &Highlights, base: &CodeFont) -> bool {
+        self.text == *text && self.base == *base && self.highlights == *highlights
+    }
 }
 
 const MOST_PIECES: usize = 100_000;
+const UNDERLINE_DROP: f32 = 0.618;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct CodeFont {
     pub font: Font,
     pub size: Pixels,
@@ -45,21 +65,51 @@ struct TextGlyph {
 pub(crate) struct AssembledText {
     glyphs: Vec<TextGlyph>,
     backgrounds: Vec<(Range<Pixels>, Hsla)>,
+    underlines: Vec<(Range<Pixels>, UnderlineStyle)>,
+    strikethroughs: Vec<(Range<Pixels>, StrikethroughStyle)>,
     width: Pixels,
     ascent: Pixels,
     descent: Pixels,
-    font_size: Pixels,
+    base: CodeFont,
     len: usize,
+    reorders: bool,
 }
 
 #[derive(Clone, PartialEq)]
 struct Paint {
     font: FontId,
     color: Hsla,
-    background: Option<Hsla>,
 }
 
 impl ShapedPieces {
+    pub(crate) fn begin_frame(&mut self) {
+        self.lines_last_frame = mem::take(&mut self.lines);
+    }
+
+    pub(crate) fn assemble_line(
+        &mut self,
+        line: LineId,
+        text: &SharedString,
+        highlights: Highlights,
+        base: CodeFont,
+        window: &Window,
+    ) -> Rc<AssembledText> {
+        let kept = self
+            .lines
+            .remove(&line)
+            .or_else(|| self.lines_last_frame.remove(&line))
+            .filter(|kept| kept.shows(text, &highlights, &base))
+            .unwrap_or_else(|| KeptLine {
+                assembled: Rc::new(self.assemble(text, &highlights, &base, window)),
+                text: text.clone(),
+                highlights,
+                base,
+            });
+        let assembled = kept.assembled.clone();
+        self.lines.insert(line, kept);
+        assembled
+    }
+
     pub(crate) fn assemble(
         &mut self,
         text: &SharedString,
@@ -77,24 +127,26 @@ impl ShapedPieces {
                 _ => runs.push((range.clone(), paint, font)),
             }
         }
+        let reorders = text.chars().any(may_reorder);
         let mut assembled = AssembledText {
             glyphs: Vec::with_capacity(text.len()),
             backgrounds: Vec::new(),
+            underlines: Vec::new(),
+            strikethroughs: Vec::new(),
             width: px(0.),
             ascent: px(0.),
             descent: px(0.),
-            font_size: base.size,
+            base: base.clone(),
             len: text.len(),
+            reorders,
         };
-        let reorders = text.chars().any(may_reorder);
         for (range, paint, font) in &runs {
             let run_text = &text[range.clone()];
-            let start = assembled.width;
             if reorders {
                 let piece = shape(run_text, font, base.size, window);
                 assembled.push(&piece, range.start, run_text, paint.color);
             } else {
-                for word in words(run_text) {
+                for word in piece_ranges(run_text) {
                     let piece = self.piece(&run_text[word.clone()], paint.font, font, base, window);
                     assembled.push(
                         &piece,
@@ -104,9 +156,9 @@ impl ShapedPieces {
                     );
                 }
             }
-            if let Some(color) = paint.background {
-                assembled.push_background(start..assembled.width, color);
-            }
+        }
+        for (range, style) in highlights {
+            assembled.decorate(range, style);
         }
         assembled
     }
@@ -143,12 +195,6 @@ fn paint_of(
     base_font: FontId,
     window: &Window,
 ) -> (Paint, Font) {
-    let mut color = style
-        .color
-        .map_or(base.color, |color| base.color.blend(color));
-    if let Some(factor) = style.fade_out {
-        color.fade_out(factor);
-    }
     let mut font = base.font.clone();
     font.weight = style.font_weight.unwrap_or(font.weight);
     font.style = style.font_style.unwrap_or(font.style);
@@ -159,10 +205,19 @@ fn paint_of(
     };
     let paint = Paint {
         font: font_id,
-        color,
-        background: style.background_color,
+        color: color_of(style, base),
     };
     (paint, font)
+}
+
+fn color_of(style: &HighlightStyle, base: &CodeFont) -> Hsla {
+    let mut color = style
+        .color
+        .map_or(base.color, |color| base.color.blend(color));
+    if let Some(factor) = style.fade_out {
+        color.fade_out(factor);
+    }
+    color
 }
 
 fn shape(text: &str, font: &Font, font_size: Pixels, window: &Window) -> Piece {
@@ -214,9 +269,9 @@ fn class_of(byte: u8) -> CharacterClass {
     }
 }
 
-pub(crate) fn words(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn piece_ranges(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
-    let mut words = Vec::new();
+    let mut pieces = Vec::new();
     let mut start = 0;
     while start < bytes.len() {
         let token = bytes[start..]
@@ -224,12 +279,12 @@ pub(crate) fn words(text: &str) -> Vec<Range<usize>> {
             .position(|byte| *byte == b' ')
             .map_or(bytes.len(), |blank| start + blank);
         if token == start {
-            words.push(start..start + 1);
+            pieces.push(start..start + 1);
             start += 1;
             continue;
         }
         if !text[start..token].is_ascii() {
-            words.push(start..token);
+            pieces.push(start..token);
             start = token;
             continue;
         }
@@ -240,21 +295,21 @@ pub(crate) fn words(text: &str) -> Vec<Range<usize>> {
                 while end < token && class_of(bytes[end]) == CharacterClass::Symbol {
                     end += 1;
                 }
-                words.push(start..end);
+                pieces.push(start..end);
             } else {
                 while end < token && class_of(bytes[end]) != CharacterClass::Symbol {
                     end += 1;
                 }
                 if bytes[start..end].iter().all(u8::is_ascii_digit) {
-                    words.extend((start..end).map(|digit| digit..digit + 1));
+                    pieces.extend((start..end).map(|digit| digit..digit + 1));
                 } else {
-                    words.push(start..end);
+                    pieces.push(start..end);
                 }
             }
             start = end;
         }
     }
-    words
+    pieces
 }
 
 fn may_reorder(character: char) -> bool {
@@ -267,6 +322,15 @@ fn may_reorder(character: char) -> bool {
         | '\u{FE70}'..='\u{FEFC}'
         | '\u{10800}'..='\u{10FFF}'
         | '\u{1E800}'..='\u{1EFFF}')
+}
+
+fn push_span<S: PartialEq>(spans: &mut Vec<(Range<Pixels>, S)>, span: Range<Pixels>, style: S) {
+    match spans.last_mut() {
+        Some((last, last_style)) if *last_style == style && last.end == span.start => {
+            last.end = span.end
+        }
+        _ => spans.push((span, style)),
+    }
 }
 
 impl AssembledText {
@@ -287,13 +351,66 @@ impl AssembledText {
         self.descent = self.descent.max(piece.descent);
     }
 
-    fn push_background(&mut self, span: Range<Pixels>, color: Hsla) {
-        match self.backgrounds.last_mut() {
-            Some((last, last_color)) if *last_color == color && last.end == span.start => {
-                last.end = span.end
-            }
-            _ => self.backgrounds.push((span, color)),
+    fn decorate(&mut self, range: &Range<usize>, style: &HighlightStyle) {
+        if style.background_color.is_none()
+            && style.underline.is_none()
+            && style.strikethrough.is_none()
+        {
+            return;
         }
+        let color = color_of(style, &self.base);
+        for span in self.spans_of(range) {
+            if let Some(background) = style.background_color {
+                push_span(&mut self.backgrounds, span.clone(), background);
+            }
+            if let Some(mut underline) = style.underline {
+                underline.color.get_or_insert(color);
+                push_span(&mut self.underlines, span.clone(), underline);
+            }
+            if let Some(mut strikethrough) = style.strikethrough {
+                strikethrough.color.get_or_insert(color);
+                push_span(&mut self.strikethroughs, span, strikethrough);
+            }
+        }
+    }
+
+    fn spans_of(&self, range: &Range<usize>) -> Vec<Range<Pixels>> {
+        if !self.reorders {
+            return vec![self.span_of(range)];
+        }
+        let ends = self
+            .glyphs
+            .iter()
+            .skip(1)
+            .map(|text_glyph| text_glyph.glyph.offset.x)
+            .chain([self.width]);
+        let mut spans = Vec::new();
+        for (text_glyph, end) in self.glyphs.iter().zip(ends) {
+            if range.contains(&text_glyph.glyph.index) {
+                push_span(&mut spans, text_glyph.glyph.offset.x..end, ());
+            }
+        }
+        spans.into_iter().map(|(span, ())| span).collect()
+    }
+
+    pub(crate) fn span_of(&self, range: &Range<usize>) -> Range<Pixels> {
+        self.x_at(range.start)..self.x_at(range.end)
+    }
+
+    pub(crate) fn reorders(&self) -> bool {
+        self.reorders
+    }
+
+    fn x_at(&self, index: usize) -> Pixels {
+        let glyph = self.glyphs.get(
+            self.glyphs
+                .partition_point(|text_glyph| text_glyph.glyph.index < index),
+        );
+        glyph.map_or(self.width, |text_glyph| text_glyph.glyph.offset.x)
+    }
+
+    pub(crate) fn base(&self) -> &CodeFont {
+        &self.base
     }
 
     pub(crate) fn width(&self) -> Pixels {
@@ -323,13 +440,26 @@ impl AssembledText {
         line_height: Pixels,
         recolor: Option<Hsla>,
         window: &mut Window,
-    ) -> gpui_kit::Result<()> {
-        let baseline = point(
-            origin.x,
-            origin.y + (line_height - self.ascent - self.descent) / 2. + self.ascent,
-        );
+    ) {
+        let top = origin.y + (line_height - self.ascent - self.descent) / 2.;
+        let baseline = point(origin.x, top + self.ascent);
         let visible = window.content_mask().bounds;
-        let reach = self.font_size * 4.;
+        let font_size = self.base.size;
+        let reach = font_size * 4.;
+        for (span, style) in &self.underlines {
+            let start = point(
+                origin.x + span.start,
+                baseline.y + self.descent * UNDERLINE_DROP,
+            );
+            window.paint_underline(start, span.end - span.start, style);
+        }
+        for (span, style) in &self.strikethroughs {
+            let start = point(
+                origin.x + span.start,
+                origin.y + (self.ascent * 0.5 + baseline.y - origin.y) * 0.5,
+            );
+            window.paint_strikethrough(start, span.end - span.start, style);
+        }
         for text_glyph in &self.glyphs {
             if text_glyph.is_blank {
                 continue;
@@ -339,43 +469,41 @@ impl AssembledText {
             if at.x > visible.right() || at.x + reach < visible.left() {
                 continue;
             }
-            if glyph.is_emoji {
-                window.paint_emoji(at, glyph.font, glyph.id, self.font_size)?;
+            let painted = if glyph.is_emoji {
+                window.paint_emoji(at, glyph.font, glyph.id, font_size)
             } else {
-                window.paint_glyph(
-                    at,
-                    glyph.font,
-                    glyph.id,
-                    self.font_size,
-                    recolor.unwrap_or(text_glyph.color),
-                )?;
+                let color = recolor.unwrap_or(text_glyph.color);
+                window.paint_glyph(at, glyph.font, glyph.id, font_size, color)
+            };
+            if let Err(error) = painted {
+                tracing::error!(%error, "failed to paint a glyph of a code line");
             }
         }
-        Ok(())
     }
 
-    pub(crate) fn index_for_x(&self, x: Pixels) -> Result<usize, usize> {
-        if x < px(0.) {
-            return Err(0);
-        }
+    pub(crate) fn nearest_index(&self, x: Pixels) -> usize {
         if x >= self.width {
-            return Err(self.len);
+            return self.len;
         }
-        Ok(self
-            .glyphs
+        self.glyphs
             .iter()
             .rev()
             .find(|text_glyph| text_glyph.glyph.offset.x <= x)
-            .map_or(0, |text_glyph| text_glyph.glyph.index))
+            .map_or(0, |text_glyph| text_glyph.glyph.index)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use gpui_kit::{Font, HighlightStyle, TestAppContext, UnderlineStyle, black, px, red};
+
+    use super::{CodeFont, ShapedPieces, piece_ranges};
 
     fn split(text: &str) -> Vec<&str> {
-        words(text).into_iter().map(|word| &text[word]).collect()
+        piece_ranges(text)
+            .into_iter()
+            .map(|piece| &text[piece])
+            .collect()
     }
 
     #[test]
@@ -391,5 +519,40 @@ mod tests {
         assert_eq!(split("120 v2"), ["1", "2", "0", " ", "v2"]);
         assert_eq!(split("naïve::x y"), ["naïve::x", " ", "y"]);
         assert!(split("").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn decorating_part_of_a_ligature_neither_reshapes_nor_moves_it(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let base = CodeFont {
+                font: Font::default(),
+                size: px(14.),
+                color: black(),
+            };
+            let text = "a->b".into();
+            let mut pieces = ShapedPieces::default();
+            let plain = pieces.assemble(&text, &[(0..4, HighlightStyle::default())], &base, window);
+            let shaped = pieces.count;
+
+            let decorated = HighlightStyle {
+                background_color: Some(red()),
+                underline: Some(UnderlineStyle::default()),
+                ..Default::default()
+            };
+            let highlights = [
+                (0..1, HighlightStyle::default()),
+                (1..2, decorated),
+                (2..4, HighlightStyle::default()),
+            ];
+            let marked = pieces.assemble(&text, &highlights, &base, window);
+
+            assert_eq!(pieces.count, shaped);
+            assert_eq!(marked.width(), plain.width());
+            let dash = marked.x_at(1)..marked.x_at(2);
+            assert_eq!(marked.backgrounds, [(dash.clone(), red())]);
+            assert_eq!(marked.underlines[0].0, dash);
+            assert_eq!(marked.underlines[0].1.color, Some(black()));
+        });
     }
 }

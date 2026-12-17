@@ -17,4 +17,4 @@ direnv exec . cargo run -q --release -p obelus-diff --example scroll-bench
 
 It scrolls a generated 176-file patch through the component on its own, without a window on screen,
 and prints how long each frame takes to lay out and paint. GPU work is not included. Use it to
-compare one version with another on the same machine: frames in the real app take longer.
+compare one version with another on the same machine: frames in the real app take longer. Pass a patch file after `--` to scroll that instead.

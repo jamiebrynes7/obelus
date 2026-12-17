@@ -5,16 +5,17 @@
 )]
 
 mod assembled_text;
+mod code_layer;
 mod decoration;
 mod document;
 mod language_name;
+mod line_columns;
 mod painted_row;
 mod parser;
 #[cfg(test)]
 mod parser_tests;
 mod presentation;
 mod reference_view;
-mod row_drawing;
 mod selection;
 mod state;
 mod syntax_names;
@@ -22,12 +23,12 @@ mod syntax_names;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
 pub use parser::DiffParseError;
-pub use row_drawing::RowDrawing;
 pub use state::{DiffEvent, DiffState};
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use actions::*;
+use code_layer::{CodeGeometry, CodeLayer, LineInput};
 use decoration::{GutterMarkers, SpanHighlights};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
@@ -45,9 +46,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, TextRun, Window, div, list, point,
     prelude::FluentBuilder as _, px,
 };
-use painted_row::{Gutters, LineCell, PaintedLineInput, PaintedRow, RowCell};
+use line_columns::LineColumns;
+use painted_row::{Gutters, LineCell, LineId, PaintedRow, RowCell};
 use presentation::FilePresentation;
-use selection::{CodeText, SelectionLayer};
 use state::{DisplayRow, EXPANSION_LINES, FoldExpansion, LayoutKey, SelectedLines};
 
 mod actions {
@@ -116,9 +117,7 @@ pub enum DiffMode {
 pub enum DiffHoverHighlight {
     #[default]
     None,
-    Line,
     LineNumber,
-    Both,
 }
 
 #[derive(Clone)]
@@ -320,19 +319,18 @@ fn render_diff(
     let mode = state.mode();
     let marker_lane = !props.gutter_markers.is_empty() && props.gutter_marker_content.is_some();
     let lane_width = if marker_lane { row_height } else { px(0.) };
+    let column_count = if mode == DiffMode::Split { 2 } else { 1 };
+    let columns = LineColumns {
+        gutters: 2 / column_count,
+        gutter_width,
+        lane_width,
+        rem,
+    };
+    let width_around = move |text| columns.width_around(text) * column_count as f32;
     let layout = LayoutKey::new(rem, font_size, font_family.clone(), mode, marker_lane);
     if state.update_layout(layout, row_height) {
-        let width = measure_code_width(
-            state.files(),
-            font_size,
-            &font_family,
-            gutter_width,
-            lane_width,
-            mode,
-            window,
-            cx,
-        );
-        state.set_content_width(width);
+        let width = measure_text_width(state.files(), font_size, &font_family, window, cx);
+        state.set_content_width(width_around(width));
     }
     state.sync_annotations(&props.annotations.items);
     let viewport_width = state.viewport().width;
@@ -351,12 +349,12 @@ fn render_diff(
         files: state.files().to_vec(),
         presentations: state.presentations().to_vec(),
         mode,
-        content_width,
         column_width,
         split_offset,
         font_size,
         row_height,
         gutter_width,
+        lane_width,
         hover_highlight: props.hover_highlight,
         header: props.header,
         annotations: props.annotations.clone(),
@@ -369,10 +367,9 @@ fn render_diff(
         selected: state.selected_span(),
         geometry: state.geometry().clone(),
         pieces: state.pieces().clone(),
-        drawing: RowDrawing::current(cx),
         state: cx.entity(),
     });
-    let painted_input = PaintedLineInput {
+    let line_input = LineInput {
         state: cx.entity(),
         on_line_hover: code.on_line_hover.clone(),
     };
@@ -421,7 +418,7 @@ fn render_diff(
         .min_h_0()
         .min_w_0()
         .flex_1()
-        .child(SelectionLayer::new(
+        .child(CodeLayer::new(
             div()
                 .id("diff-horizontal")
                 .size_full()
@@ -434,9 +431,7 @@ fn render_diff(
                         &scrollbar,
                         list(scrollbar.clone(), move |ix, window, cx| {
                             let row = &rows[ix];
-                            if let Some(painted) = painted_row(row, &code, window, cx) {
-                                return painted;
-                            }
+                            code.geometry.borrow_mut().begin_pass();
                             div()
                                 .id(("diff-file", row.file()))
                                 .w_full()
@@ -456,7 +451,7 @@ fn render_diff(
             horizontal.clone(),
             state.selection().clone(),
             state.geometry().clone(),
-            painted_input,
+            line_input,
         ))
         .when(has_rows, |this| {
             this.child(
@@ -576,8 +571,7 @@ fn render_diff(
                         state.update(cx, |state, cx| {
                             let rehinted = state.keep_row_height_hint();
                             let painted = state.geometry().borrow().painted_width();
-                            let painted = code_width(painted, gutter_width, lane_width, rem, mode);
-                            if state.record_paint(bounds.size, painted) || rehinted {
+                            if state.record_paint(bounds.size, width_around(painted)) || rehinted {
                                 cx.notify();
                             }
                         });
@@ -621,12 +615,12 @@ struct CodePresentation {
     files: Vec<DiffFile>,
     presentations: Vec<Option<Arc<FilePresentation>>>,
     mode: DiffMode,
-    content_width: Pixels,
     column_width: Pixels,
     split_offset: Option<Pixels>,
     font_size: Pixels,
     row_height: Pixels,
     gutter_width: Pixels,
+    lane_width: Pixels,
     hover_highlight: DiffHoverHighlight,
     header: HeaderSlots,
     annotations: Rc<Annotations>,
@@ -637,20 +631,23 @@ struct CodePresentation {
     on_line_hover: Option<HoverHandler>,
     selection: gpui_kit::base::TextSelectionHandle,
     selected: Option<SelectedLines>,
-    geometry: Rc<std::cell::RefCell<selection::SelectionGeometry>>,
+    geometry: Rc<std::cell::RefCell<CodeGeometry>>,
     pieces: Rc<std::cell::RefCell<assembled_text::ShapedPieces>>,
-    drawing: RowDrawing,
     state: Entity<DiffState>,
 }
 
 impl CodePresentation {
     fn position(&self, file: usize, side: DiffSide, ix: usize) -> DiffLinePosition {
-        let document = &self.files[file];
-        DiffLinePosition::new(
-            document.path().clone(),
-            side,
-            document.line_number(side, ix),
-        )
+        LineId { file, side, ix }.position(&self.files)
+    }
+
+    fn columns(&self, gutters: usize, rem: Pixels) -> LineColumns {
+        LineColumns {
+            gutters,
+            gutter_width: self.gutter_width,
+            lane_width: self.lane_width,
+            rem,
+        }
     }
 
     fn marker_at(&self, file: usize, side: DiffSide, ix: usize) -> Option<&DiffGutterMarker> {
@@ -665,28 +662,10 @@ impl CodePresentation {
     }
 }
 
-fn code_width(
-    width: Pixels,
-    gutter_width: Pixels,
-    lane_width: Pixels,
-    rem: Pixels,
-    mode: DiffMode,
-) -> Pixels {
-    if mode == DiffMode::Split {
-        (width + gutter_width + lane_width + rem * 2.) * 2.
-    } else {
-        width + gutter_width * 2. + lane_width + rem * 2.
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn measure_code_width(
+fn measure_text_width(
     files: &[DiffFile],
     font_size: Pixels,
     family: &SharedString,
-    gutter_width: Pixels,
-    lane_width: Pixels,
-    mode: DiffMode,
     window: &mut Window,
     cx: &App,
 ) -> Pixels {
@@ -713,7 +692,7 @@ fn measure_code_width(
         family: family.clone(),
         ..Default::default()
     };
-    let width = candidates
+    candidates
         .into_iter()
         .map(|(_, text)| {
             window
@@ -733,73 +712,152 @@ fn measure_code_width(
                 )
                 .width
         })
-        .fold(px(0.), Pixels::max);
-    code_width(width, gutter_width, lane_width, window.rem_size(), mode)
+        .fold(px(0.), Pixels::max)
 }
 
-fn painted_row(
-    row: &DisplayRow,
-    code: &Rc<CodePresentation>,
+fn render_code_row(
+    file: usize,
+    sides: [Option<usize>; 2],
+    changed: bool,
+    code: Rc<CodePresentation>,
     window: &mut Window,
     cx: &mut App,
-) -> Option<AnyElement> {
-    if code.drawing != RowDrawing::Painted {
-        return None;
-    }
-    let DisplayRow::Code {
-        file,
-        original,
-        modified,
-        changed,
-    } = *row
-    else {
-        return None;
-    };
+) -> AnyElement {
+    let [original, modified] = sides;
     let single_column = code.files[file].is_single_column();
-    let lines: &[(DiffSide, Option<usize>, Option<usize>)] = &[
-        (DiffSide::Original, original, modified),
-        (DiffSide::Modified, modified, original),
-    ];
-    for (side, ix, other_ix) in lines {
-        let Some(ix) = *ix else { continue };
-        let other_ix = if code.mode == DiffMode::Split && !single_column {
-            *other_ix
-        } else {
-            code.files[file].lines(*side)[ix].counterpart()
-        };
-        if code.marker_at(file, *side, ix).is_some()
-            || !line_extras(file, *side, ix, other_ix, changed, code, window, cx).is_empty()
-        {
-            return None;
-        }
+    if code.mode == DiffMode::Split && !single_column {
+        let cells = [
+            (DiffSide::Original, original, modified),
+            (DiffSide::Modified, modified, original),
+        ]
+        .map(|(side, ix, other_ix)| match ix {
+            Some(ix) => (
+                line_cell(
+                    file,
+                    side,
+                    ix,
+                    changed,
+                    [Some((side, Some(ix))), None],
+                    &code,
+                    window,
+                    cx,
+                ),
+                line_extras(file, side, ix, other_ix, changed, &code, window, cx),
+            ),
+            None => (RowCell::Empty, Vec::new()),
+        });
+        let [(old_cell, old_extras), (new_cell, new_extras)] = cells;
+        let has_extras = !old_extras.is_empty() || !new_extras.is_empty();
+        let below = has_extras.then(|| {
+            h_flex()
+                .items_stretch()
+                .w_full()
+                .when_some(code.split_offset, |this, offset| {
+                    this.relative().left(offset)
+                })
+                .child(
+                    side_below(DiffSide::Original, original, old_extras, &code, cx)
+                        .border_r_1()
+                        .border_color(cx.theme().border),
+                )
+                .child(side_below(
+                    DiffSide::Modified,
+                    modified,
+                    new_extras,
+                    &code,
+                    cx,
+                ))
+        });
+        return v_flex()
+            .w_full()
+            .child(PaintedRow::new(code, file, [old_cell, new_cell]))
+            .children(below)
+            .into_any_element();
     }
-    let line = |side, ix, gutters| {
-        RowCell::Line(LineCell {
+    let (side, ix, other_ix) = match (original, modified) {
+        (original, Some(modified)) => (DiffSide::Modified, modified, original),
+        (Some(original), None) => (DiffSide::Original, original, None),
+        (None, None) => unreachable!("a code row shows at least one side"),
+    };
+    let counterpart = code.files[file].lines(side)[ix].counterpart();
+    let extras = line_extras(file, side, ix, counterpart, changed, &code, window, cx);
+    let other_extras = other_ix.filter(|_| !changed).map(|other_ix| {
+        let annotations = line_annotations(file, side.other(), other_ix, &code, window, cx);
+        (other_ix, annotations)
+    });
+    let gutters = unified_gutters(original, modified, single_column);
+    let cell = line_cell(file, side, ix, changed, gutters, &code, window, cx);
+    v_flex()
+        .w_full()
+        .child(PaintedRow::new(code, file, [cell]))
+        .when(!extras.is_empty(), |this| {
+            this.child(below_line(side, ix, extras))
+        })
+        .children(
+            other_extras
+                .filter(|(_, annotations)| !annotations.is_empty())
+                .map(|(other_ix, annotations)| below_line(side.other(), other_ix, annotations)),
+        )
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn line_cell(
+    file: usize,
+    side: DiffSide,
+    ix: usize,
+    changed: bool,
+    gutters: Gutters,
+    code: &CodePresentation,
+    window: &mut Window,
+    cx: &mut App,
+) -> RowCell {
+    let marker = gutters
+        .iter()
+        .flatten()
+        .find_map(|(side, ix)| code.marker_at(file, *side, (*ix)?))
+        .zip(code.gutter_marker_content.as_ref())
+        .map(|(marker, render)| render(marker, window, cx));
+    RowCell::Line {
+        line: LineCell {
             side,
             ix,
             changed,
             gutters,
+        },
+        marker,
+    }
+}
+
+fn side_below(
+    side: DiffSide,
+    ix: Option<usize>,
+    extras: Vec<AnyElement>,
+    code: &CodePresentation,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .w(code.column_width)
+        .min_w_0()
+        .flex_shrink_0()
+        .map(|this| match ix {
+            Some(ix) => this.child(below_line(side, ix, extras)),
+            None => this.bg(empty_side_color(cx)),
         })
-    };
-    let row = if code.mode == DiffMode::Split && !single_column {
-        let cells = [
-            (DiffSide::Original, original),
-            (DiffSide::Modified, modified),
-        ]
-        .map(|(side, ix)| {
-            ix.map_or(RowCell::Empty, |ix| {
-                line(side, ix, [Some((side, Some(ix))), None])
-            })
-        });
-        PaintedRow::new(code.clone(), file, &cells)
-    } else {
-        let (side, ix) = modified
-            .map(|ix| (DiffSide::Modified, ix))
-            .or(original.map(|ix| (DiffSide::Original, ix)))?;
-        let gutters = unified_gutters(original, modified, single_column);
-        PaintedRow::new(code.clone(), file, &[line(side, ix, gutters)])
-    };
-    Some(row.into_any_element())
+}
+
+fn below_line(side: DiffSide, ix: usize, extras: Vec<AnyElement>) -> Stateful<Div> {
+    v_flex()
+        .id(match side {
+            DiffSide::Original => ("below-old", ix),
+            DiffSide::Modified => ("below-new", ix),
+        })
+        .w_full()
+        .children(extras)
+}
+
+fn empty_side_color(cx: &App) -> Hsla {
+    cx.theme().muted.opacity(0.3)
 }
 
 fn unified_gutters(
@@ -833,53 +891,7 @@ fn render_row(
             original,
             modified,
             changed,
-        } => {
-            if code.mode == DiffMode::Split && !code.files[*file].is_single_column() {
-                h_flex()
-                    .items_stretch()
-                    .w_full()
-                    .when_some(code.split_offset, |this, offset| {
-                        this.relative().left(offset)
-                    })
-                    .child(render_cell(
-                        *file,
-                        DiffSide::Original,
-                        *original,
-                        *modified,
-                        *changed,
-                        code.clone(),
-                        window,
-                        cx,
-                    ))
-                    .child(render_cell(
-                        *file,
-                        DiffSide::Modified,
-                        *modified,
-                        *original,
-                        *changed,
-                        code,
-                        window,
-                        cx,
-                    ))
-                    .into_any_element()
-            } else {
-                let (side, ix) = match (original, modified) {
-                    (_, Some(modified)) => (DiffSide::Modified, *modified),
-                    (Some(original), None) => (DiffSide::Original, *original),
-                    (None, None) => unreachable!("a code row shows at least one side"),
-                };
-                render_unified_cell(
-                    *file,
-                    side,
-                    ix,
-                    (*original, *modified),
-                    *changed,
-                    code,
-                    window,
-                    cx,
-                )
-            }
-        }
+        } => render_code_row(*file, [*original, *modified], *changed, code, window, cx),
     }
 }
 
@@ -1202,193 +1214,12 @@ fn render_notice(file: &DiffFile, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn render_gutter(
-    file: usize,
-    side: DiffSide,
-    ix: Option<usize>,
-    code: &CodePresentation,
-    cx: &App,
-) -> AnyElement {
-    let hover = matches!(
-        code.hover_highlight,
-        DiffHoverHighlight::LineNumber | DiffHoverHighlight::Both
-    );
-    div()
-        .id(if side == DiffSide::Original {
-            "old-gutter"
-        } else {
-            "new-gutter"
-        })
-        .flex_shrink_0()
-        .w(code.gutter_width)
-        .pr_1()
-        .when(hover, |this| {
-            this.hover(|this| this.bg(cx.theme().list_hover))
-        })
-        .when_some(ix, |this, ix| {
-            let position = code.position(file, side, ix);
-            let down = code.state.clone();
-            let moved = code.state.clone();
-            let dragged = position.clone();
-            this.child(
-                div()
-                    .id(("line", ix))
-                    .test_support()
-                    .w_full()
-                    .h(code.row_height)
-                    .px_1()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .text_size(code.font_size)
-                    .text_color(cx.theme().muted_foreground)
-                    .hover(|this| this.text_color(cx.theme().foreground))
-                    .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(
-                        format!(
-                            "Select {side} line {line}",
-                            side = side_label(side),
-                            line = position.line()
-                        )
-                        .to_string(),
-                    )
-                    .child(position.line().to_string())
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        down.update(cx, |state, cx| {
-                            state.begin_line_selection(
-                                position.clone(),
-                                event.modifiers.shift,
-                                window,
-                                cx,
-                            )
-                        })
-                    })
-                    .on_mouse_move(move |event, _, cx| {
-                        if event.pressed_button == Some(MouseButton::Left) {
-                            moved.update(cx, |state, cx| {
-                                state.drag_line_selection(dragged.clone(), cx)
-                            })
-                        }
-                    }),
-            )
-        })
-        .into_any_element()
-}
-
 fn side_label(side: DiffSide) -> &'static str {
     if side == DiffSide::Original {
         "Original"
     } else {
         "Modified"
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_cell(
-    file: usize,
-    side: DiffSide,
-    ix: Option<usize>,
-    other_ix: Option<usize>,
-    changed: bool,
-    code: Rc<CodePresentation>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let cell = v_flex()
-        .w(code.column_width)
-        .min_w_0()
-        .flex_shrink_0()
-        .when(side == DiffSide::Original, |this| {
-            this.border_r_1().border_color(cx.theme().border)
-        })
-        .when(ix.is_none(), |this| {
-            this.bg(cx.theme().muted.opacity(0.3))
-                .child(div().h(code.row_height))
-        });
-    let Some(ix) = ix else {
-        return cell.into_any_element();
-    };
-    cell.id((
-        if side == DiffSide::Original {
-            "old"
-        } else {
-            "new"
-        },
-        ix,
-    ))
-    .child(code_line(
-        file,
-        side,
-        ix,
-        changed,
-        code.clone(),
-        [Some((side, Some(ix))), None],
-        window,
-        cx,
-    ))
-    .children(line_extras(
-        file, side, ix, other_ix, changed, &code, window, cx,
-    ))
-    .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_unified_cell(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    pair: (Option<usize>, Option<usize>),
-    changed: bool,
-    code: Rc<CodePresentation>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let (original, modified) = pair;
-    let single_column = code.files[file].is_single_column();
-    let counterpart = code.files[file].lines(side)[ix].counterpart();
-    let other_ix = if side == DiffSide::Original {
-        modified
-    } else {
-        original
-    };
-    let mut extras = line_extras(file, side, ix, counterpart, changed, &code, window, cx);
-    if !changed && let Some(other_ix) = other_ix {
-        extras.extend(line_annotations(
-            file,
-            side.other(),
-            other_ix,
-            &code,
-            window,
-            cx,
-        ));
-    }
-    let gutters = unified_gutters(original, modified, single_column);
-    v_flex()
-        .w(if single_column {
-            code.content_width
-        } else {
-            code.column_width
-        })
-        .id((
-            if side == DiffSide::Original {
-                "old"
-            } else {
-                "new"
-            },
-            ix,
-        ))
-        .child(code_line(
-            file,
-            side,
-            ix,
-            changed,
-            code.clone(),
-            gutters,
-            window,
-            cx,
-        ))
-        .children(extras)
-        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1514,180 +1345,6 @@ impl LineLook {
             ),
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn code_line(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    changed: bool,
-    code: Rc<CodePresentation>,
-    gutters: Gutters,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    if code.drawing == RowDrawing::Painted {
-        return painted_line_with_marker(file, side, ix, changed, code, gutters, window, cx);
-    }
-    let document = &code.files[file];
-    let LineLook {
-        status,
-        selected,
-        highlights,
-        text_side,
-        text_ix,
-        description,
-    } = LineLook::resolve(file, side, ix, changed, &gutters, &code, cx);
-    let position = code.position(file, text_side, text_ix);
-    let source_line = &document.lines(text_side)[text_ix];
-    let split_offset = code
-        .split_offset
-        .filter(|_| code.mode == DiffMode::Split && !document.is_single_column());
-    let text = div().flex().flex_row().flex_shrink_0().children(
-        source_line
-            .chunk_ranges()
-            .enumerate()
-            .map(|(chunk_ix, range)| {
-                CodeText::new(
-                    ("code", chunk_ix).into(),
-                    document.clone(),
-                    file,
-                    text_side,
-                    text_ix,
-                    range,
-                    highlights.clone(),
-                    code.selection.clone(),
-                    code.geometry.clone(),
-                )
-            }),
-    );
-    let indent = div().w_2().flex_shrink_0();
-    let hover_line = matches!(
-        code.hover_highlight,
-        DiffHoverHighlight::Line | DiffHoverHighlight::Both
-    );
-    let positions: Vec<_> = gutters
-        .iter()
-        .flatten()
-        .filter_map(|(side, ix)| ix.map(|ix| code.position(file, *side, ix)))
-        .collect();
-    let marker_lane = code.gutter_marker_content.clone().map(|render| {
-        let marker = positions
-            .iter()
-            .find_map(|position| code.gutter_markers.at(position));
-        div()
-            .id("marker-lane")
-            .flex_shrink_0()
-            .size(code.row_height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(marker, |this, marker| {
-                this.child(render(marker, window, cx))
-            })
-    });
-    let source = div()
-        .id("source")
-        .test_support()
-        .flex_shrink_0()
-        .when_some(split_offset, |this, offset| this.relative().left(-offset))
-        .role(gpui_kit::accesskit::Role::Label)
-        .aria_value(source_line.text().clone())
-        .aria_description(description)
-        .child(text);
-    h_flex()
-        .id("line-row")
-        .group("diff-line")
-        .relative()
-        .w_full()
-        .px_2()
-        .h(code.row_height)
-        .whitespace_nowrap()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_size(code.font_size)
-        .line_height(code.row_height)
-        .when(changed, |this| this.bg(status.opacity(0.12)))
-        .when(selected, |this| this.bg(cx.theme().selection))
-        .when(hover_line && !selected, |this| {
-            this.hover(|this| this.bg(cx.theme().list_hover))
-        })
-        .when_some(code.on_line_hover.clone(), |this, handler| {
-            let position = position.clone();
-            this.on_hover(move |hovered, window, cx| {
-                handler(hovered.then_some(&position), window, cx)
-            })
-        })
-        .children(
-            gutters
-                .into_iter()
-                .flatten()
-                .map(|(side, ix)| render_gutter(file, side, ix, &code, cx)),
-        )
-        .children(marker_lane)
-        .child(indent)
-        .map(|this| {
-            if split_offset.is_some() {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .child(source),
-                )
-            } else {
-                this.child(source)
-            }
-        })
-        .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn painted_line_with_marker(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    changed: bool,
-    code: Rc<CodePresentation>,
-    gutters: Gutters,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let gutters_width = code.gutter_width * gutters.iter().flatten().count() as f32;
-    let marker = gutters
-        .iter()
-        .flatten()
-        .find_map(|(side, ix)| code.marker_at(file, *side, (*ix)?))
-        .zip(code.gutter_marker_content.as_ref())
-        .map(|(marker, render)| render(marker, window, cx));
-    let row_height = code.row_height;
-    let cell = RowCell::Line(LineCell {
-        side,
-        ix,
-        changed,
-        gutters,
-    });
-    div()
-        .id("line-row")
-        .group("diff-line")
-        .relative()
-        .w_full()
-        .h(row_height)
-        .child(PaintedRow::new(code, file, &[cell]))
-        .children(marker.map(|marker| {
-            div()
-                .absolute()
-                .top_0()
-                .left(window.rem_size() / 2. + gutters_width)
-                .size(row_height)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(marker)
-        }))
-        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1820,9 +1477,9 @@ mod header_tests;
 #[cfg(test)]
 mod newline_tests;
 #[cfg(test)]
-mod review_tests;
+mod painted_row_tests;
 #[cfg(test)]
-mod row_drawing_tests;
+mod review_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]

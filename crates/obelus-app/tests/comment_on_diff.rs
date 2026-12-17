@@ -40,6 +40,13 @@ impl Gutter {
         }
     }
 
+    fn below(self) -> &'static str {
+        match self {
+            Self::Old => "below-old",
+            Self::New => "below-new",
+        }
+    }
+
     fn gutter(self) -> &'static str {
         match self {
             Self::Old => "old-gutter",
@@ -485,11 +492,18 @@ fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: D
 
 fn comment_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
     let scope = ElementId::from(AnnotationId::Drafted(annotation));
-    let row = ElementId::from((last_line.side.row(), last_line.shown_at));
-    window
-        .find_all("saved-comment")
-        .iter()
-        .any(|comment_box| comment_box.path().contains(&scope) && comment_box.path().contains(&row))
+    let below = ElementId::from((last_line.side.below(), last_line.shown_at));
+    let line = window
+        .find_all("source")
+        .into_iter()
+        .find(|source| source.path().contains(&row_id(last_line)));
+    window.find_all("saved-comment").iter().any(|comment_box| {
+        comment_box.path().contains(&scope)
+            && comment_box.path().contains(&below)
+            && line
+                .as_ref()
+                .is_some_and(|line| line.bounds().bottom() <= comment_box.bounds().top())
+    })
 }
 
 #[gpui_kit::test]

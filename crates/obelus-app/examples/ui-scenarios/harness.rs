@@ -143,13 +143,6 @@ impl Harness {
     }
 
     pub fn capture_last_frame(mut self, png: &Path) -> anyhow::Result<()> {
-        if std::env::var_os("OBELUS_PAINTED_ROWS").is_some() {
-            self.update_window(|_, cx| obelus_diff::RowDrawing::Painted.apply(cx))?;
-            for _ in 0..3 {
-                self.cx.run_until_parked();
-                self.update_window(|window, cx| window.render_frame(cx))?;
-            }
-        }
         self.cx
             .capture_screenshot(self.window)?
             .save(png)

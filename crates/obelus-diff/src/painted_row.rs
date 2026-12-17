@@ -1,23 +1,20 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::rc::Rc;
 
 use gpui_kit::accesskit::{self, Action, NodeId, Role};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    App, Bounds, Element, ElementId, Font, GlobalElementId, Hsla, InspectorElementId, LayoutId,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, Pixels, Point, SharedString,
-    Style, Window, fill, point, px, relative, size,
+    AnyElement, App, Bounds, Element, ElementId, Font, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement as _, LayoutId, ParentElement as _, Pixels, Point,
+    SharedString, Style, Styled as _, Window, div, fill, point, px, relative, size,
 };
 use smallvec::SmallVec;
 
 use super::{
-    CodePresentation, DiffHoverHighlight, DiffLinePosition, DiffSide, HoverHandler, LineLook,
-    assembled_text::{AssembledText, CodeFont, ShapedPieces},
-    selection::{CodeRun, RunText, SelectionGeometry, merge_highlights, selection_in_line},
+    CodePresentation, DiffFile, DiffHoverHighlight, DiffLinePosition, DiffSide, LineLook,
+    assembled_text::{AssembledText, CodeFont},
+    document::SourceLine,
+    selection::{merge_highlights, selection_in_line},
     side_label,
-    state::{DiffState, encode_key},
 };
 
 pub(crate) type Gutters = [Option<(DiffSide, Option<usize>)>; 2];
@@ -30,22 +27,24 @@ pub(crate) struct LineCell {
     pub gutters: Gutters,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) enum RowCell {
-    Line(LineCell),
+    Line {
+        line: LineCell,
+        marker: Option<AnyElement>,
+    },
     Empty,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct LineId {
-    file: usize,
-    side: DiffSide,
-    ix: usize,
+    pub file: usize,
+    pub side: DiffSide,
+    pub ix: usize,
 }
 
 impl LineId {
-    fn position(self, code_files: &[super::DiffFile]) -> DiffLinePosition {
-        let file = &code_files[self.file];
+    pub(crate) fn position(self, files: &[DiffFile]) -> DiffLinePosition {
+        let file = &files[self.file];
         DiffLinePosition::new(
             file.path().clone(),
             self.side,
@@ -54,38 +53,62 @@ impl LineId {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LineHover {
+    pub line: Option<LineId>,
+    pub gutter: Option<DiffSide>,
+    pub number: Option<LineId>,
+}
+
+struct GutterTarget {
+    side: DiffSide,
+    bounds: Bounds<Pixels>,
+    number: Option<(LineId, Bounds<Pixels>)>,
+}
+
 pub(crate) struct PaintedLine {
-    text_line: LineId,
-    visible: Bounds<Pixels>,
-    numbers: SmallVec<[(Bounds<Pixels>, LineId); 2]>,
-    marker_lane: Option<Bounds<Pixels>>,
+    pub id: LineId,
+    pub document: DiffFile,
+    pub text: Rc<AssembledText>,
+    pub text_bounds: Bounds<Pixels>,
+    pub visible_text: Bounds<Pixels>,
+    pub line_height: Pixels,
+    pub marker_lane: Option<Bounds<Pixels>>,
+    visible_row: Bounds<Pixels>,
+    gutters: SmallVec<[GutterTarget; 2]>,
 }
 
-#[derive(Default)]
-pub(crate) struct PaintedLines {
-    lines: Vec<PaintedLine>,
-    hovered: Cell<Option<LineId>>,
-    hovered_number: Cell<Option<LineId>>,
-}
-
-impl PaintedLines {
-    pub(crate) fn clear(&mut self) {
-        self.lines.clear();
+impl PaintedLine {
+    pub(crate) fn source_line(&self) -> &SourceLine {
+        &self.document.lines(self.id.side)[self.id.ix]
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+    pub(crate) fn nearest_index(&self, position: Point<Pixels>) -> usize {
+        if position.y < self.text_bounds.top() {
+            0
+        } else if position.y > self.text_bounds.bottom() {
+            self.source_line().display().len()
+        } else {
+            self.text
+                .nearest_index(position.x - self.text_bounds.left())
+        }
     }
 
-    fn line_at(&self, at: Point<Pixels>) -> Option<&PaintedLine> {
-        self.lines.iter().find(|line| line.visible.contains(&at))
-    }
-
-    fn number_at(&self, at: Point<Pixels>) -> Option<LineId> {
-        self.line_at(at)?
-            .numbers
+    pub(crate) fn hover_at(&self, at: Point<Pixels>) -> Option<LineHover> {
+        if !self.visible_row.contains(&at) {
+            return None;
+        }
+        let gutter = self
+            .gutters
             .iter()
-            .find_map(|(bounds, line)| bounds.contains(&at).then_some(*line))
+            .find(|gutter| gutter.bounds.contains(&at));
+        Some(LineHover {
+            line: Some(self.id),
+            gutter: gutter.map(|gutter| gutter.side),
+            number: gutter
+                .and_then(|gutter| gutter.number)
+                .and_then(|(line, target)| target.contains(&at).then_some(line)),
+        })
     }
 }
 
@@ -93,55 +116,346 @@ pub(crate) struct PaintedRow {
     code: Rc<CodePresentation>,
     file: usize,
     cells: SmallVec<[RowCell; 2]>,
-    key: u64,
+    id: ElementId,
 }
 
 impl PaintedRow {
-    pub(crate) fn new(code: Rc<CodePresentation>, file: usize, cells: &[RowCell]) -> Self {
-        let key = cells
-            .iter()
-            .find_map(|cell| match cell {
-                RowCell::Line(line) => Some(encode_key(file, line.side, line.ix)),
-                RowCell::Empty => None,
-            })
-            .unwrap_or_default();
+    pub(crate) fn new(
+        code: Rc<CodePresentation>,
+        file: usize,
+        cells: impl IntoIterator<Item = RowCell>,
+    ) -> Self {
+        let cells: SmallVec<[RowCell; 2]> = cells.into_iter().collect();
+        let first = cells.iter().find_map(|cell| match cell {
+            RowCell::Line { line, .. } => Some((line.side, line.ix)),
+            RowCell::Empty => None,
+        });
+        let id = match first {
+            Some((DiffSide::Original, ix)) => ("old-row", ix).into(),
+            Some((DiffSide::Modified, ix)) => ("new-row", ix).into(),
+            None => "empty-row".into(),
+        };
         Self {
             code,
             file,
-            cells: SmallVec::from_slice(cells),
-            key,
+            cells,
+            id,
         }
     }
 
     fn is_split(&self) -> bool {
         self.cells.len() > 1
     }
+
+    fn cell_bounds(&self, column: usize, row: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+        if !self.is_split() {
+            return row;
+        }
+        let column_left = row.left()
+            + self.code.split_offset.unwrap_or_default()
+            + self.code.column_width * column as f32;
+        let left = window.pixel_snap(column_left);
+        let right = window.pixel_snap(column_left + self.code.column_width);
+        Bounds::new(point(left, row.top()), size(right - left, row.size.height))
+    }
+
+    fn place_line(
+        &self,
+        cell: LineCell,
+        bounds: Bounds<Pixels>,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) -> PlacedLine {
+        let code = &self.code;
+        let file = self.file;
+        let document = &code.files[file];
+        let look = LineLook::resolve(
+            file,
+            cell.side,
+            cell.ix,
+            cell.changed,
+            &cell.gutters,
+            code,
+            cx,
+        );
+        let columns = code.columns(cell.gutters.iter().flatten().count(), window.rem_size());
+        let text_top = window.pixel_snap(bounds.top() + (bounds.size.height - line_height) / 2.);
+
+        let gutters: SmallVec<[PlacedGutter; 2]> = cell
+            .gutters
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(column, (side, ix))| {
+                let bounds = Bounds::new(
+                    point(bounds.left() + columns.gutter_left(column), bounds.top()),
+                    size(columns.gutter_width, bounds.size.height),
+                );
+                PlacedGutter {
+                    side,
+                    bounds,
+                    number: ix.map(|ix| {
+                        self.place_number(LineId { file, side, ix }, bounds, text_top, window, cx)
+                    }),
+                }
+            })
+            .collect();
+        let marker_lane = code.gutter_marker_content.is_some().then(|| {
+            Bounds::new(
+                point(bounds.left() + columns.lane_left(), bounds.top()),
+                size(columns.lane_width, bounds.size.height),
+            )
+        });
+
+        let id = LineId {
+            file,
+            side: look.text_side,
+            ix: look.text_ix,
+        };
+        let line = &document.lines(id.side)[id.ix];
+        let mut layers = look.highlights;
+        layers.extend(selection_in_line(&code.selection, file, id.side, line, cx));
+        let text = code.pieces.borrow_mut().assemble_line(
+            id,
+            line.display(),
+            merge_highlights(line.display().len(), layers),
+            code_font(code, cx.theme().foreground, cx),
+            window,
+        );
+        let text_left = bounds.left() + columns.text_left();
+        let mask = window.content_mask().bounds;
+        let (scrolled, text_clip) = match code.split_offset.filter(|_| self.is_split()) {
+            Some(offset) => {
+                let column = Bounds::from_corners(
+                    point(window.pixel_snap(text_left), bounds.top()),
+                    point(bounds.right() - window.rem_size() / 2., bounds.bottom()),
+                );
+                (offset, column.intersect(&mask))
+            }
+            None => (px(0.), mask),
+        };
+        let text_bounds = Bounds::new(
+            point(window.pixel_snap(text_left - scrolled), text_top),
+            size(text.width().ceil(), line_height),
+        );
+        code.geometry.borrow_mut().place(PaintedLine {
+            id,
+            document: document.clone(),
+            text: text.clone(),
+            text_bounds,
+            visible_text: text_bounds.intersect(&text_clip),
+            line_height,
+            marker_lane,
+            visible_row: bounds.intersect(&mask),
+            gutters: gutters
+                .iter()
+                .map(|gutter| GutterTarget {
+                    side: gutter.side,
+                    bounds: gutter.bounds.intersect(&mask),
+                    number: gutter
+                        .number
+                        .as_ref()
+                        .map(|number| (number.line, number.target.intersect(&mask))),
+                })
+                .collect(),
+        });
+        PlacedLine {
+            id,
+            column: cell.side,
+            bounds,
+            background: if look.selected {
+                Some(cx.theme().selection)
+            } else {
+                cell.changed.then(|| look.status.opacity(0.12))
+            },
+            gutters,
+            marker_lane,
+            text,
+            text_bounds,
+            text_clip,
+            spoken: line.text().clone(),
+            description: look.description,
+            has_marker: false,
+        }
+    }
+
+    fn place_number(
+        &self,
+        line: LineId,
+        gutter: Bounds<Pixels>,
+        text_top: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) -> PlacedNumber {
+        let quarter = window.rem_size() / 4.;
+        let number = self.code.files[line.file].line_number(line.side, line.ix);
+        let number = SharedString::from(number.to_string());
+        let digits = self.code.pieces.borrow_mut().assemble(
+            &number,
+            &[(0..number.len(), Default::default())],
+            &code_font(&self.code, cx.theme().muted_foreground, cx),
+            window,
+        );
+        let target = Bounds::new(
+            gutter.origin,
+            size(gutter.size.width - quarter, gutter.size.height),
+        );
+        let left = target.right() - quarter - digits.width().ceil();
+        PlacedNumber {
+            line,
+            target,
+            origin: point(window.pixel_snap(left), text_top),
+            digits,
+            label: format!(
+                "Select {} line {}",
+                side_label(line.side),
+                self.code.files[line.file].line_number(line.side, line.ix)
+            ),
+        }
+    }
 }
 
 struct PlacedNumber {
     line: LineId,
-    cell: Bounds<Pixels>,
     target: Bounds<Pixels>,
     digits: AssembledText,
     origin: Point<Pixels>,
+    label: String,
+}
+
+struct PlacedGutter {
+    side: DiffSide,
+    bounds: Bounds<Pixels>,
+    number: Option<PlacedNumber>,
 }
 
 struct PlacedLine {
+    id: LineId,
+    column: DiffSide,
     bounds: Bounds<Pixels>,
     background: Option<Hsla>,
-    numbers: SmallVec<[PlacedNumber; 2]>,
+    gutters: SmallVec<[PlacedGutter; 2]>,
+    marker_lane: Option<Bounds<Pixels>>,
     text: Rc<AssembledText>,
-    text_origin: Point<Pixels>,
+    text_bounds: Bounds<Pixels>,
     text_clip: Bounds<Pixels>,
     spoken: SharedString,
     description: String,
+    has_marker: bool,
+}
+
+impl PlacedLine {
+    fn numbers(&self) -> impl Iterator<Item = &PlacedNumber> {
+        self.gutters
+            .iter()
+            .filter_map(|gutter| gutter.number.as_ref())
+    }
+
+    fn place_over(
+        &self,
+        row: (DiffSide, usize),
+        marker: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let marker = self.marker_lane.zip(marker).map(|(lane, marker)| {
+            over(lane, self.bounds.origin)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(marker)
+        });
+        if marker.is_none() && !cfg!(feature = "test-support") {
+            return None;
+        }
+        let shown_over = div()
+            .id(row_id(row.0, row.1))
+            .group("diff-line")
+            .relative()
+            .size_full();
+        #[cfg(feature = "test-support")]
+        let shown_over = shown_over.children(self.test_marks());
+        let mut shown_over = shown_over.children(marker).into_any_element();
+        shown_over.prepaint_as_root(self.bounds.origin, self.bounds.size.into(), window, cx);
+        Some(shown_over)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn test_marks(&self) -> Vec<AnyElement> {
+        use gpui_kit::StatefulInteractiveElement as _;
+        use gpui_kit::base::TestSupportExt as _;
+
+        let numbers = self.numbers().map(|number| {
+            div()
+                .id(match number.line.side {
+                    DiffSide::Original => "old-gutter",
+                    DiffSide::Modified => "new-gutter",
+                })
+                .child(
+                    over(number.target, self.bounds.origin)
+                        .id(("line", number.line.ix))
+                        .test_support()
+                        .aria_label(number.label.clone()),
+                )
+                .into_any_element()
+        });
+        let source = over(self.text_bounds, self.bounds.origin)
+            .id("source")
+            .test_support()
+            .aria_value(self.spoken.clone())
+            .into_any_element();
+        numbers.chain([source]).collect()
+    }
+
+    fn paint(
+        &self,
+        hover: LineHover,
+        highlight: DiffHoverHighlight,
+        line_height: Pixels,
+        window: &mut Window,
+        cx: &App,
+    ) {
+        if let Some(background) = self.background {
+            window.paint_quad(fill(self.bounds, background));
+        }
+        let hovered_gutter = (hover.line == Some(self.id)
+            && highlight == DiffHoverHighlight::LineNumber)
+            .then_some(hover.gutter)
+            .flatten();
+        for gutter in &self.gutters {
+            if hovered_gutter == Some(gutter.side) {
+                window.paint_quad(fill(gutter.bounds, cx.theme().list_hover));
+            }
+        }
+        let clip = gpui_kit::ContentMask {
+            bounds: self.text_clip,
+        };
+        let origin = self.text_bounds.origin;
+        window.with_content_mask(Some(clip), |window| {
+            self.text.paint_backgrounds(origin, line_height, window)
+        });
+        window.paint_layer(|window| {
+            for number in self.numbers() {
+                let recolor = (hover.number == Some(number.line)).then_some(cx.theme().foreground);
+                number
+                    .digits
+                    .paint_glyphs(number.origin, line_height, recolor, window);
+            }
+            window.with_content_mask(Some(clip), |window| {
+                self.text.paint_glyphs(origin, line_height, None, window)
+            });
+        });
+    }
 }
 
 pub(crate) struct PlacedRow {
     lines: SmallVec<[PlacedLine; 2]>,
+    over_lines: SmallVec<[AnyElement; 2]>,
     empty: SmallVec<[Bounds<Pixels>; 1]>,
     divider: Option<Bounds<Pixels>>,
     line_height: Pixels,
+    scale: f32,
     number_nodes: Vec<(NodeId, LineId)>,
 }
 
@@ -156,150 +470,46 @@ fn code_font(code: &CodePresentation, color: Hsla, cx: &App) -> CodeFont {
     }
 }
 
-fn place_line(
-    cell: LineCell,
-    bounds: Bounds<Pixels>,
-    line_height: Pixels,
-    row: &PaintedRow,
-    pieces: &RefCell<ShapedPieces>,
-    window: &mut Window,
-    cx: &App,
-) -> PlacedLine {
-    let code = &row.code;
-    let file = row.file;
-    let document = &code.files[file];
-    let LineCell {
-        side,
-        ix,
-        changed,
-        gutters,
-    } = cell;
-    let look = LineLook::resolve(file, side, ix, changed, &gutters, code, cx);
-    let padding = window.rem_size() / 2.;
-    let quarter = window.rem_size() / 4.;
-    let text_top = window.pixel_snap(bounds.top() + (bounds.size.height - line_height) / 2.);
-    let mut x = bounds.left() + padding;
-
-    let numbers_font = code_font(code, cx.theme().muted_foreground, cx);
-    let mut numbers: SmallVec<[PlacedNumber; 2]> = SmallVec::new();
-    for (side, ix) in gutters.into_iter().flatten() {
-        let cell = Bounds::new(
-            point(x, bounds.top()),
-            size(code.gutter_width, bounds.size.height),
-        );
-        x += code.gutter_width;
-        let Some(ix) = ix else { continue };
-        let number = SharedString::from(document.line_number(side, ix).to_string());
-        let digits = pieces.borrow_mut().assemble(
-            &number,
-            &[(0..number.len(), Default::default())],
-            &numbers_font,
-            window,
-        );
-        let target = Bounds::new(
-            cell.origin,
-            size(cell.size.width - quarter, cell.size.height),
-        );
-        let left = target.right() - quarter - digits.width().ceil();
-        numbers.push(PlacedNumber {
-            line: LineId { file, side, ix },
-            cell,
-            target,
-            origin: point(window.pixel_snap(left), text_top),
-            digits,
-        });
-    }
-    let marker_lane = code.gutter_marker_content.is_some().then(|| {
-        let lane = Bounds::new(
-            point(x, bounds.top()),
-            size(code.row_height, bounds.size.height),
-        );
-        x += code.row_height;
-        lane
-    });
-    x += padding;
-
-    let line = &document.lines(look.text_side)[look.text_ix];
-    let text = line.display();
-    let mut layers = look.highlights;
-    layers.extend(selection_in_line(
-        &code.selection,
-        file,
-        look.text_side,
-        line,
-        cx,
-    ));
-    let assembled = Rc::new(pieces.borrow_mut().assemble(
-        text,
-        &merge_highlights(text.len(), layers),
-        &code_font(code, cx.theme().foreground, cx),
-        window,
-    ));
-    let split_offset = code.split_offset.filter(|_| shows_both_sides(row));
-    let text_left = window.pixel_snap(x);
-    let text_origin = point(
-        window.pixel_snap(x - split_offset.unwrap_or_default()),
-        text_top,
-    );
-    let mask = window.content_mask().bounds;
-    let text_clip = if split_offset.is_some() {
-        Bounds::from_corners(
-            point(text_left, bounds.top()),
-            point(bounds.right() - padding, bounds.bottom()),
-        )
-        .intersect(&mask)
-    } else {
-        mask
-    };
-    let text_bounds = Bounds::new(text_origin, size(assembled.width().ceil(), line_height));
-
-    let text_line = LineId {
-        file,
-        side: look.text_side,
-        ix: look.text_ix,
-    };
-    let mut geometry = code.geometry.borrow_mut();
-    geometry.runs.push(CodeRun {
-        file,
-        side: look.text_side,
-        line_ix: look.text_ix,
-        display_range: 0..text.len(),
-        text: RunText::Painted {
-            text: assembled.clone(),
-            origin: text_origin,
-            line_height,
-        },
-        bounds: text_bounds,
-        visible: text_bounds.intersect(&text_clip),
-        document: document.clone(),
-    });
-    geometry.painted.lines.push(PaintedLine {
-        text_line,
-        visible: bounds.intersect(&mask),
-        numbers: numbers
-            .iter()
-            .map(|number| (number.target.intersect(&mask), number.line))
-            .collect(),
-        marker_lane,
-    });
-    PlacedLine {
-        bounds,
-        background: if look.selected {
-            Some(cx.theme().selection)
-        } else {
-            changed.then(|| look.status.opacity(0.12))
-        },
-        numbers,
-        text: assembled,
-        text_origin,
-        text_clip,
-        spoken: line.text().clone(),
-        description: look.description,
+fn row_id(side: DiffSide, ix: usize) -> ElementId {
+    match side {
+        DiffSide::Original => ("old", ix).into(),
+        DiffSide::Modified => ("new", ix).into(),
     }
 }
 
-fn shows_both_sides(row: &PaintedRow) -> bool {
-    row.code.mode == super::DiffMode::Split && !row.code.files[row.file].is_single_column()
+fn over(bounds: Bounds<Pixels>, origin: Point<Pixels>) -> gpui_kit::Div {
+    div()
+        .absolute()
+        .left(bounds.left() - origin.x)
+        .top(bounds.top() - origin.y)
+        .w(bounds.size.width)
+        .h(bounds.size.height)
+}
+
+fn number_node(label: &str, target: Bounds<Pixels>, scale: f32) -> accesskit::Node {
+    let mut node = accesskit::Node::new(Role::Button);
+    node.set_label(label);
+    node.set_bounds(node_bounds(target, scale));
+    node.add_action(Action::Click);
+    node
+}
+
+fn line_node(spoken: &str, description: &str, text: Bounds<Pixels>, scale: f32) -> accesskit::Node {
+    let mut node = accesskit::Node::new(Role::Label);
+    node.set_value(spoken);
+    node.set_description(description);
+    node.set_bounds(node_bounds(text, scale));
+    node
+}
+
+fn node_bounds(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
+    let scaled = |length: Pixels| f64::from(f32::from(length) * scale);
+    accesskit::Rect {
+        x0: scaled(bounds.left()),
+        y0: scaled(bounds.top()),
+        x1: scaled(bounds.right()),
+        y1: scaled(bounds.bottom()),
+    }
 }
 
 impl Element for PaintedRow {
@@ -307,7 +517,7 @@ impl Element for PaintedRow {
     type PrepaintState = PlacedRow;
 
     fn id(&self) -> Option<ElementId> {
-        Some(ElementId::NamedInteger("painted-row".into(), self.key))
+        Some(self.id.clone())
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -337,62 +547,42 @@ impl Element for PaintedRow {
         window: &mut Window,
         cx: &mut App,
     ) -> PlacedRow {
-        let pieces = self.code.pieces.clone();
         let line_height = window.pixel_snap(self.code.row_height);
         let mut placed = PlacedRow {
             lines: SmallVec::new(),
+            over_lines: SmallVec::new(),
             empty: SmallVec::new(),
             divider: None,
             line_height,
+            scale: window.scale_factor(),
             number_nodes: Vec::new(),
         };
-        let left = bounds.left()
-            + self
-                .code
-                .split_offset
-                .filter(|_| self.is_split())
-                .unwrap_or_default();
-        for (column, cell) in self.cells.iter().enumerate() {
-            let cell_bounds = if self.is_split() {
-                let column_left = left + self.code.column_width * column as f32;
-                let left = window.pixel_snap(column_left);
-                let right = window.pixel_snap(column_left + self.code.column_width);
-                Bounds::new(
-                    point(left, bounds.top()),
-                    size(right - left, bounds.size.height),
-                )
-            } else {
-                bounds
-            };
-            let border = if self.is_split() && column == 0 {
-                px(1.)
-            } else {
-                px(0.)
-            };
-            if border > px(0.) {
+        for column in 0..self.cells.len() {
+            let mut cell = self.cell_bounds(column, bounds, window);
+            if self.is_split() && column == 0 {
+                let border = px(1.);
                 placed.divider = Some(Bounds::new(
-                    point(cell_bounds.right() - border, cell_bounds.top()),
-                    size(border, cell_bounds.size.height),
+                    point(cell.right() - border, cell.top()),
+                    size(border, cell.size.height),
                 ));
+                cell.size.width -= border;
             }
-            match cell {
-                RowCell::Empty => placed.empty.push(cell_bounds),
-                RowCell::Line(cell) => {
-                    let inner = Bounds::new(
-                        cell_bounds.origin,
-                        size(cell_bounds.size.width - border, cell_bounds.size.height),
-                    );
-                    placed.lines.push(place_line(
-                        *cell,
-                        inner,
-                        line_height,
-                        self,
-                        &pieces,
-                        window,
-                        cx,
-                    ));
+            let (line, marker) = match &mut self.cells[column] {
+                RowCell::Empty => {
+                    placed.empty.push(cell);
+                    continue;
                 }
-            }
+                RowCell::Line { line, marker } => (*line, marker.take()),
+            };
+            let mut placed_line = self.place_line(line, cell, line_height, window, cx);
+            placed_line.has_marker = marker.is_some();
+            placed.over_lines.extend(placed_line.place_over(
+                (line.side, line.ix),
+                marker,
+                window,
+                cx,
+            ));
+            placed.lines.push(placed_line);
         }
         placed
     }
@@ -407,60 +597,24 @@ impl Element for PaintedRow {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (hovered, hovered_number) = {
-            let geometry = self.code.geometry.borrow();
-            (
-                geometry.painted.hovered.get(),
-                geometry.painted.hovered_number.get(),
-            )
-        };
-        let theme = cx.theme();
-        let (border, muted, hover) = (theme.border, theme.muted, theme.list_hover);
-        let (foreground, highlight) = (theme.foreground, self.code.hover_highlight);
+        let hover = self.code.geometry.borrow().hover();
         for empty in &placed.empty {
-            window.paint_quad(fill(*empty, muted.opacity(0.3)));
+            window.paint_quad(fill(*empty, super::empty_side_color(cx)));
         }
         if let Some(divider) = placed.divider {
-            window.paint_quad(fill(divider, border));
+            window.paint_quad(fill(divider, cx.theme().border));
         }
         for line in &placed.lines {
-            if let Some(background) = line.background {
-                window.paint_quad(fill(line.bounds, background));
-            }
-            for number in &line.numbers {
-                let hovers_number = hovered.is_some()
-                    && hovered_number == Some(number.line)
-                    && matches!(
-                        highlight,
-                        DiffHoverHighlight::LineNumber | DiffHoverHighlight::Both
-                    );
-                if hovers_number {
-                    window.paint_quad(fill(number.cell, hover));
-                }
-            }
-            let clip = gpui_kit::ContentMask {
-                bounds: line.text_clip,
-            };
-            window.with_content_mask(Some(clip), |window| {
-                line.text
-                    .paint_backgrounds(line.text_origin, placed.line_height, window)
-            });
-            let painted = window.paint_layer(|window| {
-                for number in &line.numbers {
-                    let recolor = (hovered_number == Some(number.line)).then_some(foreground);
-                    number.digits.paint_glyphs(
-                        number.origin,
-                        placed.line_height,
-                        recolor,
-                        window,
-                    )?;
-                }
-                window.with_content_mask(Some(clip), |window| {
-                    line.text
-                        .paint_glyphs(line.text_origin, placed.line_height, None, window)
-                })
-            });
-            painted.expect("a shaped glyph can be painted");
+            line.paint(
+                hover,
+                self.code.hover_highlight,
+                placed.line_height,
+                window,
+                cx,
+            );
+        }
+        for over_line in &mut placed.over_lines {
+            over_line.paint(window, cx);
         }
         for (node, line) in placed.number_nodes.drain(..) {
             let state = self.code.state.clone();
@@ -475,7 +629,7 @@ impl Element for PaintedRow {
     }
 
     fn a11y_role(&self) -> Option<Role> {
-        Some(Role::Group)
+        Some(Role::GenericContainer)
     }
 
     fn a11y_synthetic_children(
@@ -483,150 +637,56 @@ impl Element for PaintedRow {
         placed: &mut PlacedRow,
         builder: &mut gpui_kit::A11ySubtreeBuilder,
     ) {
+        let mut marker_nodes = builder.parent_node().children().to_vec().into_iter();
+        let mut reading_order = Vec::new();
         for line in &placed.lines {
-            for number in &line.numbers {
+            for number in line.numbers() {
                 let id = builder.synthetic_node_id(("number", number.line.side as u8));
-                let mut node = accesskit::Node::new(Role::Button);
-                node.set_label(number_label(number.line, &self.code));
-                node.add_action(Action::Click);
+                let node = number_node(&number.label, number.target, placed.scale);
                 if builder.push_child(id, node) {
+                    reading_order.push(id);
                     placed.number_nodes.push((id, number.line));
                 }
             }
-            let id = builder.synthetic_node_id(("line", line.description.as_str()));
-            let mut node = accesskit::Node::new(Role::Label);
-            node.set_value(line.spoken.to_string());
-            node.set_description(line.description.clone());
-            builder.push_child(id, node);
-        }
-    }
-}
-
-fn number_label(line: LineId, code: &CodePresentation) -> String {
-    format!(
-        "Select {} line {}",
-        side_label(line.side),
-        code.files[line.file].line_number(line.side, line.ix)
-    )
-}
-
-#[derive(Clone)]
-pub(crate) struct PaintedLineInput {
-    pub state: gpui_kit::Entity<DiffState>,
-    pub on_line_hover: Option<HoverHandler>,
-}
-
-impl PaintedLineInput {
-    pub(crate) fn listen(
-        &self,
-        geometry: &Rc<RefCell<SelectionGeometry>>,
-        hitbox: &gpui_kit::Hitbox,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if !cx.has_active_drag() {
-            let hovers = hitbox.is_hovered(window).then(|| window.mouse_position());
-            if self.hover_changes(geometry, hovers) {
-                let (input, geometry) = (self.clone(), geometry.clone());
-                window.defer(cx, move |window, cx| {
-                    input.follow_hover(&geometry, hovers, window, cx)
-                });
+            if line.has_marker {
+                reading_order.extend(marker_nodes.next());
+            }
+            let id = builder.synthetic_node_id(("line", line.column as u8));
+            let node = line_node(
+                &line.spoken,
+                &line.description,
+                line.text_bounds,
+                placed.scale,
+            );
+            if builder.push_child(id, node) {
+                reading_order.push(id);
             }
         }
-        window.on_mouse_event({
-            let (input, geometry, hitbox) = (self.clone(), geometry.clone(), hitbox.clone());
-            move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.bubble() {
-                    return;
-                }
-                let hovers =
-                    (hitbox.is_hovered(window) && !cx.has_active_drag()).then_some(event.position);
-                input.follow_hover(&geometry, hovers, window, cx);
-                let number = hovers.and_then(|at| geometry.borrow().painted.number_at(at));
-                if event.pressed_button == Some(MouseButton::Left)
-                    && let Some(number) = number
-                {
-                    input.state.update(cx, |state, cx| {
-                        state.drag_line_selection(number.position(state.files()), cx)
-                    });
-                }
-            }
-        });
-        window.on_mouse_event({
-            let (input, geometry) = (self.clone(), geometry.clone());
-            move |_: &MouseExitEvent, phase, window, cx| {
-                if phase.bubble() {
-                    input.follow_hover(&geometry, None, window, cx);
-                }
-            }
-        });
-        window.on_mouse_event({
-            let (state, geometry, hitbox) = (self.state.clone(), geometry.clone(), hitbox.clone());
-            move |event: &MouseDownEvent, phase, window, cx| {
-                if !phase.bubble()
-                    || event.button != MouseButton::Left
-                    || !hitbox.is_hovered(window)
-                {
-                    return;
-                }
-                let (number, in_marker_lane) = {
-                    let geometry = geometry.borrow();
-                    let in_marker_lane = geometry
-                        .painted
-                        .line_at(event.position)
-                        .and_then(|line| line.marker_lane)
-                        .is_some_and(|lane| lane.contains(&event.position));
-                    (geometry.painted.number_at(event.position), in_marker_lane)
-                };
-                if in_marker_lane {
-                    cx.stop_propagation();
-                }
-                if let Some(number) = number {
-                    state.update(cx, |state, cx| {
-                        let position = number.position(state.files());
-                        state.begin_line_selection(position, event.modifiers.shift, window, cx)
-                    });
-                }
-            }
-        });
+        reading_order.extend(marker_nodes);
+        builder.parent_node().set_children(reading_order);
     }
+}
 
-    fn hover_changes(
-        &self,
-        geometry: &Rc<RefCell<SelectionGeometry>>,
-        at: Option<Point<Pixels>>,
-    ) -> bool {
-        let geometry = geometry.borrow();
-        let painted = &geometry.painted;
-        let line = at.and_then(|at| painted.line_at(at).map(|line| line.text_line));
-        let number = at.and_then(|at| painted.number_at(at));
-        painted.hovered.get() != line || painted.hovered_number.get() != number
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    fn follow_hover(
-        &self,
-        geometry: &Rc<RefCell<SelectionGeometry>>,
-        at: Option<Point<Pixels>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let (line, line_changed, number_changed) = {
-            let geometry = geometry.borrow();
-            let painted = &geometry.painted;
-            let line = at.and_then(|at| painted.line_at(at).map(|line| line.text_line));
-            let number = at.and_then(|at| painted.number_at(at));
-            (
-                line,
-                painted.hovered.replace(line) != line,
-                painted.hovered_number.replace(number) != number,
-            )
+    #[test]
+    fn accessible_lines_and_numbers_say_where_they_are_in_device_pixels() {
+        let at = Bounds::new(point(px(10.), px(20.)), size(px(30.), px(5.)));
+        let device = accesskit::Rect {
+            x0: 20.,
+            y0: 40.,
+            x1: 80.,
+            y1: 50.,
         };
-        if line_changed && let Some(handler) = &self.on_line_hover {
-            let position = line.map(|line| line.position(self.state.read(cx).files()));
-            handler(position.as_ref(), window, cx);
-        }
-        if number_changed {
-            self.state.update(cx, |_, cx| cx.notify());
-        }
+        assert_eq!(
+            line_node("let x;", "Modified line 1", at, 2.).bounds(),
+            Some(device)
+        );
+        assert_eq!(
+            number_node("Select Modified line 1", at, 2.).bounds(),
+            Some(device)
+        );
     }
 }
