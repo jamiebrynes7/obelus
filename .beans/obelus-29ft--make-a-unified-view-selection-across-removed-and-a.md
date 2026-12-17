@@ -1,11 +1,11 @@
 ---
 # obelus-29ft
 title: Show lines picked in a diff with a light fill and a left edge
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-04T21:42:13Z
-updated_at: 2026-12-16T22:35:49Z
+updated_at: 2026-12-17T23:13:19Z
 blocked_by:
     - obelus-idkd
 ---
@@ -22,10 +22,10 @@ Raised again by the user while scrapping obelus-88u7: every line selection in th
 
 Look chosen by the user: a translucent fill over the selected rows, with the red/green tint and word-level highlights showing through, plus a solid accent edge down the left of the selected rows. The colours come from the palette. obelus-wnuy adds the option this needs to gpui-kit.
 
-- [ ] Selected lines show the fill and left edge, in unified and split views, light and dark
-- [ ] The selection reads clearly without hiding which lines were removed or added, or their word-level highlights
-- [ ] It looks the same for a start-comment drag, a line-number drag and a keyboard selection
-- [ ] Before/after renders of `diff-lines-being-picked`, `diff-lines-selected-from-the-keyboard` and `diff-lines-commented-across-sides`, plus a split-view selection, in light and dark
+- [x] Selected lines show the fill and left edge, in unified and split views, light and dark
+- [x] The selection reads clearly without hiding which lines were removed or added, or their word-level highlights
+- [x] It looks the same for a start-comment drag, a line-number drag and a keyboard selection
+- [x] Before/after renders of `diff-lines-being-picked`, `diff-lines-selected-from-the-keyboard` and `diff-lines-commented-across-sides`, plus a split-view selection, in light and dark
 
 ## Now done in obelus-diff
 
@@ -48,3 +48,7 @@ Proposed upstream change: an opt-in builder option on `Diff` giving selected lin
 - dragging across text still shows the ordinary text selection.
 
 The option's name and shape are open.
+
+## Summary of Changes
+
+Lines in the diff's line selection no longer replace the row's change tint with solid blue. obelus-diff's `SelectedLook` paints the palette's `selection` colour at alpha 0.2 over the row, plus a solid edge about 3px wide down the row's left, in that side's column in split view. `line_highlights` no longer puts the selection behind the text, so the red/green tint and word-level highlights show through, and selecting a line no longer re-lays out its text. A hovered line number on a selected row draws no grey cell (from the user's acceptance note). Selected lines are marked selected for VoiceOver. `row_fills` fixes the paint order and has tests. New UI scenario `split-diff-lines-selected`. Acceptance (ob-qwufpb) and code review (ob-mdooak) were approved. Follow-up obelus-r6tx gives line selection and text selection distinct names.

@@ -48,6 +48,10 @@ pub const SCENARIOS: &[Scenario] = &[
         name: "diff-lines-commented-across-sides",
         run: diff_lines_commented_across_sides,
     },
+    Scenario {
+        name: "split-diff-lines-selected",
+        run: split_diff_lines_selected,
+    },
 ];
 
 pub fn open_review_session(harness: &mut Harness) -> anyhow::Result<()> {
@@ -184,6 +188,19 @@ fn diff_lines_selected_from_the_keyboard(harness: &mut Harness) -> anyhow::Resul
 fn diff_lines_commented_across_sides(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
     drag_line_numbers(harness, ("old", 3), ("new", 6))?;
+    wait_for_comment_box(harness, 0)
+}
+
+fn split_diff_lines_selected(harness: &mut Harness) -> anyhow::Result<()> {
+    open_review_session(harness)?;
+    harness.update_window(|window, cx| window.click("split-diff", cx))?;
+    harness.wait_until("the diff is shown in split mode", |window, _| {
+        window
+            .within(("old", 0usize))
+            .try_find(("line", 0usize))
+            .is_some()
+    })?;
+    drag_line_numbers(harness, ("new", 1), ("new", 6))?;
     wait_for_comment_box(harness, 0)
 }
 

@@ -185,8 +185,9 @@ fn a_span_highlight_on_an_unchanged_lines_old_side_paints_in_unified_view(cx: &m
 }
 
 #[gpui_kit::test]
-fn an_unchanged_lines_old_side_selection_paints_its_unified_row(cx: &mut TestAppContext) {
+fn an_unchanged_lines_old_side_selection_marks_its_unified_row_selected(cx: &mut TestAppContext) {
     let (state, _, cx) = show_markers(Vec::new(), cx);
+    cx.simulate_accessibility_activation();
     state.update(cx, |state, cx| {
         state.set_selected_lines(
             Some(super::DiffLineRange::new(
@@ -201,17 +202,13 @@ fn an_unchanged_lines_old_side_selection_paints_its_unified_row(cx: &mut TestApp
     for _ in 0..2 {
         draw(cx);
     }
-    let (selection, painted) = cx.update(|_, cx| {
-        let geometry = state.read(cx).geometry().borrow();
-        let line = geometry
-            .lines()
-            .iter()
-            .find(|line| line.id.side == DiffSide::Modified && line.id.ix == 0)
-            .expect("the unchanged first line is shown");
-        (
-            gpui_kit::component::ActiveTheme::theme(cx).selection,
-            line.text.background_colors().collect::<Vec<_>>(),
-        )
-    });
-    assert!(painted.contains(&selection), "{painted:?}");
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("an accessibility tree was built");
+    let compact: String = tree.split_whitespace().collect();
+    assert!(
+        compact.contains(r#""description":"Modifiedline1","value":"one","selected":true"#),
+        "{tree}"
+    );
+    assert_eq!(tree.matches(r#""selected": true"#).count(), 1, "{tree}");
 }
