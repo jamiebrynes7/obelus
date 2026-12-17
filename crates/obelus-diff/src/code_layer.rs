@@ -334,7 +334,7 @@ impl LineInput {
                 .map(|line| line.position(self.state.read(cx).files()));
             handler(position.as_ref(), window, cx);
         }
-        if (hover.gutter, hover.number) != (before.gutter, before.number) {
+        if (hover.in_gutter, hover.number) != (before.in_gutter, before.number) {
             self.state.update(cx, |_, cx| cx.notify());
         }
     }

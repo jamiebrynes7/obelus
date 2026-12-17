@@ -3,8 +3,9 @@
 title: Toggle a file's collapse from its whole header inside obelus-diff
 status: todo
 type: task
+priority: normal
 created_at: 2026-12-16T22:35:49Z
-updated_at: 2026-12-16T22:35:49Z
+updated_at: 2026-12-17T22:37:17Z
 blocked_by:
     - obelus-1425
 ---
@@ -24,3 +25,7 @@ Once it is on the integration branch, replace obelus's `file_header` with `rende
 
 - [ ] A click on the header row toggles the file, and a click on a suffix control does not, with a test in `obelus-diff`
 - [ ] Drop crates/obelus-app/src/ui/file_header.rs
+
+## Note from obelus-zo6e
+
+`crates/obelus-app/src/ui/file_header.rs` keeps a private copy of `is_single_column` (obelus-diff's is `DiffFile::is_single_column` in `document.rs`) and of the file-status labels (`lib.rs`, file header). Removing the header copy here should take both duplicates with it; check nothing in obelus-app still needs them.

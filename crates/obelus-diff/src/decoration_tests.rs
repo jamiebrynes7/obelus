@@ -42,6 +42,8 @@ fn span_highlights_group_by_line_in_supplied_order() {
 
 struct Host {
     state: Entity<DiffState>,
+    markers: Vec<DiffGutterMarker>,
+    spans: Vec<DiffSpanHighlight>,
     clicked: Rc<RefCell<Vec<DiffLinePosition>>>,
 }
 
@@ -51,11 +53,8 @@ impl Render for Host {
         div().w(px(600.)).h(px(400.)).child(
             Diff::new(&self.state)
                 .size_full()
-                .gutter_markers([
-                    DiffGutterMarker::new("first", position(DiffSide::Modified, 2))
-                        .with_label("Open comment"),
-                    DiffGutterMarker::new("second", position(DiffSide::Modified, 2)),
-                ])
+                .gutter_markers(self.markers.clone())
+                .span_highlights(self.spans.clone())
                 .render_gutter_marker(move |marker, _, _| {
                     let clicked = clicked.clone();
                     let target = marker.position().clone();
@@ -77,8 +76,26 @@ fn draw(cx: &mut VisualTestContext) {
     });
 }
 
-#[gpui_kit::test]
-fn gutter_markers_activate_without_selecting_lines(cx: &mut TestAppContext) {
+fn show_markers(
+    markers: Vec<DiffGutterMarker>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<DiffState>,
+    Rc<RefCell<Vec<DiffLinePosition>>>,
+    &mut VisualTestContext,
+) {
+    show_decorations(markers, Vec::new(), cx)
+}
+
+fn show_decorations(
+    markers: Vec<DiffGutterMarker>,
+    spans: Vec<DiffSpanHighlight>,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<DiffState>,
+    Rc<RefCell<Vec<DiffLinePosition>>>,
+    &mut VisualTestContext,
+) {
     cx.update(crate::test_app::init);
     let state = cx.new(|cx| {
         DiffState::new(
@@ -94,11 +111,29 @@ fn gutter_markers_activate_without_selecting_lines(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view({
         let state = state.clone();
         let clicked = clicked.clone();
-        move |_, _| Host { state, clicked }
+        move |_, _| Host {
+            state,
+            markers,
+            spans,
+            clicked,
+        }
     });
     for _ in 0..3 {
         draw(cx);
     }
+    (state, clicked, cx)
+}
+
+#[gpui_kit::test]
+fn gutter_markers_activate_without_selecting_lines(cx: &mut TestAppContext) {
+    let (state, clicked, cx) = show_markers(
+        vec![
+            DiffGutterMarker::new("first", position(DiffSide::Modified, 2))
+                .with_label("Open comment"),
+            DiffGutterMarker::new("second", position(DiffSide::Modified, 2)),
+        ],
+        cx,
+    );
 
     assert!(cx.debug_bounds("marker-second").is_none());
     let marker = cx
@@ -108,4 +143,75 @@ fn gutter_markers_activate_without_selecting_lines(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(*clicked.borrow(), [position(DiffSide::Modified, 2)]);
     assert!(cx.update(|_, cx| state.read(cx).selected_lines().is_none()));
+}
+
+#[gpui_kit::test]
+fn a_marker_on_an_unchanged_lines_old_side_shows_in_unified_view(cx: &mut TestAppContext) {
+    let (state, _, cx) = show_markers(
+        vec![DiffGutterMarker::new(
+            "old-side",
+            position(DiffSide::Original, 1),
+        )],
+        cx,
+    );
+    assert_eq!(
+        cx.update(|_, cx| state.read(cx).mode()),
+        super::DiffMode::Unified
+    );
+    assert!(cx.debug_bounds("marker-old-side").is_some());
+}
+
+#[gpui_kit::test]
+fn a_span_highlight_on_an_unchanged_lines_old_side_paints_in_unified_view(cx: &mut TestAppContext) {
+    let highlight = gpui_kit::red();
+    let (state, _, cx) = show_decorations(
+        Vec::new(),
+        vec![
+            DiffSpanHighlight::new(position(DiffSide::Original, 1), 0..2)
+                .with_background(highlight),
+        ],
+        cx,
+    );
+    let painted = cx.update(|_, cx| {
+        let geometry = state.read(cx).geometry().borrow();
+        let line = geometry
+            .lines()
+            .iter()
+            .find(|line| line.id.side == DiffSide::Modified && line.id.ix == 0)
+            .expect("the unchanged first line is shown");
+        line.text.background_colors().collect::<Vec<_>>()
+    });
+    assert!(painted.contains(&highlight), "{painted:?}");
+}
+
+#[gpui_kit::test]
+fn an_unchanged_lines_old_side_selection_paints_its_unified_row(cx: &mut TestAppContext) {
+    let (state, _, cx) = show_markers(Vec::new(), cx);
+    state.update(cx, |state, cx| {
+        state.set_selected_lines(
+            Some(super::DiffLineRange::new(
+                "file.txt",
+                DiffSide::Original,
+                1,
+                1,
+            )),
+            cx,
+        )
+    });
+    for _ in 0..2 {
+        draw(cx);
+    }
+    let (selection, painted) = cx.update(|_, cx| {
+        let geometry = state.read(cx).geometry().borrow();
+        let line = geometry
+            .lines()
+            .iter()
+            .find(|line| line.id.side == DiffSide::Modified && line.id.ix == 0)
+            .expect("the unchanged first line is shown");
+        (
+            gpui_kit::component::ActiveTheme::theme(cx).selection,
+            line.text.background_colors().collect::<Vec<_>>(),
+        )
+    });
+    assert!(painted.contains(&selection), "{painted:?}");
 }

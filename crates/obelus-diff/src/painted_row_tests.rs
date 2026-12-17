@@ -264,13 +264,15 @@ fn clicking_a_line_number_selects_that_line(cx: &mut TestAppContext) {
         shown.move_to(number, None);
         shown.press(number, 1);
         shown.release(number, 1);
-        vec![
-            shown
-                .state
-                .read_with(shown.cx, |state, cx| state.selected_text(cx)),
-        ]
+        let (text, side) = shown.state.read_with(shown.cx, |state, cx| {
+            (
+                state.selected_text(cx),
+                state.selected_lines().map(|lines| lines.side()),
+            )
+        });
+        vec![text, format!("{side:?}")]
     });
-    assert_eq!(log, ["last line\n"]);
+    assert_eq!(log, ["last line\n", "Some(Modified)"]);
 }
 
 #[gpui_kit::test]
@@ -635,7 +637,6 @@ fn voiceover_reaches_the_comment_button_between_the_numbers_and_the_code(cx: &mu
             .to_owned()
     };
     let order = [
-        id_of("Select Original line 1"),
         id_of("Select Modified line 1"),
         id_of("Comment here"),
         id_of(r#""description": "Modified line 1""#),
@@ -644,4 +645,80 @@ fn voiceover_reaches_the_comment_button_between_the_numbers_and_the_code(cx: &mu
     .join(",");
     let compact: String = tree.split_whitespace().collect();
     assert!(compact.contains(&order), "{order} in {tree}");
+}
+
+#[gpui_kit::test]
+fn a_unified_row_numbers_only_the_side_it_shows(cx: &mut TestAppContext) {
+    let mut shown = Shown::open(DiffMode::Unified, cx);
+    shown.cx.simulate_accessibility_activation();
+    shown.state.update(shown.cx, |_, cx| cx.notify());
+    shown.draw();
+    let tree = shown
+        .cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("an accessibility tree was built");
+    for (label, count) in [
+        ("Select Modified line 1", 1),
+        ("Select Original line 1", 0),
+        ("Select Original line 2", 1),
+        ("Select Modified line 2", 1),
+        ("Select Modified line 4", 1),
+        ("Select Original line 4", 0),
+    ] {
+        assert_eq!(
+            tree.matches(&format!(r#""label": "{label}""#)).count(),
+            count,
+            "{label} in {tree}"
+        );
+    }
+    assert_eq!(
+        tree.matches(r#""label": "Select "#).count(),
+        5,
+        "one number per row: {tree}"
+    );
+}
+
+#[gpui_kit::test]
+fn unified_code_starts_as_far_in_as_a_split_column(cx: &mut TestAppContext) {
+    let starts = [DiffMode::Unified, DiffMode::Split].map(|mode| {
+        let mut shown = Shown::open(mode, cx);
+        shown.text_at(DiffSide::Original, 2, 0).x
+    });
+    assert_eq!(starts[0], starts[1]);
+}
+
+#[gpui_kit::test]
+fn an_unchanged_row_describes_its_own_side_while_old_text_is_selected(cx: &mut TestAppContext) {
+    let mut shown = Shown::open(DiffMode::Unified, cx);
+    shown.with_comment_lane();
+    let from = shown.text_at(DiffSide::Original, 2, 4);
+    let to = shown.text_at(DiffSide::Modified, 1, 0);
+    shown.drag(from, to);
+    shown.cx.simulate_accessibility_activation();
+    shown.state.update(shown.cx, |_, cx| cx.notify());
+    shown.draw();
+    let tree = shown
+        .cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("an accessibility tree was built");
+    assert!(
+        shown.cx.update(|_, cx| shown
+            .state
+            .read(cx)
+            .geometry()
+            .borrow()
+            .lines()
+            .iter()
+            .any(|line| line.id.side == DiffSide::Original && line.id.ix == 0)),
+        "the unchanged row shows its old text while old text is selected"
+    );
+    assert_eq!(
+        tree.matches(r#""description": "Modified line 1""#).count(),
+        1,
+        "{tree}"
+    );
+    assert!(
+        !tree.contains(r#""description": "Original line 1""#),
+        "{tree}"
+    );
 }
