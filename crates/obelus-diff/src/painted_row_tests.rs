@@ -321,6 +321,18 @@ fn a_line_is_assembled_again_only_when_its_look_changes(cx: &mut TestAppContext)
     let number = shown.number_at(DiffSide::Modified, 4);
     shown.press(number, 1);
     shown.release(number, 1);
+    let lines_selected = shown.assembled(DiffSide::Modified, 4);
+    assert!(
+        Rc::ptr_eq(&first, &lines_selected),
+        "selecting a line keeps its text"
+    );
+
+    let word = shown.text_at(DiffSide::Modified, 4, 1);
+    shown.move_to(word, None);
+    for click in 1..=2 {
+        shown.press(word, click);
+        shown.release(word, click);
+    }
     let selected = shown.assembled(DiffSide::Modified, 4);
     assert!(!Rc::ptr_eq(&first, &selected));
 }

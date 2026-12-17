@@ -241,11 +241,8 @@ impl PaintedRow {
             id,
             column: cell.side,
             bounds,
-            background: if look.selected {
-                Some(cx.theme().selection)
-            } else {
-                cell.changed.then(|| look.status.opacity(0.12))
-            },
+            background: cell.changed.then(|| look.status.opacity(0.12)),
+            selected: look.selected.then(|| SelectedLook::of(bounds, window, cx)),
             gutter,
             marker_lane,
             text,
@@ -306,11 +303,55 @@ struct PlacedGutter {
     number: PlacedNumber,
 }
 
+struct SelectedLook {
+    row: Bounds<Pixels>,
+    fill: Hsla,
+    edge: Bounds<Pixels>,
+    edge_color: Hsla,
+}
+
+impl SelectedLook {
+    const FILL_ALPHA: f32 = 0.2;
+
+    fn of(row: Bounds<Pixels>, window: &Window, cx: &App) -> Self {
+        let edge_width = window.pixel_snap(window.rem_size() / 6.);
+        Self::new(row, cx.theme().selection, edge_width)
+    }
+
+    fn new(row: Bounds<Pixels>, selection: Hsla, edge_width: Pixels) -> Self {
+        Self {
+            row,
+            fill: selection.alpha(Self::FILL_ALPHA),
+            edge: Bounds::new(row.origin, size(edge_width, row.size.height)),
+            edge_color: selection.alpha(1.),
+        }
+    }
+}
+
+fn row_fills(
+    row: Bounds<Pixels>,
+    tint: Option<Hsla>,
+    hovered_gutter: Option<(Bounds<Pixels>, Hsla)>,
+    selected: Option<&SelectedLook>,
+) -> SmallVec<[(Bounds<Pixels>, Hsla); 3]> {
+    let mut fills = SmallVec::new();
+    fills.extend(tint.map(|tint| (row, tint)));
+    match selected {
+        Some(selected) => {
+            fills.push((selected.row, selected.fill));
+            fills.push((selected.edge, selected.edge_color));
+        }
+        None => fills.extend(hovered_gutter),
+    }
+    fills
+}
+
 struct PlacedLine {
     id: LineId,
     column: DiffSide,
     bounds: Bounds<Pixels>,
     background: Option<Hsla>,
+    selected: Option<SelectedLook>,
     gutter: PlacedGutter,
     marker_lane: Option<Bounds<Pixels>>,
     text: Rc<AssembledText>,
@@ -385,14 +426,17 @@ impl PlacedLine {
         window: &mut Window,
         cx: &App,
     ) {
-        if let Some(background) = self.background {
-            window.paint_quad(fill(self.bounds, background));
-        }
-        if hover.in_gutter
+        let hovered_gutter = (hover.in_gutter
             && hover.line == Some(self.id)
-            && highlight == DiffHoverHighlight::LineNumber
-        {
-            window.paint_quad(fill(self.gutter.bounds, cx.theme().list_hover));
+            && highlight == DiffHoverHighlight::LineNumber)
+            .then(|| (self.gutter.bounds, cx.theme().list_hover));
+        for (bounds, color) in row_fills(
+            self.bounds,
+            self.background,
+            hovered_gutter,
+            self.selected.as_ref(),
+        ) {
+            window.paint_quad(fill(bounds, color));
         }
         let clip = gpui_kit::ContentMask {
             bounds: self.text_clip,
@@ -459,10 +503,19 @@ fn number_node(label: &str, target: Bounds<Pixels>, scale: f32) -> accesskit::No
     node
 }
 
-fn line_node(spoken: &str, description: &str, text: Bounds<Pixels>, scale: f32) -> accesskit::Node {
+fn line_node(
+    spoken: &str,
+    description: &str,
+    selected: bool,
+    text: Bounds<Pixels>,
+    scale: f32,
+) -> accesskit::Node {
     let mut node = accesskit::Node::new(Role::Label);
     node.set_value(spoken);
     node.set_description(description);
+    if selected {
+        node.set_selected(true);
+    }
     node.set_bounds(node_bounds(text, scale));
     node
 }
@@ -619,6 +672,7 @@ impl Element for PaintedRow {
             let node = line_node(
                 &line.spoken,
                 &line.description,
+                line.selected.is_some(),
                 line.text_bounds,
                 placed.scale,
             );
@@ -635,6 +689,44 @@ impl Element for PaintedRow {
 mod tests {
     use super::*;
 
+    fn row() -> Bounds<Pixels> {
+        Bounds::new(point(px(100.), px(40.)), size(px(600.), px(20.)))
+    }
+
+    #[test]
+    fn a_selected_row_lays_its_fill_and_edge_over_the_change_tint() {
+        let tint = gpui_kit::red().opacity(0.12);
+        let selection = gpui_kit::blue().opacity(0.3);
+        let selected = SelectedLook::new(row(), selection, px(3.));
+        let fills = row_fills(row(), Some(tint), None, Some(&selected));
+        assert_eq!(
+            fills.as_slice(),
+            [
+                (row(), tint),
+                (row(), selection.alpha(SelectedLook::FILL_ALPHA)),
+                (
+                    Bounds::new(row().origin, size(px(3.), row().size.height)),
+                    selection.alpha(1.)
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hovered_number_fills_its_gutter_only_on_an_unselected_row() {
+        let gutter = Bounds::new(row().origin, size(px(40.), row().size.height));
+        let hover = gpui_kit::black().opacity(0.1);
+        assert_eq!(
+            row_fills(row(), None, Some((gutter, hover)), None).as_slice(),
+            [(gutter, hover)]
+        );
+        let selected = SelectedLook::new(row(), gpui_kit::blue(), px(3.));
+        assert!(
+            !row_fills(row(), None, Some((gutter, hover)), Some(&selected))
+                .contains(&(gutter, hover))
+        );
+    }
+
     #[test]
     fn accessible_lines_and_numbers_say_where_they_are_in_device_pixels() {
         let at = Bounds::new(point(px(10.), px(20.)), size(px(30.), px(5.)));
@@ -645,7 +737,7 @@ mod tests {
             y1: 50.,
         };
         assert_eq!(
-            line_node("let x;", "Modified line 1", at, 2.).bounds(),
+            line_node("let x;", "Modified line 1", false, at, 2.).bounds(),
             Some(device)
         );
         assert_eq!(

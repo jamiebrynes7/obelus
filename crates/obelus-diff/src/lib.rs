@@ -1216,13 +1216,11 @@ fn side_label(side: DiffSide) -> &'static str {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn line_highlights(
     file: usize,
     side: DiffSide,
     ix: usize,
     changed: bool,
-    selected: bool,
     status: Hsla,
     code: &CodePresentation,
     cx: &App,
@@ -1245,15 +1243,6 @@ fn line_highlights(
                 },
             )
         }));
-    }
-    if selected {
-        highlights.push((
-            0..line.display().len(),
-            HighlightStyle {
-                background_color: Some(cx.theme().selection),
-                ..Default::default()
-            },
-        ));
     }
     let spans = code
         .lines_in_row(file, side, ix, changed)
@@ -1321,7 +1310,7 @@ impl LineLook {
         Self {
             status,
             selected,
-            highlights: line_highlights(file, side, ix, changed, selected, status, code, cx),
+            highlights: line_highlights(file, side, ix, changed, status, code, cx),
             text_side,
             text_ix,
             description: format!(
