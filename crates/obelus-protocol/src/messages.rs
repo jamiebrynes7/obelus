@@ -4,7 +4,7 @@ use crate::attachment::{AttachmentData, AttachmentKind};
 use crate::decision::{Decision, Ruling};
 use crate::session::{NewSession, Session, SessionId, SessionSummary};
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
@@ -68,6 +68,10 @@ pub enum Request {
     Decision {
         id: SessionId,
     },
+    Mark {
+        id: SessionId,
+        read: bool,
+    },
     Subscribe,
 }
 
@@ -80,7 +84,7 @@ pub enum Response {
     Attached,
     Committed,
     Session {
-        session: Session,
+        session: Box<Session>,
     },
     Attachment {
         kind: AttachmentKind,
@@ -96,6 +100,7 @@ pub enum Response {
         decision: Decision,
     },
     Pending,
+    Marked,
     Error {
         code: ErrorCode,
         message: String,
@@ -108,6 +113,7 @@ pub enum Event {
     Created { session: SessionSummary },
     Decided { session: SessionSummary },
     Pruned { id: SessionId },
+    Marked { session: SessionSummary },
 }
 
 #[cfg(test)]
@@ -117,8 +123,8 @@ mod tests {
     use super::*;
     use crate::test_support::{
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_decision, annotate_filing, annotate_session,
-        decided, image_details, png_header, review_decision, review_filing, review_session,
-        session_id, summary,
+        decided, image_details, png_header, read_at, review_decision, review_filing,
+        review_session, session_id, summary,
     };
     use crate::{Attachment, AttachmentData, AttachmentDeclaration, AttachmentKind, Verdict};
 
@@ -440,6 +446,10 @@ mod tests {
             Request::Decision {
                 id: session_id("ob-abc123"),
             },
+            Request::Mark {
+                id: session_id("ob-abc123"),
+                read: true,
+            },
             Request::Subscribe,
         ];
         for request in requests {
@@ -462,7 +472,7 @@ mod tests {
             Response::Attached,
             Response::Committed,
             Response::Session {
-                session: Session {
+                session: Box::new(Session {
                     summary: filed.clone(),
                     snapshot: MARKDOWN_SNAPSHOT.to_owned(),
                     description: None,
@@ -470,14 +480,14 @@ mod tests {
                         name: "shots/queue.png".to_owned(),
                         details: image_details(640, 480),
                     }],
-                },
+                }),
             },
             Response::Attachment {
                 kind: AttachmentKind::Image,
                 data: AttachmentData::new(png_header(640, 480)),
             },
             Response::Session {
-                session: Session {
+                session: Box::new(Session {
                     summary: summary(
                         "ob-abc124",
                         "2026-11-29T10:00:00Z",
@@ -486,7 +496,7 @@ mod tests {
                     snapshot: PATCH_SNAPSHOT.to_owned(),
                     description: Some("Start with `a.txt`.\n".to_owned()),
                     attachments: Vec::new(),
-                },
+                }),
             },
             Response::Sessions {
                 sessions: vec![filed.clone()],
@@ -498,6 +508,7 @@ mod tests {
                 decision: review_decision("2026-11-29T12:00:00Z"),
             },
             Response::Pending,
+            Response::Marked,
             Response::Error {
                 code: ErrorCode::UnknownSession,
                 message: "unknown session ob-abc123".to_owned(),
@@ -560,6 +571,54 @@ mod tests {
         };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json, json!({"type": "pruned", "id": "ob-abc123"}));
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
+    }
+
+    #[test]
+    fn mark_carries_whether_the_session_is_now_read() {
+        for read in [true, false] {
+            assert_eq!(
+                serde_json::to_value(Request::Mark {
+                    id: session_id("ob-abc123"),
+                    read,
+                })
+                .unwrap(),
+                json!({"type": "mark", "id": "ob-abc123", "read": read})
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(Response::Marked).unwrap(),
+            json!({"type": "marked"})
+        );
+    }
+
+    #[test]
+    fn marked_event_carries_the_summary_with_when_it_was_read() {
+        let session = read_at(
+            summary(
+                "ob-abc123",
+                "2026-11-29T10:00:00Z",
+                annotate_filing("Spec", "/repo"),
+            ),
+            "2026-11-29T11:00:00Z",
+        );
+        let event = Event::Marked { session };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            json,
+            json!({
+                "type": "marked",
+                "session": {
+                    "id": "ob-abc123",
+                    "created_at": "2026-11-29T10:00:00Z",
+                    "title": "Spec",
+                    "group": "/repo",
+                    "kind": "annotate",
+                    "path": "/repo/doc.md",
+                    "read_at": "2026-11-29T11:00:00Z",
+                },
+            })
+        );
         assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
     }
 

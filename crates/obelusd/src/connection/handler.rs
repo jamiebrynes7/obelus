@@ -80,22 +80,24 @@ pub async fn handle(
             }
         }
         Request::Attachment { id, name } => {
-            let read = {
+            let fetched = {
                 let id = id.clone();
                 off_the_runtime(queue, move |queue| queue.attachment(&id, &name)).await?
             };
-            match read {
+            match fetched {
                 Ok((kind, data)) => Response::Attachment { kind, data },
                 Err(error) => failure(&format!("failed to read an attachment of {id}"), error),
             }
         }
         Request::Get { id } => {
-            let read = {
+            let fetched = {
                 let id = id.clone();
                 off_the_runtime(queue, move |queue| queue.get(&id)).await?
             };
-            match read {
-                Ok(session) => Response::Session { session },
+            match fetched {
+                Ok(session) => Response::Session {
+                    session: Box::new(session),
+                },
                 Err(error) => failure(&format!("failed to read session {id}"), error),
             }
         }
@@ -110,14 +112,24 @@ pub async fn handle(
             }
         }
         Request::Decision { id } => {
-            let read = {
+            let fetched = {
                 let id = id.clone();
                 off_the_runtime(queue, move |queue| queue.decision(&id)).await?
             };
-            match read {
+            match fetched {
                 Ok(Some(decision)) => Response::Decided { decision },
                 Ok(None) => Response::Pending,
                 Err(error) => failure(&format!("failed to read the decision on {id}"), error),
+            }
+        }
+        Request::Mark { id, read } => {
+            let marked = {
+                let id = id.clone();
+                off_the_runtime(queue, move |queue| queue.mark(&id, read)).await?
+            };
+            match marked {
+                Ok(()) => Response::Marked,
+                Err(error) => failure(&format!("failed to mark {id}"), error),
             }
         }
         Request::List => Response::Sessions {

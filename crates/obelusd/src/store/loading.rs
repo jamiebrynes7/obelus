@@ -3,13 +3,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use obelus_protocol::{Decision, DiffStat, SessionId, SessionMetadata, Subject};
+use obelus_protocol::{Decision, DiffStat, SessionId, Subject};
 
 use super::attachment_manifest::{
     AttachmentManifest, StoredAttachment, UnreadableAttachmentManifest,
 };
 use super::decision_record::{DecisionRecord, InvalidDecisionRecord, UnreadableDecisionRecord};
-use super::records::{InvalidSessionRecord, SessionRecord, UnreadableSessionRecord};
+use super::records::{
+    InvalidSessionRecord, RecordedSession, SessionRecord, UnreadableSessionRecord,
+};
 use super::{
     ATTACHMENT_MANIFEST_FILE_NAME, DECISION_FILE_NAME, RECORD_FILE_NAME, snapshot_file_name,
 };
@@ -43,23 +45,23 @@ pub enum CorruptSession {
     },
 }
 
-pub fn read_session_metadata(
+pub fn read_recorded_session(
     session_dir: &Path,
     stored_under: &SessionId,
-) -> Result<SessionMetadata, CorruptSession> {
+) -> Result<RecordedSession, CorruptSession> {
     let json =
         fs::read(session_dir.join(RECORD_FILE_NAME)).map_err(|source| CorruptSession::Io {
             file: RECORD_FILE_NAME,
             source,
         })?;
-    let metadata = SessionMetadata::try_from(SessionRecord::try_from(json.as_slice())?)?;
-    if metadata.id != *stored_under {
+    let recorded = RecordedSession::try_from(SessionRecord::try_from(json.as_slice())?)?;
+    if recorded.metadata.id != *stored_under {
         return Err(CorruptSession::MisplacedSessionRecord {
-            recorded: metadata.id,
+            recorded: recorded.metadata.id,
             stored_under: stored_under.clone(),
         });
     }
-    Ok(metadata)
+    Ok(recorded)
 }
 
 pub fn read_decision(session_dir: &Path) -> Result<Option<Decision>, CorruptSession> {

@@ -1,5 +1,7 @@
 use gpui_kit::test::TestWindowExt;
-use obelus_app::test_support::{listed_pending_groups, listed_titles};
+use obelus_app::test_support::{
+    is_row_menu_open, listed_pending_groups, listed_titles, listed_unread_titles, open_row_menu,
+};
 use obelus_protocol::test_support::{annotate_session, review_session};
 use obelus_protocol::{Ruling, Verdict};
 
@@ -10,6 +12,14 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario {
         name: "queue-across-groups",
         run: queue_across_groups,
+    },
+    Scenario {
+        name: "queue-read-and-unread",
+        run: queue_read_and_unread,
+    },
+    Scenario {
+        name: "pending-row-menu",
+        run: pending_row_menu,
     },
     Scenario {
         name: "done-offered",
@@ -36,6 +46,27 @@ fn queue_across_groups(harness: &mut Harness) -> anyhow::Result<()> {
         "the filed sessions are listed in two groups",
         |window, _| listed_pending_groups(window).len() == 2 && listed_titles(window).len() == 3,
     )
+}
+
+fn queue_read_and_unread(harness: &mut Harness) -> anyhow::Result<()> {
+    let read = harness.file(annotate_session("Draft the release notes", "/repos/alpha"))?;
+    harness.file(review_session(
+        "Tighten socket error handling",
+        "/repos/beta",
+    ))?;
+    harness.file(review_session("Rename the queue module", "/repos/alpha"))?;
+    harness.mark_read(&read)?;
+    harness.wait_until("one session is listed read and two unread", |window, _| {
+        listed_titles(window).len() == 3 && listed_unread_titles(window).len() == 2
+    })
+}
+
+fn pending_row_menu(harness: &mut Harness) -> anyhow::Result<()> {
+    queue_read_and_unread(harness)?;
+    harness.update_window(|window, cx| open_row_menu(window, cx, "Rename the queue module"))?;
+    harness.wait_until("the unread row's menu is open", |window, _| {
+        is_row_menu_open(window)
+    })
 }
 
 fn done_offered(harness: &mut Harness) -> anyhow::Result<()> {

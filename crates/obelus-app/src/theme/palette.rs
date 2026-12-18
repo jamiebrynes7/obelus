@@ -63,6 +63,7 @@ pub struct ColourRoles {
     pub info: Rgb,
     pub info_foreground: Rgb,
     pub magenta: Rgb,
+    pub blue: Rgb,
     pub status_buttons: StatusButtons,
     pub syntax: SyntaxRoles,
 }

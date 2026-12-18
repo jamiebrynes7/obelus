@@ -34,7 +34,9 @@ impl SessionQueue {
 
     pub fn record(&mut self, event: Event) {
         match event {
-            Event::Created { session } | Event::Decided { session } => self.insert(session),
+            Event::Created { session } | Event::Decided { session } | Event::Marked { session } => {
+                self.insert(session);
+            }
             Event::Pruned { id } => {
                 self.by_id.remove(&id);
             }
@@ -129,7 +131,9 @@ fn newest_first(session: &SessionSummary) -> (Reverse<jiff::Timestamp>, &Session
 
 #[cfg(test)]
 mod tests {
-    use obelus_protocol::test_support::{annotate_decision, annotate_filing, decided, summary};
+    use obelus_protocol::test_support::{
+        annotate_decision, annotate_filing, decided, read_at, session_id, summary,
+    };
 
     use super::*;
 
@@ -202,6 +206,20 @@ mod tests {
         });
         queue.record(Event::Created { session: filed });
 
+        assert_eq!(queue.pending_count(), 1);
+    }
+
+    #[test]
+    fn a_marked_event_replaces_the_sessions_summary() {
+        let filed = session("ob-aaaaa1", "/a", "2026-11-29T10:00:00Z");
+        let mut queue = queue_of([filed.clone()]);
+
+        queue.record(Event::Marked {
+            session: read_at(filed, "2026-11-29T11:00:00Z"),
+        });
+
+        let id = session_id("ob-aaaaa1");
+        assert!(queue.summary(&id).unwrap().is_read());
         assert_eq!(queue.pending_count(), 1);
     }
 

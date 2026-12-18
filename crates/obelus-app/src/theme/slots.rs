@@ -265,7 +265,7 @@ fn with_base_hues(slots: ThemeConfigColors, roles: &ColourRoles) -> ThemeConfigC
     let hues = [
         ("red", roles.error),
         ("green", roles.success),
-        ("blue", roles.info),
+        ("blue", roles.blue),
         ("cyan", roles.info),
         ("yellow", roles.warning),
         ("magenta", roles.magenta),

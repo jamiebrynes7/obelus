@@ -34,6 +34,7 @@ pub const OBELUS: Palette = Palette {
         info: Rgb(0x1f7a8c),
         info_foreground: Rgb(0xffffff),
         magenta: Rgb(0x8a4fbf),
+        blue: Rgb(0x007aff),
         status_buttons: StatusButtons::Solid,
         syntax: SyntaxRoles {
             keyword: Rgb(0xb04a23),
@@ -82,6 +83,7 @@ pub const OBELUS: Palette = Palette {
         info: Rgb(0x22d3ee),
         info_foreground: Rgb(0x1a1918),
         magenta: Rgb(0xc084fc),
+        blue: Rgb(0x0a84ff),
         status_buttons: StatusButtons::Tinted,
         syntax: SyntaxRoles {
             keyword: Rgb(0xe48e6a),

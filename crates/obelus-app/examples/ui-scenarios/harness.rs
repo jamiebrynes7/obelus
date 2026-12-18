@@ -103,6 +103,12 @@ impl Harness {
             .context("failed to decide a session in the scenario daemon")
     }
 
+    pub fn mark_read(&self, id: &SessionId) -> anyhow::Result<()> {
+        Client::connect_with_options(ConnectOptions::default().socket(self.daemon.home().socket()))
+            .and_then(|mut client| client.mark(id.clone(), true))
+            .context("failed to mark a session read in the scenario daemon")
+    }
+
     pub fn stop_daemon(&mut self) {
         self.daemon.stop();
     }

@@ -88,6 +88,18 @@ pub fn write_new_file_atomically(target: &Path, contents: &[u8]) -> io::Result<(
     result
 }
 
+pub fn replace_file_atomically(target: &Path, contents: &[u8]) -> io::Result<()> {
+    let staging = staging_path(target)?;
+    discard_staged_file(&staging);
+    write_staged_file(&staging, contents)?;
+    if let Err(error) = fs::rename(&staging, target) {
+        discard_staged_file(&staging);
+        return Err(error);
+    }
+    sync_parent_after_commit(target);
+    Ok(())
+}
+
 pub fn remove_directory_atomically(target: &Path) -> io::Result<()> {
     let staging = staging_path(target)?;
     if staging.exists() {
@@ -358,6 +370,34 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&target).unwrap(), b"first");
         assert!(!parent.path().join(".staging-decision.json").exists());
+    }
+
+    #[test]
+    fn replacing_a_file_swaps_its_contents_and_leaves_only_the_target() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("session.json");
+        fs::write(&target, b"first").unwrap();
+        fs::write(parent.path().join(".staging-session.json"), b"half").unwrap();
+
+        replace_file_atomically(&target, b"second").unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"second");
+        let entries: Vec<_> = fs::read_dir(parent.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["session.json"]);
+    }
+
+    #[test]
+    fn replacing_a_file_in_a_missing_directory_fails_and_creates_nothing() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("gone").join("session.json");
+
+        let result = replace_file_atomically(&target, b"second");
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
     }
 
     #[test]

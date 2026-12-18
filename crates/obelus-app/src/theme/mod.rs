@@ -132,6 +132,7 @@ mod tests {
                 ("warning", theme.warning, roles.warning),
                 ("info", theme.info, roles.info),
                 ("magenta", theme.magenta, roles.magenta),
+                ("blue", theme.blue, roles.blue),
             ];
             for (slot, colour, role) in slots_and_roles {
                 assert_eq!(colour, role.hsla(), "{slot} in {mode:?}");

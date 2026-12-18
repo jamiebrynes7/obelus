@@ -143,12 +143,18 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_stat: Option<DiffStat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<Decision>,
 }
 
 impl SessionSummary {
     pub fn is_pending(&self) -> bool {
         self.decision.is_none()
+    }
+
+    pub fn is_read(&self) -> bool {
+        self.read_at.is_some()
     }
 }
 
@@ -167,7 +173,7 @@ pub struct Session {
 mod tests {
     use super::*;
     use crate::test_support::{
-        annotate_decision, annotate_filing, decided, review_filing, summary,
+        annotate_decision, annotate_filing, decided, read_at, review_filing, summary,
     };
 
     #[test]
@@ -287,6 +293,27 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<SessionSummary>(json).unwrap(),
             decided
+        );
+    }
+
+    #[test]
+    fn a_read_summary_carries_when_it_was_read_and_an_unread_one_omits_it() {
+        let unread = summary(
+            "ob-k3f9q2",
+            "2026-11-29T10:00:00Z",
+            review_filing("Diff", "/repo"),
+        );
+        let read = read_at(unread.clone(), "2026-11-29T11:00:00Z");
+
+        let json = serde_json::to_value(&read).unwrap();
+
+        assert!(!unread.is_read());
+        assert!(read.is_read());
+        assert_eq!(serde_json::to_value(&unread).unwrap().get("read_at"), None);
+        assert_eq!(json["read_at"], serde_json::json!("2026-11-29T11:00:00Z"));
+        assert_eq!(
+            serde_json::from_value::<SessionSummary>(json).unwrap(),
+            read
         );
     }
 }
