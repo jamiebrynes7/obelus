@@ -1,5 +1,6 @@
 mod doc_image;
 mod doc_ref;
+mod front_matter;
 mod markdown;
 mod markdown_table;
 mod open_session;

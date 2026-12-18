@@ -8,12 +8,20 @@ use crate::content::markdown::{
     Definitions, parsed, plain_text, position_of, rendered_for_display,
 };
 
-const HEADER_ROW: usize = 0;
+const HEADING_ROW: usize = 0;
+const HEADING_COLUMN: usize = 0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
     pub rows: Vec<Vec<Cell>>,
     pub alignments: Vec<CellAlignment>,
+    pub head: TableHead,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableHead {
+    FirstRow,
+    FirstColumn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +39,7 @@ pub enum CellAlignment {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
-    pub line: usize,
+    pub lines: RangeInclusive<usize>,
     pub columns: RangeInclusive<usize>,
     pub source: Arc<str>,
     pub accessible_name: Arc<str>,
@@ -58,6 +66,7 @@ impl Table {
                 })
                 .collect(),
             alignments: table.align.iter().copied().map(CellAlignment::of).collect(),
+            head: TableHead::FirstRow,
         })
     }
 
@@ -70,18 +79,37 @@ impl Table {
     }
 
     pub fn row_place(&self, row: usize) -> RowPlace {
-        match row.checked_sub(HEADER_ROW + 1) {
-            None => RowPlace::Header,
-            Some(below_header) => RowPlace::Body {
+        match (self.head, row.checked_sub(HEADING_ROW + 1)) {
+            (TableHead::FirstRow, None) => RowPlace::Header,
+            (TableHead::FirstRow, Some(below_header)) => RowPlace::Body {
                 number: below_header + 1,
             },
+            (TableHead::FirstColumn, _) => RowPlace::Body { number: row + 1 },
         }
     }
 
-    pub fn column_name(&self, position: usize) -> Option<&str> {
-        let name = self.cell(HEADER_ROW, position)?.accessible_name.trim();
-        (!name.is_empty()).then_some(name)
+    pub fn heads_its_row(&self, position: usize) -> bool {
+        self.head == TableHead::FirstColumn && position == HEADING_COLUMN
     }
+
+    pub fn column_name(&self, position: usize) -> Option<&str> {
+        match self.head {
+            TableHead::FirstRow => non_blank(self.cell(HEADING_ROW, position)?),
+            TableHead::FirstColumn => None,
+        }
+    }
+
+    pub fn row_name(&self, row: usize) -> Option<&str> {
+        match self.head {
+            TableHead::FirstRow => None,
+            TableHead::FirstColumn => non_blank(self.cell(row, HEADING_COLUMN)?),
+        }
+    }
+}
+
+fn non_blank(cell: &Cell) -> Option<&str> {
+    let name = cell.accessible_name.trim();
+    (!name.is_empty()).then_some(name)
 }
 
 impl CellAlignment {
@@ -112,7 +140,7 @@ impl Cell {
         let first_column = column_at(source, start.offset);
         let images = images_ref(cell, source, &definitions.images, definitions.is_attached);
         Self {
-            line: start.line,
+            lines: start.line..=start.line,
             columns: first_column..=first_column + text.chars().count().saturating_sub(1),
             source: Arc::from(text),
             accessible_name: Arc::from(plain_text(cell)),
@@ -178,7 +206,7 @@ mod tests {
             .iter()
             .map(|row| {
                 row.iter()
-                    .map(|cell| (cell.line, cell.columns.clone(), &*cell.source))
+                    .map(|cell| (*cell.lines.start(), cell.columns.clone(), &*cell.source))
                     .collect()
             })
             .collect()

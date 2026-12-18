@@ -13,6 +13,7 @@ gpui-kit.workspace = true
 gpui-platform.workspace = true
 jiff.workspace = true
 markdown.workspace = true
+saphyr.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true

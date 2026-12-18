@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
-use obelus_protocol::ImageDefinitions;
+use obelus_protocol::{ImageDefinitions, parsed_document};
 
 use crate::content::doc_image::{DocImage, ImagesRef, alt_of, images_ref, with_images_as_alt_text};
 use crate::content::doc_ref::{CellAt, DocRef, Referenced};
+use crate::content::front_matter::{fenced_yaml, front_matter_table};
 use crate::content::markdown_table::Table;
 use crate::content::raw_html::text_of_raw_html;
 
@@ -39,6 +40,7 @@ pub enum BlockKind {
     Quote,
     Footnote,
     Rule,
+    FrontMatter,
     Other,
 }
 
@@ -55,7 +57,7 @@ impl MarkdownDoc {
     }
 
     pub fn parse_with_attachments(source: &str, is_attached: &dyn Fn(&str) -> bool) -> Self {
-        let root = parsed(source);
+        let root = parsed_document(source);
         let mut verbatim = HashMap::new();
         collect_definitions(&root, source, &mut verbatim);
         let definitions = Definitions {
@@ -209,6 +211,7 @@ fn rendered_body<'a>(node: &Node, verbatim: &'a str, source: &'a str) -> Cow<'a,
         Node::FootnoteDefinition(footnote) => {
             Cow::Owned(footnote_body_behind_marker(footnote, source))
         }
+        Node::Yaml(yaml) => Cow::Owned(fenced_yaml(&yaml.value)),
         _ => dedented(verbatim, indent_of(node, source)),
     }
 }
@@ -226,7 +229,7 @@ fn indent_of(node: &Node, source: &str) -> usize {
         })
 }
 
-fn dedented(verbatim: &str, indent: usize) -> Cow<'_, str> {
+pub(super) fn dedented(verbatim: &str, indent: usize) -> Cow<'_, str> {
     if indent == 0 {
         return Cow::Borrowed(verbatim);
     }
@@ -242,7 +245,7 @@ fn dedented(verbatim: &str, indent: usize) -> Cow<'_, str> {
     )
 }
 
-fn lines_of(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn lines_of(text: &str) -> impl Iterator<Item = &str> {
     text.split("\r\n").flat_map(|line| line.split(['\r', '\n']))
 }
 
@@ -422,6 +425,7 @@ impl Block {
             }
             _ => ImagesRef::None,
         };
+        let table = Table::of(node, source, definitions).or_else(|| front_matter_table(node));
         Self {
             kind: BlockKind::of(node),
             lines: lines_spanned(first_line, verbatim),
@@ -434,7 +438,7 @@ impl Block {
                 &images,
             )),
             nesting,
-            table: Table::of(node, source, definitions),
+            table,
             images,
         }
     }
@@ -491,6 +495,7 @@ impl BlockKind {
             Node::Paragraph(_) => Self::Paragraph,
             Node::ListItem(_) => Self::ListItem,
             Node::Code(_) => Self::Code,
+            Node::Yaml(_) => Self::FrontMatter,
             Node::Table(_) => Self::Table,
             Node::Blockquote(_) => Self::Quote,
             Node::FootnoteDefinition(_) => Self::Footnote,
@@ -844,11 +849,7 @@ mod tests {
     }
 
     fn reparsed_without_marker(rendered: &str, marker: &str) -> Vec<Node> {
-        let mut children = to_mdast(rendered, &ParseOptions::gfm())
-            .expect("markdown parses without error unless MDX is enabled")
-            .children()
-            .cloned()
-            .unwrap_or_default();
+        let mut children = parsed(rendered).children().cloned().unwrap_or_default();
         if children
             .first()
             .is_some_and(|first| first.to_string() == marker)
@@ -884,8 +885,7 @@ mod tests {
         ];
 
         for case in cases {
-            let root = to_mdast(case, &ParseOptions::gfm())
-                .expect("markdown parses without error unless MDX is enabled");
+            let root = parsed(case);
             let Some(Node::FootnoteDefinition(footnote)) = root.children().and_then(|c| c.first())
             else {
                 panic!("{case:?} parses as a footnote definition");

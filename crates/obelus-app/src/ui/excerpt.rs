@@ -1,6 +1,6 @@
 use gpui_kit::SharedString;
 
-use crate::content::{BlockKind, DocImage, DocRef, ImagesRef, MarkdownDoc};
+use crate::content::{BlockKind, DocImage, DocRef, ImagesRef, MarkdownDoc, RowPlace};
 use crate::ui::annotation::DocAnchor;
 
 const HEADER_CELL_SEPARATOR: &str = " · ";
@@ -41,14 +41,18 @@ pub fn excerpt(
         return text_or(first_rendered_line(doc_ref), "Table cell");
     }
     if let Some(table) = &block.table {
-        let header = table.rows.first().map(|cells| {
-            (0..cells.len())
-                .filter_map(|position| {
-                    first_rendered_line(DocRef::cell(doc_ref.block, 0, position))
-                })
-                .collect::<Vec<_>>()
-                .join(HEADER_CELL_SEPARATOR)
-        });
+        let header = table
+            .rows
+            .first()
+            .filter(|_| table.row_place(0) == RowPlace::Header)
+            .map(|cells| {
+                (0..cells.len())
+                    .filter_map(|position| {
+                        first_rendered_line(DocRef::cell(doc_ref.block, 0, position))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(HEADER_CELL_SEPARATOR)
+            });
         return text_or(header, kind_name(block.kind));
     }
     if let Some(image) = standalone_image(&block.images) {
@@ -93,6 +97,7 @@ fn kind_name(kind: BlockKind) -> &'static str {
         BlockKind::Quote => "Quote",
         BlockKind::Footnote => "Footnote",
         BlockKind::Rule => "Rule",
+        BlockKind::FrontMatter => "Front matter",
         BlockKind::Other => "Block",
     }
 }
@@ -173,6 +178,20 @@ mod tests {
         assert_eq!(
             excerpt(&anchor(DocRef::block(0), &doc), &doc, shown(rendered)),
             text("Step · Owner")
+        );
+    }
+
+    #[test]
+    fn a_whole_front_matter_table_shows_its_kind_not_its_first_row() {
+        let doc = MarkdownDoc::parse("---\nDate: 2026-12-18\n---\n");
+        let rendered = &[
+            (DocRef::cell(0, 0, 0), "Date"),
+            (DocRef::cell(0, 0, 1), "2026-12-18"),
+        ];
+
+        assert_eq!(
+            excerpt(&anchor(DocRef::block(0), &doc), &doc, shown(rendered)),
+            text("Front matter")
         );
     }
 

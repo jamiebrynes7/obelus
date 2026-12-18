@@ -1,6 +1,7 @@
 mod attachment;
 mod decision;
 mod diff_stat;
+mod document_markdown;
 mod home;
 mod image_references;
 mod image_region;
@@ -21,6 +22,7 @@ pub use decision::{
     InvalidLineRange, LineRange, MisfittingAnchor, Ruling, Verdict,
 };
 pub use diff_stat::DiffStat;
+pub use document_markdown::parsed_document;
 pub use home::{Home, HomeError, user_home};
 pub use image_references::{ImageDefinitions, is_remote_image_reference, local_image_references};
 pub use image_region::{ImageRegion, InvalidPixelRegion, PixelRegion};

@@ -27,6 +27,7 @@ obelus-client = { path = "crates/obelus-client" }
 obelus-diff = { path = "crates/obelus-diff" }
 obelus-protocol = { path = "crates/obelus-protocol" }
 obelusd = { path = "crates/obelusd" }
+saphyr = "0.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 similar = { version = "2.7", features = ["unicode"] }

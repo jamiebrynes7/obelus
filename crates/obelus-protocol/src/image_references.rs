@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use markdown::mdast::Node;
-use markdown::{ParseOptions, to_mdast};
+
+use crate::document_markdown::parsed_document;
 
 pub fn local_image_references(markdown: &str) -> Vec<String> {
-    let root = to_mdast(markdown, &ParseOptions::gfm())
-        .expect("markdown without MDX extensions always parses");
+    let root = parsed_document(markdown);
     let definitions = ImageDefinitions::of(&root);
     let mut references = Vec::new();
     collect_image_destinations(&root, &definitions, &mut references);
