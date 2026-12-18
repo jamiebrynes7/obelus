@@ -139,13 +139,15 @@ impl PaintedRow {
         self.cells.len() > 1
     }
 
+    fn split_offset(&self) -> Option<Pixels> {
+        self.is_split().then_some(self.code.horizontal_offset)
+    }
+
     fn cell_bounds(&self, column: usize, row: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
-        if !self.is_split() {
+        let Some(offset) = self.split_offset() else {
             return row;
-        }
-        let column_left = row.left()
-            + self.code.split_offset.unwrap_or_default()
-            + self.code.column_width * column as f32;
+        };
+        let column_left = row.left() + offset + self.code.column_width * column as f32;
         let left = window.pixel_snap(column_left);
         let right = window.pixel_snap(column_left + self.code.column_width);
         Bounds::new(point(left, row.top()), size(right - left, row.size.height))
@@ -208,7 +210,7 @@ impl PaintedRow {
         );
         let text_left = bounds.left() + columns.text_left();
         let mask = window.content_mask().bounds;
-        let (scrolled, text_clip) = match code.split_offset.filter(|_| self.is_split()) {
+        let (scrolled, text_clip) = match self.split_offset() {
             Some(offset) => {
                 let column = Bounds::from_corners(
                     point(window.pixel_snap(text_left), bounds.top()),

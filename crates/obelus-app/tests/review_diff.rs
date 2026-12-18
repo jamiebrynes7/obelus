@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, MouseButton, Pixels, Point,
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, MouseButton, Pixels, Point, ScrollDelta,
     TestAppContext, Window, point, px,
 };
 use obelus_app::Config;
@@ -251,4 +251,67 @@ fn a_patch_that_does_not_parse_is_shown_as_text_under_a_banner(cx: &mut TestAppC
         assert!(source_lines(window).is_empty());
     })
     .unwrap();
+}
+
+fn long_file() -> String {
+    let added_lines: String = (1..=80)
+        .map(|line| format!("+line {line} {}\n", "wide ".repeat(40)))
+        .collect();
+    format!(
+        "diff --git a/src/long.rs b/src/long.rs\nnew file mode 100644\n--- /dev/null\n+++ b/src/long.rs\n@@ -0,0 +1,80 @@\n{added_lines}"
+    )
+}
+
+fn pinned_header_left(window: &Window) -> Option<Pixels> {
+    let headers = window.find_all_by_label("Collapse src/long.rs");
+    let [header] = headers.as_slice() else {
+        return None;
+    };
+    let pinned = !header
+        .path()
+        .contains(&ElementId::from(("diff-file", 0usize)));
+    pinned.then(|| header.bounds().left())
+}
+
+fn swipe(cx: &mut TestAppContext, window: AnyWindowHandle, x: f32, y: f32) {
+    cx.update_window(window, |_, window, cx| {
+        window.scroll("diff-body", ScrollDelta::Pixels(point(px(x), px(y))), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_pinned_file_header_holds_still_through_a_sideways_swipe_past_either_edge(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let window = open(cx, &daemon, "Long", &long_file());
+    wait_until(cx, window, "the long file is rendered", |window, _| {
+        window.try_find_by_label("Collapse src/long.rs").is_some()
+    });
+
+    swipe(cx, window, 0., -400.);
+    let mut resting = None;
+    wait_until(
+        cx,
+        window,
+        "the long file's header is pinned",
+        |window, _| {
+            resting = pinned_header_left(window);
+            resting.is_some()
+        },
+    );
+
+    for sideways in [2000., -20000., 20000.] {
+        swipe(cx, window, sideways, 0.);
+        cx.update_window(window, |_, window, _| {
+            assert_eq!(
+                pinned_header_left(window),
+                resting,
+                "the pinned header moved after a {sideways}px sideways swipe"
+            );
+        })
+        .unwrap();
+    }
 }
