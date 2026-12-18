@@ -323,23 +323,17 @@ fn render_diff(
     }
     state.sync_annotations(&props.annotations.items);
     let viewport_width = state.viewport().width;
-    let (content_width, column_width, split_offset) = if mode == DiffMode::Split {
-        let column = viewport_width / 2.;
-        let overflow = (state.content_width() / 2. - column).max(px(0.));
-        let offset = (-state.horizontal_scroll().offset().x)
-            .max(px(0.))
-            .min(overflow);
-        (viewport_width + overflow, column, Some(offset))
-    } else {
-        let width = state.content_width().max(viewport_width);
-        (width, width, None)
+    let strip_width = state.strip_width();
+    let column_width = match mode {
+        DiffMode::Split => viewport_width / 2.,
+        DiffMode::Unified => strip_width,
     };
     let code = Rc::new(CodePresentation {
         files: state.files().to_vec(),
         presentations: state.presentations().to_vec(),
         mode,
         column_width,
-        split_offset,
+        horizontal_offset: state.horizontal_offset(),
         font_size,
         row_height,
         gutter_width,
@@ -387,7 +381,7 @@ fn render_diff(
             let entity = cx.entity();
             render_pinned_header(
                 file,
-                content_width,
+                strip_width,
                 slide,
                 placement,
                 background,
@@ -427,7 +421,7 @@ fn render_diff(
                                 .child(render_row(row, code.clone(), window, cx))
                                 .into_any_element()
                         })
-                        .w(content_width)
+                        .w(strip_width)
                         .h_full(),
                     )
                     .on_scroll(move |_, cx| {
@@ -605,7 +599,7 @@ struct CodePresentation {
     presentations: Vec<Option<Arc<FilePresentation>>>,
     mode: DiffMode,
     column_width: Pixels,
-    split_offset: Option<Pixels>,
+    horizontal_offset: Pixels,
     font_size: Pixels,
     row_height: Pixels,
     gutter_width: Pixels,
@@ -758,9 +752,8 @@ fn render_code_row(
             h_flex()
                 .items_stretch()
                 .w_full()
-                .when_some(code.split_offset, |this, offset| {
-                    this.relative().left(offset)
-                })
+                .relative()
+                .left(code.horizontal_offset)
                 .child(
                     side_below(DiffSide::Original, original, old_extras, &code, cx)
                         .border_r_1()
@@ -977,17 +970,38 @@ fn render_file_header(
 }
 
 #[derive(Clone, Copy)]
-struct HeaderPlacement {
-    pin: Pixels,
+struct ViewportPin {
+    offset: Pixels,
     viewport: Pixels,
+}
+
+impl ViewportPin {
+    fn resolve(state: &DiffState) -> Option<Self> {
+        let viewport = state.viewport().width;
+        (viewport > px(0.)).then(|| Self {
+            offset: state.horizontal_offset(),
+            viewport,
+        })
+    }
+}
+
+fn pinned_to_viewport<E: Styled>(element: E, pin: Option<ViewportPin>) -> E {
+    match pin {
+        Some(pin) => element.w(pin.viewport).ml(pin.offset),
+        None => element.w_full(),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HeaderPlacement {
+    pin: Option<ViewportPin>,
     collapsed: bool,
 }
 
 impl HeaderPlacement {
     fn resolve(state: &DiffState, path: &str) -> Self {
         Self {
-            pin: -state.horizontal_scroll().offset().x,
-            viewport: state.viewport().width,
+            pin: ViewportPin::resolve(state),
             collapsed: state.is_file_collapsed(path),
         }
     }
@@ -1071,19 +1085,11 @@ fn file_header_bar(
     let statistics = !document.is_single_column();
     let state = code.state.clone();
     let path = document.path().clone();
-    let pin = placement.pin;
-    let viewport = placement.viewport;
     let toggle = toggle_file(state, file);
     let toggle_from_row = toggle.clone();
     v_flex()
         .id("file-header")
-        .map(|this| {
-            if viewport > px(0.) {
-                this.w(viewport).ml(pin)
-            } else {
-                this.w_full()
-            }
-        })
+        .map(|this| pinned_to_viewport(this, placement.pin))
         .when(file > 0, |this| this.border_t_1())
         .border_b_1()
         .border_color(border)
@@ -1390,33 +1396,17 @@ fn line_annotations(
         .get(&position)
         .cloned()
         .unwrap_or_default();
-    annotation_elements(&ixs, code, CardPlacement::resolve(code, cx), window, cx)
-}
-
-#[derive(Clone, Copy)]
-struct CardPlacement {
-    pin: Pixels,
-    viewport: Pixels,
-}
-
-impl CardPlacement {
-    fn resolve(code: &CodePresentation, cx: &App) -> Option<Self> {
-        if code.mode != DiffMode::Unified {
-            return None;
-        }
-        let state = code.state.read(cx);
-        let viewport = state.viewport().width;
-        (viewport > px(0.)).then(|| Self {
-            pin: -state.horizontal_scroll().offset().x,
-            viewport,
-        })
-    }
+    let pin = match code.mode {
+        DiffMode::Unified => ViewportPin::resolve(code.state.read(cx)),
+        DiffMode::Split => None,
+    };
+    annotation_elements(&ixs, code, pin, window, cx)
 }
 
 fn annotation_elements(
     ixs: &[usize],
     code: &CodePresentation,
-    placement: Option<CardPlacement>,
+    pin: Option<ViewportPin>,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
@@ -1428,10 +1418,7 @@ fn annotation_elements(
             let annotation = &code.annotations.items[*ix];
             div()
                 .id(annotation.id.clone())
-                .map(|this| match placement {
-                    Some(placement) => this.w(placement.viewport).ml(placement.pin),
-                    None => this.w_full(),
-                })
+                .map(|this| pinned_to_viewport(this, pin))
                 .px_3()
                 .py_3()
                 .border_t_1()

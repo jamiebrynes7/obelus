@@ -404,8 +404,17 @@ impl DiffState {
     pub(crate) fn viewport(&self) -> Size<Pixels> {
         self.viewport
     }
-    pub(crate) fn content_width(&self) -> Pixels {
-        self.content_width
+    pub(crate) fn strip_width(&self) -> Pixels {
+        let viewport = self.viewport.width;
+        match self.mode {
+            DiffMode::Split => viewport + (self.content_width / 2. - viewport / 2.).max(px(0.)),
+            DiffMode::Unified => self.content_width.max(viewport),
+        }
+    }
+    pub(crate) fn horizontal_offset(&self) -> Pixels {
+        (-self.horizontal_scroll.offset().x)
+            .min(self.strip_width() - self.viewport.width)
+            .max(px(0.))
     }
     pub(crate) fn set_content_width(&mut self, width: Pixels) {
         self.content_width = width;

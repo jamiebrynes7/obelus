@@ -425,3 +425,79 @@ fn the_wheel_over_the_pinned_header_still_scrolls_the_diff(cx: &mut TestAppConte
     let after = cx.update(|_, cx| state.read(cx).list().logical_scroll_top().item_ix);
     assert!(after > before, "scrolled from row {before} to {after}");
 }
+
+#[cfg(feature = "test-support")]
+#[gpui_kit::test]
+fn a_pinned_header_holds_still_in_the_frame_of_a_sideways_swipe_past_either_edge(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::test_app::init);
+    let wide = "wide ".repeat(40);
+    let original = (0..LINES)
+        .map(|ix| format!("old {ix} {wide}\n"))
+        .collect::<String>();
+    let modified = (0..LINES)
+        .map(|ix| format!("new {ix} {wide}\n"))
+        .collect::<String>();
+    for mode in [super::DiffMode::Unified, super::DiffMode::Split] {
+        let state = cx.new(|cx| {
+            let mut state =
+                DiffState::new([fixture::modified("long.txt", &original, &modified)], cx);
+            state.set_mode(mode, cx);
+            state
+        });
+        let (_, cx) = cx.add_window_view({
+            let state = state.clone();
+            move |_, _| Host { state }
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+        let swipe = |cx: &mut VisualTestContext, x: f32, y: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(100.), px(120.)),
+                delta: ScrollDelta::Pixels(point(px(x), px(y))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let pinned_left = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| {
+                let pinned = gpui_kit::ElementId::from(("diff-pinned-header", 0usize));
+                gpui_kit::base::test_support::find_all(window, &[], &"file-header-toggle".into())
+                    .into_iter()
+                    .find(|header| header.path().contains(&pinned))
+                    .map(|header| header.bounds().left())
+            })
+        };
+        let offset = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let state = state.read(cx);
+                (
+                    state.horizontal_offset(),
+                    state.strip_width() - state.viewport().width,
+                )
+            })
+        };
+
+        swipe(cx, 0., -400.);
+        for _ in 0..2 {
+            draw(cx);
+        }
+        let resting = pinned_left(cx);
+        assert!(resting.is_some(), "{mode:?}: the header is pinned");
+
+        swipe(cx, -20000., 0.);
+        assert_eq!(pinned_left(cx), resting, "{mode:?}: past the right edge");
+        let (scrolled, range) = offset(cx);
+        assert!(range > px(0.), "{mode:?}: the strip overflows: {range:?}");
+        assert!(
+            (scrolled - range).abs() < px(1.),
+            "{mode:?}: scrolled to the right edge: {scrolled:?} of {range:?}"
+        );
+
+        swipe(cx, 20000., 0.);
+        assert_eq!(pinned_left(cx), resting, "{mode:?}: past the left edge");
+        assert_eq!(offset(cx).0, px(0.), "{mode:?}: scrolled to the left edge");
+    }
+}
