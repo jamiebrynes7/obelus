@@ -303,14 +303,17 @@ fn cell_spanning(recorded: &FileSpan, doc: &MarkdownDoc, file: &Path) -> Option<
 }
 
 fn cell_span(cell: &Cell, file: &Path) -> Option<FileSpan> {
-    let line = u32::try_from(cell.line).ok()?;
     let columns = [
         u32::try_from(*cell.columns.start()).ok()?,
         u32::try_from(*cell.columns.end()).ok()?,
     ];
     let lines = FileLines {
         file: file.to_owned(),
-        lines: LineRange::try_from([line, line]).ok()?,
+        lines: LineRange::try_from([
+            u32::try_from(*cell.lines.start()).ok()?,
+            u32::try_from(*cell.lines.end()).ok()?,
+        ])
+        .ok()?,
     };
     FileSpan::narrowed_to_columns(lines, columns).ok()
 }
@@ -319,9 +322,10 @@ fn cell_location(table: &Table, CellAt { row, position }: CellAt) -> SharedStrin
     let column = table
         .column_name(position)
         .map_or_else(|| format!("column {}", position + 1), str::to_owned);
-    let row = match table.row_place(row) {
-        RowPlace::Header => "header".to_owned(),
-        RowPlace::Body { number } => format!("row {number}"),
+    let row = match (table.row_place(row), table.row_name(row)) {
+        (RowPlace::Header, _) => "header".to_owned(),
+        (RowPlace::Body { .. }, Some(name)) => name.to_owned(),
+        (RowPlace::Body { number }, None) => format!("row {number}"),
     };
     format!("{column} · {row}").into()
 }
@@ -1038,6 +1042,30 @@ mod tests {
         let anchor = DocAnchor::of(DocRef::cell(0, 1, 1), &doc, Path::new("doc.md")).unwrap();
 
         assert_eq!(anchor.location(&doc), Some("column 2 · row 1".into()));
+    }
+
+    #[test]
+    fn a_front_matter_cell_is_located_by_its_row_key_and_anchors_across_its_written_lines() {
+        let doc = MarkdownDoc::parse("---\nDate: 2026-12-18\nauthors:\n  - Ada\n  - Grace\n---\n");
+        let file = Path::new("/repos/alpha/plan.md");
+        let anchor = DocAnchor::of(DocRef::cell(0, 1, 1), &doc, file).unwrap();
+
+        assert_eq!(anchor.location(&doc), Some("column 2 · authors".into()));
+        assert_eq!(
+            cell_span(&doc.blocks()[0].table.as_ref().unwrap().rows[1][1], file).map(|span| (
+                <[u32; 2]>::from(span.lines().lines),
+                span.columns().map(<[u32; 2]>::from)
+            )),
+            Some(([4, 5], Some([3, 9])))
+        );
+        assert_eq!(
+            cell_spanning(
+                &cell_span(&doc.blocks()[0].table.as_ref().unwrap().rows[1][1], file).unwrap(),
+                &doc,
+                file
+            ),
+            Some(DocRef::cell(0, 1, 1))
+        );
     }
 
     const IMAGES: &str = "# Shots\n\n![the queue](shots/queue.png)\n\n| Before | After |\n| --- | --- |\n| ![old](shots/old.png) | ![new][n] |\n\n[n]: shots/new.png\n";

@@ -11,7 +11,25 @@ const RELEASE_PLAN: &str = "# Release plan\n\nShip the queue *before* the diff v
 
 const FOOTNOTED_PLAN: &str = "# Release plan\n\nShip the queue first.[^why]\n\n[^why]: The diff view needs the queue.\n\n    It waits on two pieces:\n\n    - filing\n    - deciding\n\n    ```rust\n    fn main() {}\n    ```\n";
 
+const SPEC_WITH_FRONT_MATTER: &str = "---\nDate: 2026-12-18\nSupersedes: docs/specs/2026-11-28-obelus.md §Store (session files), §Protocol (requests and events)\nStatus: draft\n---\n\n# Unread sessions\n\n## Purpose\n\nA glance at the pending list cannot tell the sessions apart.\n";
+
+const SPEC_WITH_NESTED_FRONT_MATTER: &str = "---\nDate: 2026-12-18\nauthors:\n  - Ada\n  - Grace\n---\n\n# Unread sessions\n\n## Purpose\n\nA glance at the pending list cannot tell the sessions apart.\n";
+
+const SPEC_WITH_FRONT_MATTER_MAPPING_VALUE: &str = "---\nDate: 2026-12-18\nowner:\n  name: Ada\n  teams: [queue, diff]\nsummary: |\n  Unread sessions stand out.\n  Reading one clears it.\n---\n\n# Unread sessions\n\n## Purpose\n\nA glance at the pending list cannot tell the sessions apart.\n";
+
 pub const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "open-front-matter-mapping-value-session",
+        run: open_front_matter_mapping_value_session,
+    },
+    Scenario {
+        name: "open-front-matter-session",
+        run: open_front_matter_session,
+    },
+    Scenario {
+        name: "open-nested-front-matter-session",
+        run: open_nested_front_matter_session,
+    },
     Scenario {
         name: "nothing-pending",
         run: nothing_pending,
@@ -123,5 +141,35 @@ fn sidebar_resized(harness: &mut Harness) -> anyhow::Result<()> {
     })?;
     harness.wait_until("the sidebar is dragged wider", |window, _| {
         window.find("content").bounds().left() == px(420.)
+    })
+}
+
+fn open_front_matter_session(harness: &mut Harness) -> anyhow::Result<()> {
+    open_single_document(harness, SPEC_WITH_FRONT_MATTER)
+}
+
+fn open_nested_front_matter_session(harness: &mut Harness) -> anyhow::Result<()> {
+    open_single_document(harness, SPEC_WITH_NESTED_FRONT_MATTER)
+}
+
+fn open_front_matter_mapping_value_session(harness: &mut Harness) -> anyhow::Result<()> {
+    open_single_document(harness, SPEC_WITH_FRONT_MATTER_MAPPING_VALUE)
+}
+
+fn open_single_document(harness: &mut Harness, snapshot: &str) -> anyhow::Result<()> {
+    let id = harness.file(NewSession {
+        filing: annotate_filing("Unread sessions", "/repos/alpha"),
+        snapshot: snapshot.to_owned(),
+        description: None,
+        attachments: Vec::new(),
+    })?;
+    harness.wait_until("the filed session is listed", |window, _| {
+        listed_titles(window).len() == 1
+    })?;
+    harness.update_window(|window, cx| {
+        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+    })?;
+    harness.wait_until("the markdown document is shown", |window, _| {
+        window.try_find("markdown-doc").is_some()
     })
 }

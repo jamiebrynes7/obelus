@@ -4,11 +4,11 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role,
-    SharedString, Styled, TestSupportExt, div, prelude::*, px, transparent_black,
+    SharedString, Styled, TestSupportExt, div, prelude::*, px, relative, transparent_black,
 };
 use obelus_protocol::Annotation;
 
-use crate::content::{BlockKind, CellAlignment, DocRef, MarkdownDoc, RowPlace, Table};
+use crate::content::{Block, BlockKind, CellAlignment, DocRef, MarkdownDoc, RowPlace, Table};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
@@ -28,6 +28,7 @@ const MARK_GUTTER: Pixels = px(40.);
 const OUTLINE_OUTSET: Pixels = px(4.);
 const COMMENTED_MARK_INSET: Pixels = px(8.);
 const BLOCK_GROUP: &str = "doc-block";
+const ROW_HEADING_WIDTH: f32 = 0.25;
 const CELL_GROUP: &str = "doc-table-cell";
 const NESTED_LIST_INDENT: f32 = 24.;
 const COMMENT_ON_WHOLE_TOP: Pixels = px(28.);
@@ -175,6 +176,7 @@ pub fn annotate_view(
                 Spacing::None => row,
                 Spacing::WithinList => row.mt_1(),
                 Spacing::BetweenBlocks => row.mt_3(),
+                Spacing::AfterFrontMatter => row.mt_8(),
             }
         })
     });
@@ -316,7 +318,7 @@ fn markdown_block(
     let cells_commentable = view.commentable && takes_comments;
     div()
         .id(("block", index))
-        .role(role(block.kind))
+        .role(role(block))
         .test_support()
         .aria_label(SharedString::from(block.accessible_name.clone()))
         .group(BLOCK_GROUP)
@@ -479,19 +481,28 @@ fn table_grid(
                     head.bg(theme.table_head)
                         .text_color(theme.table_head_foreground)
                 })
-                .when(!is_header, |body| {
-                    body.border_t_1().border_color(theme.border)
-                })
+                .when(row > 0, |body| body.border_t_1().border_color(theme.border))
                 .children((0..table.width().max(cells.len())).map(|position| {
                     let alignment = table
                         .alignments
                         .get(position)
                         .copied()
                         .unwrap_or(CellAlignment::Start);
+                    let heads_its_row = table.heads_its_row(position);
                     let cell_box = div()
                         .id(("table-cell", position))
                         .relative()
-                        .flex_1()
+                        .map(|cell_box| {
+                            if heads_its_row {
+                                cell_box
+                                    .flex_none()
+                                    .w(relative(ROW_HEADING_WIDTH))
+                                    .bg(theme.table_head)
+                                    .text_color(theme.table_head_foreground)
+                            } else {
+                                cell_box.flex_1()
+                            }
+                        })
                         .min_w_0()
                         .px_3()
                         .py_2()
@@ -509,10 +520,10 @@ fn table_grid(
                     let doc_ref = DocRef::cell(index, row, position);
                     let state = ref_state(commentable, commenting, doc_ref);
                     cell_box
-                        .role(if is_header {
-                            Role::ColumnHeader
-                        } else {
-                            Role::Cell
+                        .role(match (is_header, heads_its_row) {
+                            (true, _) => Role::ColumnHeader,
+                            (false, true) => Role::RowHeader,
+                            (false, false) => Role::Cell,
                         })
                         .test_support()
                         .aria_label(SharedString::from(cell.accessible_name.clone()))
@@ -615,12 +626,14 @@ enum Spacing {
     None,
     WithinList,
     BetweenBlocks,
+    AfterFrontMatter,
 }
 
 fn space_before(previous: Option<BlockKind>, kind: BlockKind) -> Spacing {
     match (previous, kind) {
         (None, _) => Spacing::None,
         (Some(BlockKind::ListItem), BlockKind::ListItem) => Spacing::WithinList,
+        (Some(BlockKind::FrontMatter), _) => Spacing::AfterFrontMatter,
         (Some(_), _) => Spacing::BetweenBlocks,
     }
 }
@@ -629,8 +642,8 @@ fn is_ruled_heading(kind: BlockKind) -> bool {
     matches!(kind, BlockKind::Heading { depth: 1 | 2 })
 }
 
-fn role(kind: BlockKind) -> Role {
-    match kind {
+fn role(block: &Block) -> Role {
+    match block.kind {
         BlockKind::Heading { .. } => Role::Heading,
         BlockKind::Paragraph => Role::Paragraph,
         BlockKind::ListItem => Role::ListItem,
@@ -639,6 +652,8 @@ fn role(kind: BlockKind) -> Role {
         BlockKind::Quote => Role::Blockquote,
         BlockKind::Footnote => Role::DocFootnote,
         BlockKind::Rule => Role::Splitter,
+        BlockKind::FrontMatter if block.table.is_some() => Role::Table,
+        BlockKind::FrontMatter => Role::Code,
         BlockKind::Other => Role::GenericContainer,
     }
 }
