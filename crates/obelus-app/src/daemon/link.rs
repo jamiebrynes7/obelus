@@ -90,6 +90,14 @@ impl Link {
         })
     }
 
+    pub fn mark(
+        &self,
+        id: SessionId,
+        read: bool,
+    ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        self.call_off_thread("mark", move |client| client.mark(id, read))
+    }
+
     fn call_off_thread<Reply, Call>(
         &self,
         label: &'static str,
@@ -445,5 +453,30 @@ mod tests {
 
         let error = futures::executor::block_on(decided).unwrap_err();
         assert!(error.to_string().contains("ob-zzzzz9"), "{error}");
+    }
+
+    #[gpui_kit::test]
+    fn marking_a_decided_session_fails_with_the_daemons_refusal(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let mut client =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap();
+        let id = client.create(annotate_session("Spec", "/a")).unwrap();
+        client.decide(id.clone(), approval()).unwrap();
+        let link = link_to(&daemon, cx);
+
+        let marked = link.read_with(cx, |link, _| link.mark(id, true));
+
+        let error = futures::executor::block_on(marked).unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<ClientError>(),
+                Some(ClientError::RequestRejected {
+                    code: ErrorCode::AlreadyDecided,
+                    ..
+                })
+            ),
+            "{error}"
+        );
     }
 }

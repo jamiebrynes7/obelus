@@ -502,6 +502,16 @@ impl QueueWindow {
         .detach();
     }
 
+    pub fn mark(&mut self, id: SessionId, read: bool, cx: &mut Context<Self>) {
+        let marked = self.link.read(cx).mark(id.clone(), read);
+        cx.spawn(async move |_, _| {
+            if let Err(error) = marked.await {
+                tracing::warn!(%id, read, %error, "failed to mark a session");
+            }
+        })
+        .detach();
+    }
+
     pub fn annotate_ref(&mut self, doc_ref: DocRef, window: &mut Window, cx: &mut Context<Self>) {
         let anchor = self.shown_doc().and_then(|shown| {
             DocAnchor::of(doc_ref, &shown.annotated().doc, &shown.annotated().path)

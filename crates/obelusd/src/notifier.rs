@@ -35,19 +35,39 @@ impl dyn Notifier {
     }
 
     async fn notify_off_runtime(self: Arc<Self>, event: Event) {
-        let (id, kind) = match &event {
-            Event::Created { session } => (session.metadata.id.clone(), "a created session"),
-            Event::Decided { session } => (session.metadata.id.clone(), "a decided session"),
-            Event::Pruned { id } => (id.clone(), "a pruned session"),
+        let Some(notification) = Notification::of(event) else {
+            return;
         };
-        let notified = tokio::task::spawn_blocking(move || match &event {
-            Event::Created { session } => self.session_created(session),
-            Event::Decided { session } => self.session_decided(session),
-            Event::Pruned { id } => self.session_pruned(id),
+        let (id, kind) = match &notification {
+            Notification::Created(session) => (session.metadata.id.clone(), "a created session"),
+            Notification::Decided(session) => (session.metadata.id.clone(), "a decided session"),
+            Notification::Pruned(id) => (id.clone(), "a pruned session"),
+        };
+        let notified = tokio::task::spawn_blocking(move || match &notification {
+            Notification::Created(session) => self.session_created(session),
+            Notification::Decided(session) => self.session_decided(session),
+            Notification::Pruned(id) => self.session_pruned(id),
         })
         .await;
         if let Err(error) = notified {
             tracing::error!(session = %id, %error, "notifier failed on {kind}");
+        }
+    }
+}
+
+enum Notification {
+    Created(SessionSummary),
+    Decided(SessionSummary),
+    Pruned(SessionId),
+}
+
+impl Notification {
+    fn of(event: Event) -> Option<Self> {
+        match event {
+            Event::Created { session } => Some(Self::Created(session)),
+            Event::Decided { session } => Some(Self::Decided(session)),
+            Event::Pruned { id } => Some(Self::Pruned(id)),
+            Event::Marked { .. } => None,
         }
     }
 }
@@ -161,6 +181,7 @@ mod tests {
             SessionSummary {
                 metadata: created,
                 diff_stat: None,
+                read_at: None,
                 decision: None,
             }
         );
@@ -237,6 +258,7 @@ mod tests {
             SessionSummary {
                 metadata: delivered,
                 diff_stat: None,
+                read_at: None,
                 decision: None,
             }
         );

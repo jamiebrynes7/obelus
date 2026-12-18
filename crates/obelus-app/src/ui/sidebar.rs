@@ -2,6 +2,7 @@ use std::path::Path;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
@@ -14,6 +15,7 @@ use obelus_protocol::{SessionId, SessionSummary, display_path, group_name};
 
 use crate::daemon::Connection;
 use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
+use crate::ui::read_state::{MARKER_GAP, MARKER_INDENT, read_marker, row_label, toggle_action};
 use crate::ui::session_labels::{age, kind_and_size};
 use crate::ui::title_bar::{SIDEBAR_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::{verdict_color, verdict_label};
@@ -324,13 +326,32 @@ fn pending_row(
         .text_xs()
         .text_color(muted)
         .child(age(session.metadata.created_at, now));
+    let read = session.is_read();
+    let id = session.metadata.id.clone();
+    let queue_window = cx.weak_entity();
     session_row(
         session,
-        Some(age.into_any_element()),
-        detail.into_any_element(),
+        RowParts {
+            label: row_label(session.metadata.filing.title.as_str(), read),
+            read: Some(read),
+            beside_title: Some(age.into_any_element()),
+            detail: detail.into_any_element(),
+        },
         open_id,
         cx,
     )
+    .context_menu(move |menu, _, _| {
+        let queue_window = queue_window.clone();
+        let id = id.clone();
+        menu.item(
+            PopupMenuItem::new(toggle_action(read)).on_click(move |_, _, cx| {
+                let id = id.clone();
+                if let Err(error) = queue_window.update(cx, |this, cx| this.mark(id, !read, cx)) {
+                    tracing::warn!(%error, "could not mark a session: its window is gone");
+                }
+            }),
+        )
+    })
 }
 
 fn done_row(
@@ -345,20 +366,36 @@ fn done_row(
         .child(verdict_label(verdict));
     session_row(
         decided.session,
-        None,
-        detail.into_any_element(),
+        RowParts {
+            label: SharedString::from(decided.session.metadata.filing.title.as_str().to_owned()),
+            read: None,
+            beside_title: None,
+            detail: detail.into_any_element(),
+        },
         open_id,
         cx,
     )
 }
 
-fn session_row(
-    session: &SessionSummary,
+struct RowParts {
+    label: SharedString,
+    read: Option<bool>,
     beside_title: Option<AnyElement>,
     detail: AnyElement,
+}
+
+fn session_row(
+    session: &SessionSummary,
+    parts: RowParts,
     open_id: Option<&SessionId>,
     cx: &Context<QueueWindow>,
-) -> impl IntoElement + use<> {
+) -> impl InteractiveElement + ParentElement + Styled + IntoElement + use<> {
+    let RowParts {
+        label,
+        read,
+        beside_title,
+        detail,
+    } = parts;
     let id = session.metadata.id.clone();
     let title = SharedString::from(session.metadata.filing.title.as_str().to_owned());
     let theme = cx.theme();
@@ -366,7 +403,7 @@ fn session_row(
         .id(SharedString::from(id.as_str().to_owned()))
         .role(Role::ListItem)
         .test_support()
-        .aria_label(title.clone())
+        .aria_label(label)
         .flex()
         .flex_col()
         .px_2()
@@ -386,10 +423,23 @@ fn session_row(
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(div().flex_1().min_w_0().truncate().child(title))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap(MARKER_GAP)
+                        .children(read.map(|read| read_marker(read, cx)))
+                        .child(div().flex_1().min_w_0().truncate().child(title)),
+                )
                 .children(beside_title),
         )
-        .child(detail)
+        .child(
+            div()
+                .when(read.is_some(), |line| line.pl(MARKER_INDENT))
+                .child(detail),
+        )
 }
 
 #[cfg(test)]

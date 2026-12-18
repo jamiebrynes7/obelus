@@ -86,6 +86,14 @@ impl Queue {
         Ok(decision)
     }
 
+    pub fn mark(&self, id: &SessionId, read: bool) -> Result<(), StoreError> {
+        let mut store = self.lock();
+        if let Some(session) = store.mark(id, read, self.clock.now())? {
+            let _undelivered_without_subscribers = self.events.send(Event::Marked { session });
+        }
+        Ok(())
+    }
+
     pub fn decision(&self, id: &SessionId) -> Result<Option<Decision>, StoreError> {
         Ok(self.lock().decision(id)?.cloned())
     }

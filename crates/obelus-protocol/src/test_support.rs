@@ -76,7 +76,15 @@ pub fn summary(id: &str, created_at: &str, filing: Filing) -> SessionSummary {
             Subject::Review => Some(PATCH_SNAPSHOT_DIFF_STAT),
         },
         metadata: metadata(id, created_at, filing),
+        read_at: None,
         decision: None,
+    }
+}
+
+pub fn read_at(summary: SessionSummary, at: &str) -> SessionSummary {
+    SessionSummary {
+        read_at: Some(timestamp(at)),
+        ..summary
     }
 }
 

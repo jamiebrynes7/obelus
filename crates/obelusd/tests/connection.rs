@@ -9,7 +9,7 @@ use obelus_protocol::test_support::{
 use obelus_protocol::{
     Attachment, AttachmentData, AttachmentDeclaration, AttachmentKind, DaemonHello, ErrorCode,
     Event, Home, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, Response, Ruling,
-    SessionId, Verdict, VersionMismatch,
+    SessionId, SessionSummary, Verdict, VersionMismatch,
 };
 use obelusd::test_support::TestDaemon;
 use obelusd::{Config, Daemon, SilentNotifier, StartError, SystemClock};
@@ -550,6 +550,90 @@ fn deciding_or_asking_after_an_unknown_session_is_an_error() {
         "unknown session ob-zzzzzz".to_owned(),
     );
     assert_eq!([decided, asked], [expected.clone(), expected]);
+}
+
+fn mark(connection: &mut RawConnection, id: &SessionId, read: bool) -> Response {
+    connection.request(&Request::Mark {
+        id: id.clone(),
+        read,
+    })
+}
+
+fn marked_event(subscriber: &mut RawConnection) -> SessionSummary {
+    let event: Event = subscriber.receive();
+    let Event::Marked { session } = event else {
+        panic!("expected marked, got {event:?}");
+    };
+    session
+}
+
+#[test]
+fn each_change_of_read_state_streams_to_subscribers_once_and_survives_a_restart() {
+    let mut daemon = TestDaemon::start();
+    let mut filer = connect(&daemon);
+    filer.handshake();
+    let id = filer.file("Spec");
+    let mut subscriber = connect(&daemon);
+    subscriber.handshake();
+    let Response::Subscribed { sessions } = subscriber.request(&Request::Subscribe) else {
+        panic!("expected subscribed");
+    };
+    let read_at: jiff::Timestamp = "2027-03-04T05:06:07Z".parse().unwrap();
+    let read_again_at: jiff::Timestamp = "2027-03-04T06:00:00Z".parse().unwrap();
+    daemon.clock().set(read_at);
+
+    let mut replies = vec![
+        mark(&mut filer, &id, true),
+        mark(&mut filer, &id, true),
+        mark(&mut filer, &id, false),
+        mark(&mut filer, &id, false),
+    ];
+    daemon.clock().set(read_again_at);
+    replies.push(mark(&mut filer, &id, true));
+    let events = [0; 3].map(|_| marked_event(&mut subscriber).read_at);
+    daemon.stop();
+    daemon.restart();
+    let mut client = connect(&daemon);
+    client.handshake();
+    let Response::Sessions { sessions: listed } = client.request(&Request::List) else {
+        panic!("expected sessions");
+    };
+
+    assert_eq!(sessions[0].read_at, None);
+    assert_eq!(replies, vec![Response::Marked; 5]);
+    assert_eq!(events, [Some(read_at), None, Some(read_again_at)]);
+    assert_eq!(listed[0].read_at, Some(read_again_at));
+}
+
+#[test]
+fn marking_a_decided_or_unknown_session_is_an_error() {
+    let daemon = TestDaemon::start();
+    let mut connection = connect(&daemon);
+    connection.handshake();
+    let decided = connection.file("Spec");
+    connection.request(&Request::Decide {
+        id: decided.clone(),
+        ruling: annotate_decision("2026-11-29T12:00:00Z").ruling,
+    });
+    let unknown = session_id("ob-zzzzzz");
+
+    let refused = expect_error(mark(&mut connection, &decided, true));
+    let missing = expect_error(mark(&mut connection, &unknown, true));
+
+    assert_eq!(
+        refused,
+        (
+            ErrorCode::AlreadyDecided,
+            format!("session {decided} is already decided")
+        )
+    );
+    assert_eq!(
+        missing,
+        (
+            ErrorCode::UnknownSession,
+            "unknown session ob-zzzzzz".to_owned()
+        )
+    );
 }
 
 fn listed_sessions(connection: &mut RawConnection) -> Vec<SessionId> {

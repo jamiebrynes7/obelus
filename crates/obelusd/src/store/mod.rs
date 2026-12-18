@@ -26,13 +26,13 @@ use attachment_manifest::{
 use decision_record::DecisionRecord;
 use loading::{
     CorruptSession, ensure_snapshot_present, read_attachments, read_decision, read_diff_stat,
-    read_session_metadata,
+    read_recorded_session,
 };
 use obelus_protocol::create_owner_only_dir;
-use records::SessionRecord;
+use records::{RecordedSession, SessionRecord};
 use staging::{
     StagedDirectory, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
-    write_new_file_atomically, write_staged_file,
+    replace_file_atomically, write_new_file_atomically, write_staged_file,
 };
 
 const SESSIONS_DIR_NAME: &str = "sessions";
@@ -58,7 +58,9 @@ pub fn session_dir(root: &Path, id: &SessionId) -> PathBuf {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn read_stored_session_metadata(root: &Path, id: &SessionId) -> io::Result<SessionMetadata> {
-    read_session_metadata(&session_dir(root, id), id).map_err(io::Error::other)
+    read_recorded_session(&session_dir(root, id), id)
+        .map(|recorded| recorded.metadata)
+        .map_err(io::Error::other)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -75,7 +77,7 @@ pub struct Store {
 }
 
 struct IndexedSession {
-    metadata: SessionMetadata,
+    recorded: RecordedSession,
     diff_stat: Option<DiffStat>,
     decision: Option<Decision>,
     attachments: BTreeMap<String, StoredAttachment>,
@@ -269,23 +271,26 @@ impl Store {
             attachments,
         } = new_session;
         let declared = declarations_by_name(attachments)?;
-        let metadata = SessionMetadata {
-            id: self.unused_id()?,
-            created_at,
-            filing,
+        let recorded = RecordedSession {
+            metadata: SessionMetadata {
+                id: self.unused_id()?,
+                created_at,
+                filing,
+            },
+            read_at: None,
         };
         let directory = self.begin_session_directory(
-            &metadata,
+            &recorded,
             &snapshot,
             description.as_deref(),
             !declared.is_empty(),
         )?;
-        let diff_stat = DiffStat::of_snapshot(&metadata.filing.subject, &snapshot);
-        let id = metadata.id.clone();
+        let diff_stat = DiffStat::of_snapshot(&recorded.metadata.filing.subject, &snapshot);
+        let id = recorded.metadata.id.clone();
         if declared.is_empty() {
             directory.commit()?;
             let indexed = IndexedSession {
-                metadata,
+                recorded,
                 diff_stat,
                 decision: None,
                 attachments: BTreeMap::new(),
@@ -298,7 +303,7 @@ impl Store {
             id.clone(),
             StagedSession {
                 directory,
-                metadata,
+                metadata: recorded.metadata,
                 diff_stat,
                 declared,
                 attached: BTreeMap::new(),
@@ -311,12 +316,13 @@ impl Store {
 
     fn begin_session_directory(
         &self,
-        metadata: &SessionMetadata,
+        recorded: &RecordedSession,
         snapshot: &str,
         description: Option<&str>,
         holds_attachments: bool,
     ) -> io::Result<StagedDirectory> {
-        let record_json = SessionRecord::from(metadata)
+        let metadata = &recorded.metadata;
+        let record_json = SessionRecord::from(recorded)
             .to_json()
             .map_err(io::Error::other)?;
         let mut directory = StagedDirectory::begin(&self.session_dir(&metadata.id))?;
@@ -433,7 +439,10 @@ impl Store {
         }
         staged.directory.commit()?;
         let indexed = IndexedSession {
-            metadata: staged.metadata,
+            recorded: RecordedSession {
+                metadata: staged.metadata,
+                read_at: None,
+            },
             diff_stat: staged.diff_stat,
             decision: None,
             attachments: staged.attached,
@@ -478,9 +487,9 @@ impl Store {
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
         let indexed = self.indexed(id)?;
         let session_dir = self.session_dir(id);
-        let snapshot = fs::read_to_string(
-            session_dir.join(snapshot_file_name(&indexed.metadata.filing.subject)),
-        )?;
+        let snapshot = fs::read_to_string(session_dir.join(snapshot_file_name(
+            &indexed.recorded.metadata.filing.subject,
+        )))?;
         let description = read_description(&session_dir, id);
         Ok(Session {
             summary: indexed.summary(),
@@ -508,7 +517,7 @@ impl Store {
         if indexed.decision.is_some() {
             return Err(StoreError::AlreadyDecided(id.clone()));
         }
-        let subject = &indexed.metadata.filing.subject;
+        let subject = &indexed.recorded.metadata.filing.subject;
         let attachments = &indexed.attachments;
         ruling
             .annotations
@@ -526,6 +535,32 @@ impl Store {
         write_new_file_atomically(&session_dir.join(DECISION_FILE_NAME), &record_json)?;
         indexed.decision = Some(decision.clone());
         Ok((decision, indexed.summary()))
+    }
+
+    pub fn mark(
+        &mut self,
+        id: &SessionId,
+        read: bool,
+        now: Timestamp,
+    ) -> Result<Option<SessionSummary>, StoreError> {
+        let record_path = self.session_dir(id).join(RECORD_FILE_NAME);
+        let indexed = self.indexed_mut(id)?;
+        if indexed.decision.is_some() {
+            return Err(StoreError::AlreadyDecided(id.clone()));
+        }
+        if indexed.recorded.read_at.is_some() == read {
+            return Ok(None);
+        }
+        let marked = RecordedSession {
+            read_at: read.then_some(now),
+            ..indexed.recorded.clone()
+        };
+        let record_json = SessionRecord::from(&marked)
+            .to_json()
+            .map_err(io::Error::other)?;
+        replace_file_atomically(&record_path, &record_json)?;
+        indexed.recorded = marked;
+        Ok(Some(indexed.summary()))
     }
 
     pub fn decision(&self, id: &SessionId) -> Result<Option<&Decision>, StoreError> {
@@ -631,11 +666,12 @@ fn load_indexed_session(
     session_dir: &Path,
     id: &SessionId,
 ) -> Result<IndexedSession, CorruptSession> {
-    let metadata = read_session_metadata(session_dir, id)?;
-    ensure_snapshot_present(session_dir, &metadata.filing.subject)?;
+    let recorded = read_recorded_session(session_dir, id)?;
+    let subject = &recorded.metadata.filing.subject;
+    ensure_snapshot_present(session_dir, subject)?;
     Ok(IndexedSession {
-        diff_stat: read_diff_stat(session_dir, &metadata.filing.subject),
-        metadata,
+        diff_stat: read_diff_stat(session_dir, subject),
+        recorded,
         decision: read_decision(session_dir)?,
         attachments: read_attachments(session_dir)?,
     })
@@ -650,8 +686,9 @@ impl IndexedSession {
 
     fn summary(&self) -> SessionSummary {
         SessionSummary {
-            metadata: self.metadata.clone(),
+            metadata: self.recorded.metadata.clone(),
             diff_stat: self.diff_stat,
+            read_at: self.recorded.read_at,
             decision: self.decision.clone(),
         }
     }
@@ -721,8 +758,9 @@ mod tests {
         let record =
             SessionRecord::try_from(fs::read(dir.join("session.json")).unwrap().as_slice())
                 .unwrap();
-        let on_disk = SessionMetadata::try_from(record).unwrap();
-        assert_eq!(on_disk, metadata);
+        let on_disk = RecordedSession::try_from(record).unwrap();
+        assert_eq!(on_disk.metadata, metadata);
+        assert_eq!(on_disk.read_at, None);
         assert_eq!(
             fs::read_to_string(dir.join("content.md")).unwrap(),
             MARKDOWN_SNAPSHOT
@@ -1017,6 +1055,7 @@ mod tests {
         let pending = |metadata: SessionMetadata| SessionSummary {
             metadata,
             diff_stat: None,
+            read_at: None,
             decision: None,
         };
         assert_eq!(store.list(), [pending(newer), pending(older)]);
@@ -1305,5 +1344,147 @@ mod tests {
 
         assert_eq!(pruned, std::slice::from_ref(&decided));
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn marking_a_session_read_records_when_and_survives_a_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create_published(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+
+        let marked = store.mark(&id, true, at("2026-11-29T11:00:00Z")).unwrap();
+        drop(store);
+        let reopened = open_store(root.path());
+
+        let read_at = Some(at("2026-11-29T11:00:00Z"));
+        assert_eq!(marked.map(|summary| summary.read_at), Some(read_at));
+        assert_eq!(reopened.list()[0].read_at, read_at);
+    }
+
+    #[test]
+    fn marking_a_read_session_unread_clears_it_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create_published(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+        store.mark(&id, true, at("2026-11-29T11:00:00Z")).unwrap();
+
+        let marked = store.mark(&id, false, at("2026-11-29T12:00:00Z")).unwrap();
+        drop(store);
+        let reopened = open_store(root.path());
+
+        assert_eq!(marked.map(|summary| summary.read_at), Some(None));
+        assert_eq!(reopened.list()[0].read_at, None);
+    }
+
+    #[test]
+    fn marking_a_session_with_the_state_it_has_changes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create_published(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+
+        let unread_again = store.mark(&id, false, at("2026-11-29T11:00:00Z")).unwrap();
+        store.mark(&id, true, at("2026-11-29T12:00:00Z")).unwrap();
+        let read_again = store.mark(&id, true, at("2026-11-29T13:00:00Z")).unwrap();
+
+        assert_eq!(unread_again, None);
+        assert_eq!(read_again, None);
+        assert_eq!(store.list()[0].read_at, Some(at("2026-11-29T12:00:00Z")));
+    }
+
+    #[test]
+    fn a_decided_or_unknown_session_cannot_be_marked() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create_published(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+        store
+            .decide(
+                &id,
+                annotate_decision("2026-11-29T11:00:00Z").ruling,
+                at("2026-11-29T11:00:00Z"),
+            )
+            .unwrap();
+        let unknown = session_id("ob-zzzzzz");
+
+        let decided = store.mark(&id, true, at("2026-11-29T12:00:00Z"));
+        let missing = store.mark(&unknown, true, at("2026-11-29T12:00:00Z"));
+
+        assert!(
+            matches!(&decided, Err(StoreError::AlreadyDecided(refused)) if *refused == id),
+            "{decided:?}"
+        );
+        assert!(
+            matches!(&missing, Err(StoreError::UnknownSession(refused)) if *refused == unknown),
+            "{missing:?}"
+        );
+        assert_eq!(store.list()[0].read_at, None);
+    }
+
+    #[test]
+    fn a_staged_session_cannot_be_marked() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let mut session = annotate_session("Shots", "/repo");
+        session.attachments = vec![AttachmentDeclaration {
+            name: "queue.png".to_owned(),
+            kind: AttachmentKind::Image,
+        }];
+        let Created::Staged(id) = store.create(session, at("2026-11-29T10:00:00Z")).unwrap() else {
+            panic!("a session declaring attachments is staged");
+        };
+
+        let marked = store.mark(&id, true, at("2026-11-29T11:00:00Z"));
+
+        assert!(
+            matches!(&marked, Err(StoreError::UnknownSession(refused)) if *refused == id),
+            "{marked:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_mark_leaves_the_session_as_it_was() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = open_store(root.path());
+        let id = store
+            .create_published(
+                annotate_session("Spec", "/repo"),
+                at("2026-11-29T10:00:00Z"),
+            )
+            .unwrap()
+            .metadata
+            .id;
+        fs::remove_dir_all(session_dir(root.path(), &id)).unwrap();
+
+        let marked = store.mark(&id, true, at("2026-11-29T11:00:00Z"));
+
+        assert!(matches!(marked, Err(StoreError::Storage(_))), "{marked:?}");
+        assert_eq!(store.list()[0].read_at, None);
     }
 }

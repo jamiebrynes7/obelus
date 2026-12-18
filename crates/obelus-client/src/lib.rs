@@ -207,7 +207,7 @@ impl Client {
 
     pub fn get(&mut self, id: SessionId) -> Result<Session, ClientError> {
         match self.request(&Request::Get { id })? {
-            Response::Session { session } => Ok(session),
+            Response::Session { session } => Ok(*session),
             other => Err(unexpected(other)),
         }
     }
@@ -230,6 +230,13 @@ impl Client {
         match self.request(&Request::Decision { id })? {
             Response::Decided { decision } => Ok(Some(decision)),
             Response::Pending => Ok(None),
+            other => Err(unexpected(other)),
+        }
+    }
+
+    pub fn mark(&mut self, id: SessionId, read: bool) -> Result<(), ClientError> {
+        match self.request(&Request::Mark { id, read })? {
+            Response::Marked => Ok(()),
             other => Err(unexpected(other)),
         }
     }

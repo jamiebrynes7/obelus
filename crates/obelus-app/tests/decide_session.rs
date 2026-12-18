@@ -102,7 +102,9 @@ fn answer(
                 description: None,
                 attachments: Vec::new(),
             };
-            connection.reply(&Response::Session { session });
+            connection.reply(&Response::Session {
+                session: Box::new(session),
+            });
         }
         Request::Decide { .. } => {
             let _ = decided.send(connection);

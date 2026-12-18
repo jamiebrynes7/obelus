@@ -37,6 +37,14 @@ pub struct SessionRecord {
     title: String,
     group: PathBuf,
     subject: SubjectRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_at: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordedSession {
+    pub metadata: SessionMetadata,
+    pub read_at: Option<Timestamp>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -66,8 +74,9 @@ impl TryFrom<&[u8]> for SessionRecord {
     }
 }
 
-impl From<&SessionMetadata> for SessionRecord {
-    fn from(metadata: &SessionMetadata) -> Self {
+impl From<&RecordedSession> for SessionRecord {
+    fn from(recorded: &RecordedSession) -> Self {
+        let RecordedSession { metadata, read_at } = recorded;
         Self {
             format_version: SESSION_RECORD_FORMAT_VERSION,
             id: metadata.id.as_str().to_owned(),
@@ -75,22 +84,26 @@ impl From<&SessionMetadata> for SessionRecord {
             title: metadata.filing.title.as_str().to_owned(),
             group: metadata.filing.group.clone(),
             subject: SubjectRecord::from(&metadata.filing.subject),
+            read_at: *read_at,
         }
     }
 }
 
-impl TryFrom<SessionRecord> for SessionMetadata {
+impl TryFrom<SessionRecord> for RecordedSession {
     type Error = InvalidSessionRecord;
 
     fn try_from(record: SessionRecord) -> Result<Self, Self::Error> {
         Ok(Self {
-            id: SessionId::try_from(record.id)?,
-            created_at: record.created_at,
-            filing: Filing {
-                title: Title::try_from(record.title)?,
-                group: record.group,
-                subject: record.subject.into(),
+            metadata: SessionMetadata {
+                id: SessionId::try_from(record.id)?,
+                created_at: record.created_at,
+                filing: Filing {
+                    title: Title::try_from(record.title)?,
+                    group: record.group,
+                    subject: record.subject.into(),
+                },
             },
+            read_at: record.read_at,
         })
     }
 }
@@ -139,6 +152,13 @@ mod tests {
         )
     }
 
+    fn unread(metadata: SessionMetadata) -> RecordedSession {
+        RecordedSession {
+            metadata,
+            read_at: None,
+        }
+    }
+
     fn golden_with(field: &str, value: &str) -> String {
         let mut record: serde_json::Value = serde_json::from_str(GOLDEN_RECORD).unwrap();
         record[field] = serde_json::from_str(value).unwrap();
@@ -151,7 +171,7 @@ mod tests {
 
     #[test]
     fn encodes_a_session_as_the_pinned_on_disk_json() {
-        let encoded = SessionRecord::from(&metadata()).to_json().unwrap();
+        let encoded = SessionRecord::from(&unread(metadata())).to_json().unwrap();
 
         assert_eq!(String::from_utf8(encoded).unwrap(), GOLDEN_RECORD);
     }
@@ -160,8 +180,14 @@ mod tests {
     fn decodes_the_pinned_on_disk_json_back_into_the_session() {
         let record = decode(GOLDEN_RECORD).unwrap();
 
-        assert_eq!(record, SessionRecord::from(&metadata()));
-        assert_eq!(SessionMetadata::try_from(record).unwrap(), metadata());
+        assert_eq!(record, SessionRecord::from(&unread(metadata())));
+        assert_eq!(
+            RecordedSession::try_from(record).unwrap(),
+            RecordedSession {
+                metadata: metadata(),
+                read_at: None,
+            }
+        );
     }
 
     #[test]
@@ -204,7 +230,7 @@ mod tests {
     fn a_record_whose_id_is_not_a_session_id_is_not_a_session() {
         let record = decode(&golden_with("id", r#""not-an-id""#)).unwrap();
 
-        let error = SessionMetadata::try_from(record).unwrap_err();
+        let error = RecordedSession::try_from(record).unwrap_err();
 
         assert!(
             matches!(error, InvalidSessionRecord::InvalidId(_)),
@@ -216,7 +242,7 @@ mod tests {
     fn a_record_with_a_blank_title_is_not_a_session() {
         let record = decode(&golden_with("title", r#""  ""#)).unwrap();
 
-        let error = SessionMetadata::try_from(record).unwrap_err();
+        let error = RecordedSession::try_from(record).unwrap_err();
 
         assert!(
             matches!(error, InvalidSessionRecord::InvalidTitle(_)),
@@ -231,11 +257,46 @@ mod tests {
             "2026-11-29T10:00:00Z",
             test_support::review_filing("Diff", "/repo"),
         );
-        let encoded = SessionRecord::from(&review).to_json().unwrap();
+        let encoded = SessionRecord::from(&unread(review.clone()))
+            .to_json()
+            .unwrap();
         let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
 
         assert_eq!(json["subject"], serde_json::json!({ "kind": "review" }));
         let decoded = SessionRecord::try_from(encoded.as_slice()).unwrap();
-        assert_eq!(SessionMetadata::try_from(decoded).unwrap(), review);
+        assert_eq!(RecordedSession::try_from(decoded).unwrap().metadata, review);
+    }
+
+    #[test]
+    fn a_read_record_round_trips_when_it_was_read() {
+        let read_at: Timestamp = "2026-11-29T11:00:00Z".parse().unwrap();
+        let encoded = SessionRecord::from(&RecordedSession {
+            metadata: metadata(),
+            read_at: Some(read_at),
+        })
+        .to_json()
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+
+        assert_eq!(json["format_version"], serde_json::json!(1));
+        assert_eq!(json["read_at"], serde_json::json!("2026-11-29T11:00:00Z"));
+        let decoded = SessionRecord::try_from(encoded.as_slice()).unwrap();
+        assert_eq!(
+            RecordedSession::try_from(decoded).unwrap(),
+            RecordedSession {
+                metadata: metadata(),
+                read_at: Some(read_at),
+            }
+        );
+    }
+
+    #[test]
+    fn a_record_whose_read_at_is_not_a_timestamp_is_malformed() {
+        let error = decode(&golden_with("read_at", r#""yesterday""#)).unwrap_err();
+
+        assert!(
+            matches!(error, UnreadableSessionRecord::Malformed(_)),
+            "{error:?}"
+        );
     }
 }
