@@ -1,11 +1,11 @@
-use std::thread;
 use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, VisualTestContext, Window};
 use obelus_app::test_support::{
-    READ_AFTER, UI_POLL, is_row_menu_open, listed_read_titles, listed_row, listed_titles,
-    listed_unread_titles, open_row_menu, pick_row_menu_item, row_menu_items, start_app, wait_until,
+    READ_AFTER, is_row_menu_open, listed_read_titles, listed_row, listed_titles,
+    listed_unread_titles, open_row_menu, pick_row_menu_item, row_menu_items, settle, start_app,
+    wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
@@ -201,14 +201,6 @@ fn start_with_unread(
         unread == expected
     });
     (daemon, window, ids)
-}
-
-fn settle(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    for _ in 0..20 {
-        cx.run_until_parked();
-        act(cx, window, |window, cx| window.render_frame(cx));
-        thread::sleep(UI_POLL);
-    }
 }
 
 #[gpui_kit::test]

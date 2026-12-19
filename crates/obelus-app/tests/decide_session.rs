@@ -1,12 +1,11 @@
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, Window};
 use obelus_app::test_support::{
-    UI_POLL, choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles,
-    session_row_id, stage_verdict, start_app, start_app_for_user, wait_until,
+    choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles, session_row_id,
+    settle, settle_holding, stage_verdict, start_app, start_app_for_user, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{
@@ -19,7 +18,6 @@ use obelus_protocol::{
 use obelusd::test_support::{ScriptedConnection, ScriptedDaemon, TestDaemon};
 
 const DAEMON_DEADLINE: Duration = Duration::from_secs(10);
-const SETTLE: Duration = Duration::from_millis(200);
 
 struct DecideHoldingDaemon {
     scripted: ScriptedDaemon,
@@ -339,11 +337,7 @@ fn a_verdict_picked_from_the_menu_is_staged_on_the_button_and_sent_only_when_pre
         "the button offers to request changes",
         |window, _| is_verdict_staged(window, Verdict::ChangesRequested),
     );
-    let settled_at = Instant::now() + SETTLE;
-    while Instant::now() < settled_at {
-        cx.run_until_parked();
-        thread::sleep(UI_POLL);
-    }
+    settle(cx, window);
     assert_eq!(decision_of(&daemon, &id), None);
     act(cx, window, |window, _| {
         assert_eq!(listed_titles(window), ["Spec"]);
@@ -520,15 +514,11 @@ fn a_decide_reply_that_lands_after_the_decided_event_leaves_the_next_session_alo
         message: "the disk is full".to_owned(),
     });
 
-    let settled_at = Instant::now() + SETTLE;
-    while Instant::now() < settled_at {
-        cx.run_until_parked();
-        act(cx, window, |window, cx| {
-            window.render_frame(cx);
-            assert!(!shown(window, "decision-not-recorded"));
-            assert!(shown(window, "decision-actions"));
-        });
-        thread::sleep(UI_POLL);
-    }
+    settle_holding(
+        cx,
+        window,
+        "the staying session is decidable with no failure shown",
+        |window, _| !shown(window, "decision-not-recorded") && shown(window, "decision-actions"),
+    );
     daemon.finish();
 }
