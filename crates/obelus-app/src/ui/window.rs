@@ -53,8 +53,8 @@ pub struct QueueWindow {
     queue: Entity<SessionQueue>,
     user_home: Option<PathBuf>,
     open_session: OpenSession<ShownContent>,
-    pending_order: PendingOrder,
-    decided_ids: BTreeSet<SessionId>,
+    last_seen_pending_order: PendingOrder,
+    last_seen_decided_ids: BTreeSet<SessionId>,
     decision_drafts: HashMap<SessionId, DecisionDraft>,
     diff_mode: DiffMode,
     sidebar_view: SidebarView,
@@ -126,16 +126,16 @@ impl QueueWindow {
                     this.read_countdown.rewind();
                 }
             });
-        let pending_order = PendingOrder::of(queue.read(cx));
-        let decided_ids = decided_ids(queue.read(cx));
+        let last_seen_pending_order = PendingOrder::of(queue.read(cx));
+        let last_seen_decided_ids = decided_ids(queue.read(cx));
         Self {
             focus_handle,
             link,
             queue,
             user_home,
             open_session: OpenSession::default(),
-            pending_order,
-            decided_ids,
+            last_seen_pending_order,
+            last_seen_decided_ids,
             decision_drafts: HashMap::new(),
             diff_mode: DiffMode::Unified,
             sidebar_view: SidebarView::default(),
@@ -1041,28 +1041,34 @@ impl QueueWindow {
     }
 
     fn follow_open_session_out_of_pending(&mut self, cx: &mut Context<Self>) {
-        let previous = std::mem::replace(
-            &mut self.pending_order,
-            PendingOrder::of(self.queue.read(cx)),
-        );
-        let Some(open) = self.open_session.open_id() else {
-            return;
-        };
-        if !previous.contains(open) || self.pending_order.contains(open) {
+        let pending_order = PendingOrder::of(self.queue.read(cx));
+        let open = self.open_session.open_id();
+        let open_left_pending = open.is_some_and(|open| {
+            self.last_seen_pending_order.contains(open) && !pending_order.contains(open)
+        });
+        let replacement = open
+            .and_then(|open| {
+                self.last_seen_pending_order
+                    .replacement_for(open, &pending_order)
+            })
+            .cloned();
+        self.last_seen_pending_order = pending_order;
+        if !open_left_pending {
             return;
         }
-        match previous.replacement_for(open, &self.pending_order).cloned() {
+        match replacement {
             Some(next) => self.open(next, cx),
             None => self.close_open_session(),
         }
     }
 
     fn close_open_session_once_pruned(&mut self, cx: &mut Context<Self>) {
-        let previous = std::mem::replace(&mut self.decided_ids, decided_ids(self.queue.read(cx)));
-        let Some(open) = self.open_session.open_id() else {
-            return;
-        };
-        if previous.contains(open) && !self.decided_ids.contains(open) {
+        let decided = decided_ids(self.queue.read(cx));
+        let open_was_pruned = self.open_session.open_id().is_some_and(|open| {
+            self.last_seen_decided_ids.contains(open) && !decided.contains(open)
+        });
+        self.last_seen_decided_ids = decided;
+        if open_was_pruned {
             self.close_open_session();
         }
     }
@@ -1648,6 +1654,28 @@ mod tests {
         let staying = file(&daemon, "Staying");
         let leaving = file(&daemon, "Leaving");
         let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &leaving);
+
+        keep_pending_only(&queue, &daemon, &[&staying], cx);
+
+        wait_for(
+            cx,
+            window,
+            "the staying session is shown",
+            |open| matches!(open, OpenSession::Showing { id, .. } if *id == staying),
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_session_filed_while_nothing_is_open_is_followed_once_it_stops_pending(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let staying = file(&daemon, "Staying");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        let leaving = file(&daemon, "Leaving");
         wait_until_listed(cx, &queue, 2);
         open_and_show(cx, window, &leaving);
 
