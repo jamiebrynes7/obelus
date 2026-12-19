@@ -33,8 +33,8 @@ the copy when gpui-kit's API changes.
 
 ### A new crate, `obelus-diff`
 
-- It holds the Diff component: parsing, document model, state, selection and drawing. `obelus-app`
-  uses it in place of `gpui_kit::component::diff`.
+- It holds the Diff component: parsing, document model, state, line and text selection, and
+  drawing. `obelus-app` uses it in place of `gpui_kit::component::diff`.
 - It depends on gpui-kit for everything else (theme, buttons, scrolling, syntax highlighting) and on
   no other obelus crate.
 - It is copied from 0.13.0, the version obelus runs, so the copy should change no behaviour.
@@ -95,7 +95,7 @@ way.
 - The epic obelus-yzuw, and obelus-dea0, which removes the fork patch, have nothing left to track and
   are scrapped.
 - obelus-2o5h and obelus-bv0p no longer wait on gpui-kit.
-- obelus-zo6e (single line-number column) and obelus-29ft (selection styling) wait for step 5, because
+- obelus-zo6e (single line-number column) and obelus-29ft (line selection styling) wait for step 5, because
   they change the same drawing code. The others can start after step 2.
 - obelus-9bxh (bump to 1.0.0) also has to adapt `obelus-diff`.
 
