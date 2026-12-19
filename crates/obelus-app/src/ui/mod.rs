@@ -6,7 +6,7 @@ mod column;
 mod comments_column;
 mod content;
 mod decision_draft;
-mod diff;
+pub(crate) mod diff;
 mod doc_rows;
 mod drawn_image;
 mod excerpt;

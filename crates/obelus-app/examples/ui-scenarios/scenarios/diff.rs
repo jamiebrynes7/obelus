@@ -1,6 +1,10 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, MouseButton};
-use obelus_app::test_support::{AnnotationId, listed_titles, session_row_id};
+use obelus_app::test_support::{
+    AnnotationId, COMMENT_ON_LINE_SELECTION, START_COMMENT, listed_titles, session_row_id,
+};
+use obelus_diff::DiffSide;
+use obelus_diff::test_support::{diff_row_id, gutter_id, line_number_id, source_id};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -98,11 +102,18 @@ fn diff_syntax_roles(harness: &mut Harness) -> anyhow::Result<()> {
 
 fn diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
-    comment_on(harness, "old", 3, 4, 0, "Keep the panic message.")?;
+    comment_on(
+        harness,
+        DiffSide::Original,
+        3,
+        4,
+        0,
+        "Keep the panic message.",
+    )?;
     save_comment(harness, 0)?;
     comment_on(
         harness,
-        "new",
+        DiffSide::Modified,
         3,
         6,
         1,
@@ -112,7 +123,7 @@ fn diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
 
 fn diff_blank_comment(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
-    open_comment(harness, "new", 3, 6, 0)
+    open_comment(harness, DiffSide::Modified, 3, 6, 0)
 }
 
 fn split_diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
@@ -120,8 +131,8 @@ fn split_diff_line_comments(harness: &mut Harness) -> anyhow::Result<()> {
     harness.update_window(|window, cx| window.click("split-diff", cx))?;
     harness.wait_until("the diff is shown in split mode", |window, _| {
         window
-            .within(("old", 0usize))
-            .try_find(("line", 0usize))
+            .within(diff_row_id(DiffSide::Original, 0))
+            .try_find(line_number_id(0))
             .is_some()
     })
 }
@@ -130,8 +141,8 @@ fn diff_line_hovered(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
     harness.update_window(|window, cx| {
         let line = window
-            .within(("new", 4usize))
-            .find("source")
+            .within(diff_row_id(DiffSide::Modified, 4))
+            .find(source_id())
             .bounds()
             .center();
         window.pointer_move(line, None, cx);
@@ -143,13 +154,13 @@ fn diff_lines_being_picked(harness: &mut Harness) -> anyhow::Result<()> {
     diff_line_hovered(harness)?;
     harness.update_window(|window, cx| {
         let start_comment = window
-            .within(("new", 4usize))
-            .find("start-comment")
+            .within(diff_row_id(DiffSide::Modified, 4))
+            .find(START_COMMENT)
             .bounds()
             .center();
         let last_line = window
-            .within(("new", 6usize))
-            .find("source")
+            .within(diff_row_id(DiffSide::Modified, 6))
+            .find(source_id())
             .bounds()
             .center();
         window.pointer_down(start_comment, MouseButton::Left, cx);
@@ -161,20 +172,22 @@ fn diff_lines_being_picked(harness: &mut Harness) -> anyhow::Result<()> {
 fn diff_lines_selected_from_the_keyboard(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
     harness.update_window(|window, cx| {
-        window.within(("new", 0usize)).click("source", cx);
+        window
+            .within(diff_row_id(DiffSide::Modified, 0))
+            .click(source_id(), cx);
         for _ in 0..3 {
             window.press("shift-down", cx);
         }
     })?;
     harness.wait_until("the selection offers a comment", |window, _| {
         window
-            .within(("new", 2usize))
-            .try_find("comment-on-line-selection")
+            .within(diff_row_id(DiffSide::Modified, 2))
+            .try_find(COMMENT_ON_LINE_SELECTION)
             .is_some()
     })?;
     harness.update_window(|window, cx| {
         for _ in 0..MAX_TABS_TO_COMMENT_ON_SELECTION {
-            if window.find("comment-on-line-selection").focused() == Some(true) {
+            if window.find(COMMENT_ON_LINE_SELECTION).focused() == Some(true) {
                 break;
             }
             window.press("tab", cx);
@@ -182,13 +195,13 @@ fn diff_lines_selected_from_the_keyboard(harness: &mut Harness) -> anyhow::Resul
     })?;
     harness.wait_until(
         "the comment-on-line-selection button has focus",
-        |window, _| window.find("comment-on-line-selection").focused() == Some(true),
+        |window, _| window.find(COMMENT_ON_LINE_SELECTION).focused() == Some(true),
     )
 }
 
 fn diff_lines_commented_across_sides(harness: &mut Harness) -> anyhow::Result<()> {
     open_review_session(harness)?;
-    drag_line_numbers(harness, ("old", 3), ("new", 6))?;
+    drag_line_numbers(harness, (DiffSide::Original, 3), (DiffSide::Modified, 6))?;
     wait_for_comment_box(harness, 0)
 }
 
@@ -197,17 +210,17 @@ fn split_diff_lines_selected(harness: &mut Harness) -> anyhow::Result<()> {
     harness.update_window(|window, cx| window.click("split-diff", cx))?;
     harness.wait_until("the diff is shown in split mode", |window, _| {
         window
-            .within(("old", 0usize))
-            .try_find(("line", 0usize))
+            .within(diff_row_id(DiffSide::Original, 0))
+            .try_find(line_number_id(0))
             .is_some()
     })?;
-    drag_line_numbers(harness, ("new", 1), ("new", 6))?;
+    drag_line_numbers(harness, (DiffSide::Modified, 1), (DiffSide::Modified, 6))?;
     wait_for_comment_box(harness, 0)
 }
 
 fn comment_on(
     harness: &mut Harness,
-    side: &'static str,
+    side: DiffSide,
     first: usize,
     last: usize,
     annotation: usize,
@@ -224,7 +237,7 @@ fn comment_on(
 
 fn open_comment(
     harness: &mut Harness,
-    side: &'static str,
+    side: DiffSide,
     first: usize,
     last: usize,
     annotation: usize,
@@ -235,15 +248,15 @@ fn open_comment(
 
 fn drag_line_numbers(
     harness: &mut Harness,
-    from: (&'static str, usize),
-    to: (&'static str, usize),
+    from: (DiffSide, usize),
+    to: (DiffSide, usize),
 ) -> anyhow::Result<()> {
     harness.update_window(|window, cx| {
-        let mut line_number = |(side, line): (&'static str, usize)| {
+        let mut line_number = |(side, line): (DiffSide, usize)| {
             window
-                .within((side, line))
-                .within(format!("{side}-gutter"))
-                .find(("line", line))
+                .within(diff_row_id(side, line))
+                .within(gutter_id(side))
+                .find(line_number_id(line))
                 .bounds()
                 .center()
         };

@@ -3,6 +3,8 @@ use std::time::Duration;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{MouseButton, Role, Window};
 use obelus_app::test_support::{listed_titles, session_row_id};
+use obelus_diff::DiffSide;
+use obelus_diff::test_support::{diff_file_id, diff_row_id, line_number_id};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -136,12 +138,12 @@ fn review_file_tree_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> 
 fn split_diff_files_reviewed(harness: &mut Harness) -> anyhow::Result<()> {
     review_file_tree_files_reviewed(harness)?;
     harness.update_window(|window, cx| window.click("split-diff", cx))?;
-    let first_file_left_unreviewed = ("diff-file", ACROSS_FOLDERS_LEADING_FILES_REVIEWED.len());
+    let first_file_left_unreviewed = diff_file_id(ACROSS_FOLDERS_LEADING_FILES_REVIEWED.len());
     harness.wait_until("the diff is shown in split mode", |window, _| {
         window
-            .within(first_file_left_unreviewed)
-            .within(("old", 0usize))
-            .try_find(("line", 0usize))
+            .within(first_file_left_unreviewed.clone())
+            .within(diff_row_id(DiffSide::Original, 0))
+            .try_find(line_number_id(0))
             .is_some()
     })
 }

@@ -9,6 +9,7 @@ mod change_color;
 mod code_layer;
 mod decoration;
 mod document;
+mod element_ids;
 mod highlight_layers;
 mod language_name;
 mod line_columns;
@@ -22,12 +23,15 @@ mod presentation;
 mod reference_view;
 mod state;
 mod syntax_names;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod text_selection;
 
 pub use change_color::change_color;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
 pub use line_counts::{LineCountRuns, append_line_counts};
+pub use painted_row::LINE_HOVER_GROUP;
 pub use parser::DiffParseError;
 pub use state::{DiffEvent, DiffState};
 
@@ -418,7 +422,7 @@ fn render_diff(
                             let row = &rows[ix];
                             code.geometry.borrow_mut().begin_pass();
                             div()
-                                .id(("diff-file", row.file()))
+                                .id(element_ids::diff_file_id(row.file()))
                                 .w_full()
                                 .child(render_row(row, code.clone(), window, cx))
                                 .into_any_element()
@@ -842,10 +846,7 @@ fn side_below(
 
 fn below_line(side: DiffSide, ix: usize, extras: Vec<AnyElement>) -> Stateful<Div> {
     v_flex()
-        .id(match side {
-            DiffSide::Original => ("below-old", ix),
-            DiffSide::Modified => ("below-new", ix),
-        })
+        .id(element_ids::below_line_id(side, ix))
         .w_full()
         .children(extras)
 }
@@ -1037,7 +1038,7 @@ fn render_pinned_header(
     cx: &mut App,
 ) -> AnyElement {
     div()
-        .id(("diff-pinned-header", file))
+        .id(element_ids::pinned_header_id(file))
         .block_mouse_except_scroll()
         .absolute()
         .top_0()

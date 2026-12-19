@@ -4,6 +4,7 @@ mod ui_waiting;
 pub use crate::queue::READ_AFTER;
 pub use crate::theme::install as install_theme;
 pub use crate::ui::annotation_id::AnnotationId;
+pub use crate::ui::diff::{COMMENT_ON_LINE_SELECTION, START_COMMENT};
 pub use crate::ui::test_support::listed_sessions::{
     listed_pending_groups, listed_read_titles, listed_row, listed_titles, listed_unread_titles,
     session_row_id, sidebar_statuses,

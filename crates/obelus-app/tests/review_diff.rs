@@ -1,10 +1,11 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, AppContext, Bounds, ElementId, MouseButton, Pixels, Point, ScrollDelta,
-    TestAppContext, Window, point, px,
+    AnyWindowHandle, AppContext, Bounds, MouseButton, Pixels, Point, ScrollDelta, TestAppContext,
+    Window, point, px,
 };
 use obelus_app::test_support::{listed_titles, session_row_id, start_app, wait_until};
 use obelus_client::{Client, ConnectOptions};
+use obelus_diff::test_support::{diff_file_id, source_id};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
@@ -40,7 +41,7 @@ fn open(cx: &mut TestAppContext, daemon: &TestDaemon, title: &str, patch: &str) 
 
 fn source_lines(window: &Window) -> Vec<String> {
     window
-        .find_all("source")
+        .find_all(source_id())
         .iter()
         .map(|line| line.value().unwrap().to_owned())
         .collect()
@@ -48,9 +49,7 @@ fn source_lines(window: &Window) -> Vec<String> {
 
 fn toggle_file(cx: &mut TestAppContext, window: AnyWindowHandle, file: usize) {
     cx.update_window(window, |_, window, cx| {
-        window
-            .within(("diff-file", file))
-            .click("collapse-file", cx);
+        window.within(diff_file_id(file)).click("collapse-file", cx);
     })
     .unwrap();
 }
@@ -102,7 +101,7 @@ fn click_file_header(
 ) {
     cx.update_window(window, |_, window, cx| {
         let header = window
-            .within(("diff-file", file))
+            .within(diff_file_id(file))
             .find("file-header-toggle")
             .bounds();
         let at = at(header);
@@ -149,7 +148,7 @@ fn a_file_headers_click_target_spans_the_whole_header_bar(cx: &mut TestAppContex
 
     cx.update_window(window, |_, window, _| {
         for file in 0..2usize {
-            let file = window.within(("diff-file", file));
+            let file = window.within(diff_file_id(file));
             let target = file.find("file-header-toggle").bounds();
             let bar = file.find("file-header").bounds();
             let chevron = file.find("collapse-file").bounds();
@@ -224,9 +223,7 @@ fn pinned_header_left(window: &Window) -> Option<Pixels> {
     let [header] = headers.as_slice() else {
         return None;
     };
-    let pinned = !header
-        .path()
-        .contains(&ElementId::from(("diff-file", 0usize)));
+    let pinned = !header.path().contains(&diff_file_id(0));
     pinned.then(|| header.bounds().left())
 }
 

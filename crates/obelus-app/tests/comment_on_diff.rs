@@ -4,10 +4,14 @@ use gpui_kit::{
     ScrollDelta, TestAppContext, Window, point, px,
 };
 use obelus_app::test_support::{
-    AnnotationId, choose_verdict, listed_titles, session_row_id, start_app, wait_until,
+    AnnotationId, COMMENT_ON_LINE_SELECTION, START_COMMENT, choose_verdict, listed_titles,
+    session_row_id, start_app, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
-use obelus_diff::DiffMode;
+use obelus_diff::test_support::{
+    below_line_id, diff_row_id, gutter_id, line_number_id, pinned_header_id, source_id,
+};
+use obelus_diff::{DiffMode, DiffSide};
 use obelus_protocol::test_support::{annotate_session, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
@@ -21,47 +25,18 @@ const TWO_HUNKS_SECOND_HUNK_STARTS_AT: usize = 20;
 const TWO_HUNKS_FIRST_HUNK_NEW_LINES: usize = 4;
 const MAX_TABS_TO_COMMENT_ON_SELECTION: usize = 8;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Gutter {
-    Old,
-    New,
-}
-
-impl Gutter {
-    fn row(self) -> &'static str {
-        match self {
-            Self::Old => "old",
-            Self::New => "new",
-        }
-    }
-
-    fn below(self) -> &'static str {
-        match self {
-            Self::Old => "below-old",
-            Self::New => "below-new",
-        }
-    }
-
-    fn gutter(self) -> &'static str {
-        match self {
-            Self::Old => "old-gutter",
-            Self::New => "new-gutter",
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Line {
-    side: Gutter,
-    row: (Gutter, usize),
+    side: DiffSide,
+    row: (DiffSide, usize),
     shown_at: usize,
 }
 
-const fn line(side: Gutter, number: usize) -> Line {
+const fn line(side: DiffSide, number: usize) -> Line {
     shown_line(side, number - 1)
 }
 
-const fn shown_line(side: Gutter, shown_at: usize) -> Line {
+const fn shown_line(side: DiffSide, shown_at: usize) -> Line {
     Line {
         side,
         row: (side, shown_at),
@@ -71,15 +46,15 @@ const fn shown_line(side: Gutter, shown_at: usize) -> Line {
 
 const fn unchanged_old_side(old: usize, new: usize) -> Line {
     Line {
-        side: Gutter::Old,
-        row: (Gutter::New, new - 1),
+        side: DiffSide::Original,
+        row: (DiffSide::Modified, new - 1),
         shown_at: old - 1,
     }
 }
 
 const fn second_hunk_new_line(number: usize) -> Line {
     shown_line(
-        Gutter::New,
+        DiffSide::Modified,
         number - TWO_HUNKS_SECOND_HUNK_STARTS_AT + TWO_HUNKS_FIRST_HUNK_NEW_LINES,
     )
 }
@@ -96,7 +71,7 @@ fn start_reviewing_patch(
 ) -> (AnyWindowHandle, SessionId) {
     let (window, id) = open_review(daemon, cx, patch);
     wait_until(cx, window, "the diff's lines are shown", |window, _| {
-        window.find_all("source").len() == shown_rows
+        window.find_all(source_id()).len() == shown_rows
     });
     (window, id)
 }
@@ -137,29 +112,26 @@ fn act(
 }
 
 fn line_number(window: &mut Window, line: Line) -> Point<Pixels> {
-    let (row_side, row) = line.row;
     window
-        .within((row_side.row(), row))
-        .within(line.side.gutter())
-        .find(("line", line.shown_at))
+        .within(row_of(line))
+        .within(gutter_id(line.side))
+        .find(line_number_id(line.shown_at))
         .bounds()
         .center()
 }
 
 fn source(window: &mut Window, line: Line) -> Point<Pixels> {
-    let (row_side, row) = line.row;
     window
-        .within((row_side.row(), row))
-        .find("source")
+        .within(row_of(line))
+        .find(source_id())
         .bounds()
         .center()
 }
 
 fn start_comment_button(window: &mut Window, line: Line) -> Point<Pixels> {
-    let (row_side, row) = line.row;
     window
-        .within((row_side.row(), row))
-        .find("start-comment")
+        .within(row_of(line))
+        .find(START_COMMENT)
         .bounds()
         .center()
 }
@@ -170,15 +142,15 @@ fn scroll_diff(cx: &mut TestAppContext, window: AnyWindowHandle, by: f32) {
     });
 }
 
-fn row_id(line: Line) -> ElementId {
+fn row_of(line: Line) -> ElementId {
     let (row_side, row) = line.row;
-    ElementId::from((row_side.row(), row))
+    diff_row_id(row_side, row)
 }
 
 fn is_shown(window: &Window, line: Line) -> bool {
-    let row = row_id(line);
+    let row = row_of(line);
     window
-        .find_all("source")
+        .find_all(source_id())
         .iter()
         .any(|source| source.path().contains(&row))
 }
@@ -193,11 +165,8 @@ fn whole_comment_in_view(window: &Window, annotation: usize) -> bool {
             .map(|found| found.bounds())
     };
     let diff = window.find("diff-body").bounds();
-    let uncovered_top = within_scope(
-        "file-header",
-        &ElementId::from(("diff-pinned-header", 0usize)),
-    )
-    .map_or(diff.top(), |pinned| pinned.bottom());
+    let uncovered_top = within_scope("file-header", &pinned_header_id(0))
+        .map_or(diff.top(), |pinned| pinned.bottom());
     within_scope("unsaved-comment", &scope)
         .zip(within_scope("save-annotation", &scope))
         .is_some_and(|(card_top, card_bottom)| {
@@ -210,26 +179,27 @@ fn hover(cx: &mut TestAppContext, window: AnyWindowHandle, line: Line) {
         let at = source(window, line);
         window.pointer_move(at, None, cx);
     });
-    let (row_side, row) = line.row;
     wait_until(cx, window, "the line offers a comment", |window, _| {
         window
-            .within((row_side.row(), row))
-            .try_find("start-comment")
+            .within(row_of(line))
+            .try_find(START_COMMENT)
             .is_some()
     });
 }
 
 fn select_first_three_lines_from_the_keyboard(cx: &mut TestAppContext, window: AnyWindowHandle) {
     act(cx, window, |window, cx| {
-        window.within(("new", 0usize)).click("source", cx);
+        window
+            .within(diff_row_id(DiffSide::Modified, 0))
+            .click(source_id(), cx);
         for _ in 0..3 {
             window.press("shift-down", cx);
         }
     });
     wait_until(cx, window, "the selection offers a comment", |window, _| {
         window
-            .within((Gutter::New.row(), 2usize))
-            .try_find("comment-on-line-selection")
+            .within(diff_row_id(DiffSide::Modified, 2))
+            .try_find(COMMENT_ON_LINE_SELECTION)
             .is_some()
     });
 }
@@ -237,15 +207,12 @@ fn select_first_three_lines_from_the_keyboard(cx: &mut TestAppContext, window: A
 fn tab_to_comment_on_line_selection(cx: &mut TestAppContext, window: AnyWindowHandle) {
     act(cx, window, |window, cx| {
         for _ in 0..MAX_TABS_TO_COMMENT_ON_SELECTION {
-            if window.find("comment-on-line-selection").focused() == Some(true) {
+            if window.find(COMMENT_ON_LINE_SELECTION).focused() == Some(true) {
                 return;
             }
             window.press("tab", cx);
         }
-        assert_eq!(
-            window.find("comment-on-line-selection").focused(),
-            Some(true)
-        );
+        assert_eq!(window.find(COMMENT_ON_LINE_SELECTION).focused(), Some(true));
     });
 }
 
@@ -385,16 +352,16 @@ fn comment_on_both_sides(cx: &mut TestAppContext, window: AnyWindowHandle) {
     comment_on(
         cx,
         window,
-        line(Gutter::Old, 4),
-        line(Gutter::Old, 5),
+        line(DiffSide::Original, 4),
+        line(DiffSide::Original, 5),
         0,
         "keep the panic message",
     );
     comment_on(
         cx,
         window,
-        line(Gutter::New, 4),
-        line(Gutter::New, 7),
+        line(DiffSide::Modified, 4),
+        line(DiffSide::Modified, 7),
         1,
         "return the error instead",
     );
@@ -428,14 +395,14 @@ fn mode_button(mode: DiffMode) -> &'static str {
 
 fn is_shown_as(window: &Window, mode: DiffMode) -> bool {
     let numbered = |line: Line| {
-        let row = row_id(line);
-        let gutter = ElementId::from(line.side.gutter());
+        let row = row_of(line);
+        let gutter = gutter_id(line.side);
         window
-            .find_all(("line", line.shown_at))
+            .find_all(line_number_id(line.shown_at))
             .iter()
             .any(|number| number.path().contains(&row) && number.path().contains(&gutter))
     };
-    let (old, new) = (line(Gutter::Old, 1), line(Gutter::New, 1));
+    let (old, new) = (line(DiffSide::Original, 1), line(DiffSide::Modified, 1));
     match mode {
         DiffMode::Split => numbered(old) && numbered(new),
         DiffMode::Unified => numbered(new) && !numbered(unchanged_old_side(1, 1)),
@@ -459,11 +426,11 @@ fn wait_until_shown_as(cx: &mut TestAppContext, window: AnyWindowHandle, mode: D
 
 fn comment_beneath(window: &Window, annotation: usize, last_line: Line) -> bool {
     let scope = ElementId::from(AnnotationId::Drafted(annotation));
-    let below = ElementId::from((last_line.side.below(), last_line.shown_at));
+    let below = below_line_id(last_line.side, last_line.shown_at);
     let line = window
-        .find_all("source")
+        .find_all(source_id())
         .into_iter()
-        .find(|source| source.path().contains(&row_id(last_line)));
+        .find(|source| source.path().contains(&row_of(last_line)));
     window.find_all("saved-comment").iter().any(|comment_box| {
         comment_box.path().contains(&scope)
             && comment_box.path().contains(&below)
@@ -507,8 +474,8 @@ fn comments_stay_beneath_their_lines_as_the_diff_switches_mode(cx: &mut TestAppC
     comment_on(
         cx,
         window,
-        line(Gutter::Old, 4),
-        line(Gutter::Old, 5),
+        line(DiffSide::Original, 4),
+        line(DiffSide::Original, 5),
         0,
         "keep the panic message",
     );
@@ -516,8 +483,8 @@ fn comments_stay_beneath_their_lines_as_the_diff_switches_mode(cx: &mut TestAppC
     comment_on(
         cx,
         window,
-        line(Gutter::New, 4),
-        line(Gutter::New, 7),
+        line(DiffSide::Modified, 4),
+        line(DiffSide::Modified, 7),
         1,
         "return the error instead",
     );
@@ -525,8 +492,8 @@ fn comments_stay_beneath_their_lines_as_the_diff_switches_mode(cx: &mut TestAppC
     for layout in [DiffMode::Unified, DiffMode::Split, DiffMode::Unified] {
         show_as(cx, window, layout);
         act(cx, window, |window, _| {
-            assert!(comment_beneath(window, 0, line(Gutter::Old, 5)));
-            assert!(comment_beneath(window, 1, line(Gutter::New, 7)));
+            assert!(comment_beneath(window, 0, line(DiffSide::Original, 5)));
+            assert!(comment_beneath(window, 1, line(DiffSide::Modified, 7)));
         });
     }
     request_changes(cx, window);
@@ -575,8 +542,8 @@ fn dragging_upwards_over_unchanged_lines_anchors_the_old_side_in_order(cx: &mut 
     comment_on(
         cx,
         window,
-        line(Gutter::Old, 2),
-        line(Gutter::Old, 1),
+        line(DiffSide::Original, 2),
+        line(DiffSide::Original, 1),
         0,
         "sort these",
     );
@@ -604,8 +571,8 @@ fn a_unified_drag_from_removed_over_added_lines_anchors_both_sides(cx: &mut Test
     comment_on(
         cx,
         window,
-        line(Gutter::Old, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Original, 5),
+        line(DiffSide::Modified, 5),
         0,
         "both sides",
     );
@@ -629,7 +596,12 @@ fn a_unified_drag_from_the_start_comment_button_across_sides_anchors_both_sides(
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
 
-    pick_from_start_comment(cx, window, line(Gutter::Old, 4), line(Gutter::New, 7));
+    pick_from_start_comment(
+        cx,
+        window,
+        line(DiffSide::Original, 4),
+        line(DiffSide::Modified, 7),
+    );
     write_comment(cx, window, 0, "both sides");
     request_changes(cx, window);
 
@@ -651,7 +623,7 @@ fn a_split_drag_from_the_start_comment_button_across_sides_starts_again_on_the_o
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
     show_as(cx, window, DiffMode::Split);
-    let (from, to) = (line(Gutter::Old, 5), line(Gutter::New, 5));
+    let (from, to) = (line(DiffSide::Original, 5), line(DiffSide::Modified, 5));
     hover(cx, window, from);
 
     act(cx, window, |window, cx| {
@@ -682,8 +654,8 @@ fn clicking_a_line_number_anchors_a_comment_to_that_line(cx: &mut TestAppContext
     comment_on(
         cx,
         window,
-        line(Gutter::New, 7),
-        line(Gutter::New, 7),
+        line(DiffSide::Modified, 7),
+        line(DiffSide::Modified, 7),
         0,
         "drop the braces",
     );
@@ -703,13 +675,19 @@ fn clicking_a_line_number_anchors_a_comment_to_that_line(cx: &mut TestAppContext
 fn a_blank_comment_box_moves_to_the_next_line_selection(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 4), line(Gutter::New, 4), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 4),
+        line(DiffSide::Modified, 4),
+        0,
+    );
 
     comment_on(
         cx,
         window,
-        line(Gutter::Old, 4),
-        line(Gutter::Old, 4),
+        line(DiffSide::Original, 4),
+        line(DiffSide::Original, 4),
         0,
         "the old signature",
     );
@@ -732,16 +710,16 @@ fn a_removed_comment_and_a_blank_one_are_left_out_of_the_decision(cx: &mut TestA
     comment_on(
         cx,
         window,
-        line(Gutter::New, 4),
-        line(Gutter::New, 4),
+        line(DiffSide::Modified, 4),
+        line(DiffSide::Modified, 4),
         0,
         "never mind",
     );
     comment_on(
         cx,
         window,
-        line(Gutter::New, 6),
-        line(Gutter::New, 6),
+        line(DiffSide::Modified, 6),
+        line(DiffSide::Modified, 6),
         1,
         "  ",
     );
@@ -765,7 +743,9 @@ fn selecting_lines_from_the_keyboard_opens_no_comment_box(cx: &mut TestAppContex
     let (window, _) = start_reviewing(&daemon, cx);
 
     act(cx, window, |window, cx| {
-        window.within(("new", 0usize)).click("source", cx);
+        window
+            .within(diff_row_id(DiffSide::Modified, 0))
+            .click(source_id(), cx);
         window.press("secondary-a", cx);
         window.press("shift-down", cx);
     });
@@ -785,7 +765,7 @@ fn lines_selected_from_the_keyboard_offer_a_comment_on_all_of_them(cx: &mut Test
 
     act(cx, window, |window, _| {
         assert_eq!(
-            window.find("comment-on-line-selection").label(),
+            window.find(COMMENT_ON_LINE_SELECTION).label(),
             Some("Comment on new lines 1 to 3")
         );
     });
@@ -835,8 +815,8 @@ fn clicking_the_line_selection_button_comments_on_the_whole_line_selection(
 
     act(cx, window, |window, cx| {
         window
-            .within((Gutter::New.row(), 2usize))
-            .click("comment-on-line-selection", cx);
+            .within(diff_row_id(DiffSide::Modified, 2))
+            .click(COMMENT_ON_LINE_SELECTION, cx);
     });
 
     wait_until(cx, window, "the comment box is shown", |window, _| {
@@ -854,13 +834,10 @@ fn hovering_another_line_keeps_the_focused_line_selection_button(cx: &mut TestAp
     select_first_three_lines_from_the_keyboard(cx, window);
     tab_to_comment_on_line_selection(cx, window);
 
-    hover(cx, window, line(Gutter::New, 7));
+    hover(cx, window, line(DiffSide::Modified, 7));
 
     act(cx, window, |window, _| {
-        assert_eq!(
-            window.find("comment-on-line-selection").focused(),
-            Some(true)
-        );
+        assert_eq!(window.find(COMMENT_ON_LINE_SELECTION).focused(), Some(true));
     });
 }
 
@@ -870,7 +847,7 @@ fn the_start_comment_button_leaves_when_the_pointer_moves_onto_the_file_header(
 ) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    hover(cx, window, line(Gutter::New, 5));
+    hover(cx, window, line(DiffSide::Modified, 5));
 
     act(cx, window, |window, cx| {
         let header = window
@@ -881,7 +858,7 @@ fn the_start_comment_button_leaves_when_the_pointer_moves_onto_the_file_header(
     });
 
     wait_until(cx, window, "no line offers a comment", |window, _| {
-        window.find_all("start-comment").is_empty()
+        window.find_all(START_COMMENT).is_empty()
     });
 }
 
@@ -889,17 +866,17 @@ fn the_start_comment_button_leaves_when_the_pointer_moves_onto_the_file_header(
 fn the_start_comment_button_stays_while_the_pointer_moves_down_the_lines(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    hover(cx, window, line(Gutter::New, 5));
+    hover(cx, window, line(DiffSide::Modified, 5));
 
-    hover(cx, window, line(Gutter::New, 6));
+    hover(cx, window, line(DiffSide::Modified, 6));
     cx.run_until_parked();
 
     act(cx, window, |window, cx| {
         window.render_frame(cx);
         assert_eq!(
             window
-                .within((Gutter::New.row(), 5usize))
-                .find("start-comment")
+                .within(diff_row_id(DiffSide::Modified, 5))
+                .find(START_COMMENT)
                 .label(),
             Some("Comment on new line 6")
         );
@@ -910,14 +887,14 @@ fn the_start_comment_button_stays_while_the_pointer_moves_down_the_lines(cx: &mu
 fn the_start_comment_button_leaves_with_the_pointer(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    hover(cx, window, line(Gutter::New, 5));
+    hover(cx, window, line(DiffSide::Modified, 5));
 
     act(cx, window, |window, cx| {
         window.pointer_move(point(px(1.), px(1.)), None, cx);
     });
 
     wait_until(cx, window, "no line offers a comment", |window, _| {
-        window.find_all("start-comment").is_empty()
+        window.find_all(START_COMMENT).is_empty()
     });
 }
 
@@ -936,8 +913,8 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
     comment_on(
         cx,
         window,
-        line(Gutter::New, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
         0,
         "kept",
     );
@@ -978,15 +955,15 @@ fn hovering_a_line_offers_to_start_a_comment_on_that_line_alone(cx: &mut TestApp
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
 
-    hover(cx, window, line(Gutter::New, 5));
+    hover(cx, window, line(DiffSide::Modified, 5));
 
     act(cx, window, |window, _| {
-        let offers = window.find_all("start-comment");
+        let offers = window.find_all(START_COMMENT);
         assert_eq!(offers.len(), 1);
         assert_eq!(
             window
-                .within((Gutter::New.row(), 4usize))
-                .find("start-comment")
+                .within(diff_row_id(DiffSide::Modified, 4))
+                .find(START_COMMENT)
                 .label(),
             Some("Comment on new line 5")
         );
@@ -998,13 +975,17 @@ fn the_code_stays_put_when_the_first_line_is_hovered(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
     let code_before = cx
-        .update_window(window, |_, window, _| source(window, line(Gutter::New, 5)))
+        .update_window(window, |_, window, _| {
+            source(window, line(DiffSide::Modified, 5))
+        })
         .unwrap();
 
-    hover(cx, window, line(Gutter::New, 5));
+    hover(cx, window, line(DiffSide::Modified, 5));
 
     let code_after = cx
-        .update_window(window, |_, window, _| source(window, line(Gutter::New, 5)))
+        .update_window(window, |_, window, _| {
+            source(window, line(DiffSide::Modified, 5))
+        })
         .unwrap();
     assert_eq!(code_before, code_after);
 }
@@ -1016,7 +997,12 @@ fn dragging_from_the_start_comment_button_anchors_a_comment_to_the_lines_passed_
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
 
-    pick_from_start_comment(cx, window, line(Gutter::New, 5), line(Gutter::New, 7));
+    pick_from_start_comment(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 7),
+    );
     write_comment(cx, window, 0, "return the error");
     request_changes(cx, window);
 
@@ -1037,7 +1023,12 @@ fn dragging_upwards_from_the_start_comment_button_anchors_the_lines_in_order(
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
 
-    pick_from_start_comment(cx, window, line(Gutter::Old, 5), line(Gutter::Old, 4));
+    pick_from_start_comment(
+        cx,
+        window,
+        line(DiffSide::Original, 5),
+        line(DiffSide::Original, 4),
+    );
     write_comment(cx, window, 0, "the old body");
     request_changes(cx, window);
 
@@ -1056,7 +1047,12 @@ fn pressing_the_start_comment_button_without_dragging_anchors_that_line(cx: &mut
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
 
-    pick_from_start_comment(cx, window, line(Gutter::New, 7), line(Gutter::New, 7));
+    pick_from_start_comment(
+        cx,
+        window,
+        line(DiffSide::Modified, 7),
+        line(DiffSide::Modified, 7),
+    );
     write_comment(cx, window, 0, "drop the braces");
     request_changes(cx, window);
 
@@ -1076,14 +1072,14 @@ fn a_press_released_outside_the_window_leaves_nothing_to_annotate_on_the_next_cl
 ) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    hover(cx, window, line(Gutter::New, 5));
+    hover(cx, window, line(DiffSide::Modified, 5));
 
     act(cx, window, |window, cx| {
-        let pressed = start_comment_button(window, line(Gutter::New, 5));
+        let pressed = start_comment_button(window, line(DiffSide::Modified, 5));
         window.pointer_down(pressed, MouseButton::Left, cx);
-        let released_elsewhere = source(window, line(Gutter::New, 7));
+        let released_elsewhere = source(window, line(DiffSide::Modified, 7));
         window.pointer_move(released_elsewhere, None, cx);
-        let clicked = source(window, line(Gutter::New, 8));
+        let clicked = source(window, line(DiffSide::Modified, 8));
         window.pointer_move(clicked, None, cx);
         window.pointer_down(clicked, MouseButton::Left, cx);
         window.pointer_up(clicked, MouseButton::Left, cx);
@@ -1102,11 +1098,16 @@ fn shift_pressing_the_start_comment_button_extends_the_selection_to_that_line(
 ) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    pick_from_start_comment(cx, window, line(Gutter::New, 5), line(Gutter::New, 5));
-    hover(cx, window, line(Gutter::New, 7));
+    pick_from_start_comment(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+    );
+    hover(cx, window, line(DiffSide::Modified, 7));
 
     act(cx, window, |window, cx| {
-        let pressed = start_comment_button(window, line(Gutter::New, 7));
+        let pressed = start_comment_button(window, line(DiffSide::Modified, 7));
         window.change_modifiers(
             Modifiers {
                 shift: true,
@@ -1131,7 +1132,13 @@ fn shift_pressing_the_start_comment_button_extends_the_selection_to_that_line(
 fn a_new_comment_is_unsaved_until_saved_and_then_reads_as_finished(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "return the error");
 
     act(cx, window, |window, _| {
@@ -1161,8 +1168,8 @@ fn a_reopened_comment_is_sent_as_edited_once_saved_again(cx: &mut TestAppContext
     comment_on(
         cx,
         window,
-        line(Gutter::New, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
         0,
         "return the error",
     );
@@ -1189,8 +1196,8 @@ fn cancelling_an_edit_restores_the_saved_comment(cx: &mut TestAppContext) {
     comment_on(
         cx,
         window,
-        line(Gutter::New, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
         0,
         "return the error",
     );
@@ -1222,7 +1229,13 @@ fn cancelling_an_edit_restores_the_saved_comment(cx: &mut TestAppContext) {
 fn cancelling_a_new_comment_discards_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "never mind");
 
     click_in_comment(cx, window, 0, "cancel-annotation");
@@ -1247,7 +1260,13 @@ fn ctrl_enter_in_a_comment_saves_it(cx: &mut TestAppContext) {
 fn assert_enter_chord_saves_the_comment(chord: &str, cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "return the error");
 
     act(cx, window, |window, cx| window.press(chord, cx));
@@ -1266,7 +1285,13 @@ fn assert_enter_chord_saves_the_comment(chord: &str, cx: &mut TestAppContext) {
 fn cmd_enter_in_a_blank_comment_keeps_it_open(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "");
 
     act(cx, window, |window, cx| window.press("cmd-enter", cx));
@@ -1280,7 +1305,13 @@ fn cmd_enter_in_a_blank_comment_keeps_it_open(cx: &mut TestAppContext) {
 fn escape_in_a_new_blank_comment_discards_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "  ");
 
     act(cx, window, |window, cx| window.press("escape", cx));
@@ -1298,7 +1329,13 @@ fn escape_in_a_comment_with_text_leaves_it_unsaved_and_takes_no_more_typing(
 ) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "return the error");
 
     act(cx, window, |window, cx| {
@@ -1335,8 +1372,8 @@ fn escape_in_a_reopened_comment_cleared_of_text_leaves_it_unsaved_and_takes_no_m
     comment_on(
         cx,
         window,
-        line(Gutter::New, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
         0,
         "return the error",
     );
@@ -1375,15 +1412,23 @@ fn choosing_a_verdict_with_an_unsaved_comment_takes_the_reviewer_to_it_instead(
     comment_on(
         cx,
         window,
-        line(Gutter::New, 4),
-        line(Gutter::New, 4),
+        line(DiffSide::Modified, 4),
+        line(DiffSide::Modified, 4),
         0,
         "saved",
     );
-    select(cx, window, line(Gutter::New, 7), line(Gutter::New, 7), 1);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 7),
+        line(DiffSide::Modified, 7),
+        1,
+    );
     type_comment(cx, window, 1, "drop the braces");
     act(cx, window, |window, cx| {
-        window.within(("new", 0usize)).click("source", cx)
+        window
+            .within(diff_row_id(DiffSide::Modified, 0))
+            .click(source_id(), cx)
     });
 
     act(cx, window, |window, cx| {
@@ -1421,9 +1466,9 @@ fn choosing_a_verdict_with_an_unsaved_comment_scrolled_away_scrolls_back_to_it(
     let daemon = TestDaemon::start();
     let (window, id) = open_review(&daemon, cx, LONG_FILE_PATCH);
     wait_until(cx, window, "the diff is shown", |window, _| {
-        is_shown(window, line(Gutter::New, 1))
+        is_shown(window, line(DiffSide::Modified, 1))
     });
-    let commented = line(Gutter::New, 40);
+    let commented = line(DiffSide::Modified, 40);
     while !cx
         .update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -1468,8 +1513,8 @@ fn choosing_a_verdict_while_a_reopened_comment_is_cleared_still_takes_the_review
     comment_on(
         cx,
         window,
-        line(Gutter::New, 4),
-        line(Gutter::New, 4),
+        line(DiffSide::Modified, 4),
+        line(DiffSide::Modified, 4),
         0,
         "saved",
     );
@@ -1508,8 +1553,8 @@ fn typing_after_saving_a_comment_leaves_it_as_saved(cx: &mut TestAppContext) {
     comment_on(
         cx,
         window,
-        line(Gutter::New, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
         0,
         "return the error",
     );
@@ -1564,7 +1609,7 @@ fn a_drag_over_line_numbers_into_another_hunk_starts_again_in_that_hunk(cx: &mut
         cx,
         window,
         [
-            line(Gutter::New, 3),
+            line(DiffSide::Modified, 3),
             second_hunk_new_line(20),
             second_hunk_new_line(22),
         ],
@@ -1584,7 +1629,7 @@ fn a_drag_from_the_start_comment_button_into_another_hunk_starts_again_in_that_h
 ) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing_patch(&daemon, cx, TWO_HUNKS_PATCH, TWO_HUNKS_SHOWN_ROWS);
-    let pressed = line(Gutter::New, 3);
+    let pressed = line(DiffSide::Modified, 3);
     hover(cx, window, pressed);
 
     act(cx, window, |window, cx| {
@@ -1614,7 +1659,9 @@ fn selecting_every_line_of_a_two_hunk_diff_keeps_both_hunks_selected(cx: &mut Te
     let (window, _) = start_reviewing_patch(&daemon, cx, TWO_HUNKS_PATCH, TWO_HUNKS_SHOWN_ROWS);
 
     act(cx, window, |window, cx| {
-        window.within(("new", 0usize)).click("source", cx);
+        window
+            .within(diff_row_id(DiffSide::Modified, 0))
+            .click(source_id(), cx);
         window.press("secondary-a", cx);
     });
     cx.run_until_parked();
@@ -1653,7 +1700,13 @@ fn save_disabled(
 fn save_is_disabled_while_a_new_comment_is_blank(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
-    select(cx, window, line(Gutter::New, 5), line(Gutter::New, 5), 0);
+    select(
+        cx,
+        window,
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
+        0,
+    );
     type_comment(cx, window, 0, "  \n ");
 
     assert_eq!(save_disabled(cx, window, 0), Some(true));
@@ -1673,8 +1726,8 @@ fn save_is_disabled_once_a_reopened_comment_is_cleared(cx: &mut TestAppContext) 
     comment_on(
         cx,
         window,
-        line(Gutter::New, 5),
-        line(Gutter::New, 5),
+        line(DiffSide::Modified, 5),
+        line(DiffSide::Modified, 5),
         0,
         "return the error",
     );
