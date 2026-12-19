@@ -3,11 +3,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::test_support;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window, point, px,
-};
+use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window, point, px};
 use obelus_app::Config;
-use obelus_app::test_support::{listed_pending_groups, listed_titles};
+use obelus_app::test_support::{listed_pending_groups, listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::{NewSession, SessionId};
@@ -68,7 +66,7 @@ fn wait_until(
 
 fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
     cx.update_window(window, |_, window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     })
     .unwrap();
 }

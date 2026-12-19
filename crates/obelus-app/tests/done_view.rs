@@ -5,7 +5,8 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
 use obelus_app::Config;
 use obelus_app::test_support::{
-    AnnotationId, choose_verdict, listed_titles, open_session_title, open_url_of, sidebar_statuses,
+    AnnotationId, choose_verdict, listed_titles, open_session_title, open_url_of, session_row_id,
+    sidebar_statuses,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
@@ -100,7 +101,7 @@ fn notes(window: &Window) -> Vec<String> {
 
 fn click_row(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     });
 }
 

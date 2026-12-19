@@ -1,6 +1,6 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, MouseButton};
-use obelus_app::test_support::{AnnotationId, listed_titles};
+use obelus_app::test_support::{AnnotationId, listed_titles, session_row_id};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -79,7 +79,7 @@ fn open_review_of(
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     let collapse_label = format!("Collapse {first_file}");
     harness.wait_until("the diff is shown", |window, _| {

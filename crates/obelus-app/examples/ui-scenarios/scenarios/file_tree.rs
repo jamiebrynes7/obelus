@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, MouseButton, Role, Window};
-use obelus_app::test_support::listed_titles;
+use gpui_kit::{MouseButton, Role, Window};
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::review_filing;
 
@@ -95,7 +95,7 @@ fn review_files(
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     let collapse_label = format!("Collapse {first_file}");
     harness.wait_until("the diff and its file tree are shown", |window, _| {
@@ -221,7 +221,7 @@ fn review_file_tree_overflowing_name(harness: &mut Harness) -> anyhow::Result<()
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the deeply nested file is in the file tree", |window, _| {
         window
@@ -262,7 +262,7 @@ fn review_file_tree_file_changes(harness: &mut Harness) -> anyhow::Result<()> {
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("every file in the tree is marked", |window, _| {
         window.find_all("file-change").len() == 4

@@ -7,7 +7,7 @@ use gpui_kit::{
     TestAppContext, Window, point, px,
 };
 use obelus_app::Config;
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId};
@@ -75,7 +75,7 @@ fn open(cx: &mut TestAppContext, daemon: &TestDaemon, title: &str, patch: &str) 
         listed_titles(window).iter().any(|listed| listed == title)
     });
     cx.update_window(window, |_, window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })
     .unwrap();
     window

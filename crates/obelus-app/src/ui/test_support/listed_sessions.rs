@@ -2,6 +2,7 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role, Window};
 
 use crate::ui::read_state::{READ_MARKER_ID, UNREAD_LABEL_SUFFIX, UNREAD_MARKER_ID};
+pub use crate::ui::sidebar::session_row_id;
 use crate::ui::sidebar::{GROUP_ID_PREFIX, SIDEBAR_ID};
 
 struct ListedRow {

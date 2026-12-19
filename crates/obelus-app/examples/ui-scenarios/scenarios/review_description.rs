@@ -1,6 +1,5 @@
-use gpui_kit::ElementId;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
 
@@ -53,7 +52,7 @@ fn open_listed(harness: &mut Harness, id: &SessionId) -> anyhow::Result<()> {
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     })
 }
 

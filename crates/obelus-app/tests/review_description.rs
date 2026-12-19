@@ -2,9 +2,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_session;
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
@@ -79,7 +79,7 @@ fn open(cx: &mut TestAppContext, window: AnyWindowHandle, title: &str, id: &Sess
         listed_titles(window).iter().any(|listed| listed == title)
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     });
     wait_until(cx, window, "the session's diff is shown", |window, _| {
         window

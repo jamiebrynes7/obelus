@@ -4,10 +4,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, Window};
 use obelus_app::Config;
 use obelus_app::test_support::{
-    choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles, stage_verdict,
+    choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles, session_row_id,
+    stage_verdict,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{
@@ -179,7 +180,7 @@ fn shown(window: &Window, id: &'static str) -> bool {
 
 fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     });
     wait_until(cx, window, "the decision actions are shown", |window, _| {
         shown(window, "decision-actions")

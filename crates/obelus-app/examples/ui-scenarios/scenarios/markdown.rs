@@ -1,6 +1,6 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{App, ElementId, Window, point, px};
-use obelus_app::test_support::{AnnotationId, listed_titles};
+use obelus_app::test_support::{AnnotationId, listed_titles, session_row_id};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::annotate_filing;
 
@@ -101,7 +101,7 @@ fn open(harness: &mut Harness, doc: &str) -> anyhow::Result<()> {
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the doc is shown", |window, _| {
         window.try_find(("block", 0usize)).is_some()
