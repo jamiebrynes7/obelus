@@ -1,6 +1,6 @@
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point,
+    AnyWindowHandle, App, AppContext, Bounds, ElementId, Modifiers, MouseButton, Pixels, Point,
     ScrollDelta, TestAppContext, Window, point, px,
 };
 use obelus_app::test_support::{
@@ -19,6 +19,7 @@ use serde_json::json;
 
 const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
 const LONG_FILE_PATCH: &str = include_str!("fixtures/long-file.patch");
+const LONG_FILE_LINES: usize = 80;
 const TWO_HUNKS_PATCH: &str = include_str!("fixtures/two-hunks.patch");
 const TWO_HUNKS_SHOWN_ROWS: usize = 10;
 const TWO_HUNKS_SECOND_HUNK_STARTS_AT: usize = 20;
@@ -155,6 +156,15 @@ fn is_shown(window: &Window, line: Line) -> bool {
         .any(|source| source.path().contains(&row))
 }
 
+fn pinned_header_bottom(window: &Window) -> Option<Pixels> {
+    let pinned = pinned_header_id(0);
+    window
+        .find_all("file-header")
+        .into_iter()
+        .find(|header| header.path().contains(&pinned))
+        .map(|header| header.bounds().bottom())
+}
+
 fn whole_comment_in_view(window: &Window, annotation: usize) -> bool {
     let scope = ElementId::from(AnnotationId::Drafted(annotation));
     let within_scope = |id: &'static str, scope: &ElementId| {
@@ -165,8 +175,7 @@ fn whole_comment_in_view(window: &Window, annotation: usize) -> bool {
             .map(|found| found.bounds())
     };
     let diff = window.find("diff-body").bounds();
-    let uncovered_top = within_scope("file-header", &pinned_header_id(0))
-        .map_or(diff.top(), |pinned| pinned.bottom());
+    let uncovered_top = pinned_header_bottom(window).unwrap_or(diff.top());
     within_scope("unsaved-comment", &scope)
         .zip(within_scope("save-annotation", &scope))
         .is_some_and(|(card_top, card_bottom)| {
@@ -896,6 +905,101 @@ fn the_start_comment_button_leaves_with_the_pointer(cx: &mut TestAppContext) {
     wait_until(cx, window, "no line offers a comment", |window, _| {
         window.find_all(START_COMMENT).is_empty()
     });
+}
+
+const CLEAR_OF_THE_HEADER_EDGE: Pixels = px(4.);
+const SCROLL_STEP_SHORTER_THAN_A_ROW: f32 = 4.;
+const MAX_SCROLL_STEPS_TO_SPLIT_A_LINE: usize = 20;
+
+struct SplitByThePinnedHeader {
+    line: Line,
+    line_number: Bounds<Pixels>,
+    covered_to: Pixels,
+}
+
+fn line_split_by_the_pinned_header(window: &Window) -> Option<SplitByThePinnedHeader> {
+    let covered_to = pinned_header_bottom(window)?;
+    (0..LONG_FILE_LINES)
+        .map(|shown_at| shown_line(DiffSide::Modified, shown_at))
+        .find_map(|line| {
+            let line_number = window
+                .find_all(line_number_id(line.shown_at))
+                .into_iter()
+                .find(|number| number.path().contains(&row_of(line)))?
+                .bounds();
+            let split = line_number.top() + CLEAR_OF_THE_HEADER_EDGE < covered_to
+                && covered_to + CLEAR_OF_THE_HEADER_EDGE < line_number.bottom();
+            split.then_some(SplitByThePinnedHeader {
+                line,
+                line_number,
+                covered_to,
+            })
+        })
+}
+
+fn scroll_until_a_line_is_split_by_the_pinned_header(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+) -> SplitByThePinnedHeader {
+    scroll_diff(cx, window, -200.);
+    for _ in 0..MAX_SCROLL_STEPS_TO_SPLIT_A_LINE {
+        let split = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                line_split_by_the_pinned_header(window)
+            })
+            .unwrap();
+        if let Some(split) = split {
+            return split;
+        }
+        scroll_diff(cx, window, -SCROLL_STEP_SHORTER_THAN_A_ROW);
+    }
+    panic!("no line came to sit partly under the pinned file header");
+}
+
+#[gpui_kit::test]
+fn a_line_partly_under_the_pinned_file_header_offers_a_comment_only_where_it_shows(
+    cx: &mut TestAppContext,
+) {
+    let daemon = TestDaemon::start();
+    let (window, _) = open_review(&daemon, cx, LONG_FILE_PATCH);
+    wait_until(cx, window, "the diff is shown", |window, _| {
+        is_shown(window, line(DiffSide::Modified, 1))
+    });
+    let split = scroll_until_a_line_is_split_by_the_pinned_header(cx, window);
+    let across = cx
+        .update_window(window, |_, window, _| source(window, split.line).x)
+        .unwrap();
+    let shown = point(across, (split.covered_to + split.line_number.bottom()) / 2.);
+    let covered = point(across, (split.line_number.top() + split.covered_to) / 2.);
+
+    act(cx, window, |window, cx| {
+        window.pointer_move(shown, None, cx)
+    });
+    wait_until(
+        cx,
+        window,
+        "the shown part offers a comment",
+        |window, _| {
+            window
+                .within(row_of(split.line))
+                .try_find(START_COMMENT)
+                .is_some_and(|offer| {
+                    offer.label().map(str::to_owned)
+                        == Some(format!("Comment on new line {}", split.line.shown_at + 1))
+                })
+        },
+    );
+
+    act(cx, window, |window, cx| {
+        window.pointer_move(covered, None, cx)
+    });
+    wait_until(
+        cx,
+        window,
+        "the covered part offers no comment",
+        |window, _| window.find_all(START_COMMENT).is_empty(),
+    );
 }
 
 #[gpui_kit::test]

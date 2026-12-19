@@ -607,8 +607,6 @@ fn start_comment_button(
     let line = marker.position().clone();
     gutter_button(START_COMMENT, marker, cx)
         .test_support()
-        .opacity(0.)
-        .group_hover(obelus_diff::LINE_HOVER_GROUP, |button| button.opacity(1.))
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             cx.stop_propagation();
             let extending = event.modifiers.shift;
