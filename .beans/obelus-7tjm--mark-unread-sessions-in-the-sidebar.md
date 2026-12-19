@@ -1,11 +1,11 @@
 ---
 # obelus-7tjm
 title: Mark unread sessions in the sidebar
-status: todo
+status: completed
 type: feature
 priority: normal
 created_at: 2026-12-16T20:11:57Z
-updated_at: 2026-12-18T10:43:22Z
+updated_at: 2026-12-19T15:10:43Z
 parent: obelus-fww2
 ---
 
@@ -24,3 +24,7 @@ Use a word other than "reviewed": that already names the per-file tickbox in a d
 **Spec:** docs/specs/2026-12-18-unread-sessions.md
 
 **Testing seam:** obelusd store/protocol tests and the protocol crate's wire-shape tests; obelus-app tests for the sidebar and the read timer; a UI evidence scenario with read and unread rows.
+
+## Summary of Changes
+
+Both children landed: pending sessions show a read/unread dot, the row menu toggles read state through the daemon (j6rw), and a session open for 2 seconds in the key window becomes read (nfk4).
