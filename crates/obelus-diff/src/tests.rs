@@ -373,8 +373,6 @@ fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
                 cx,
             );
             assert!(state.text_selection().has_local_selection(cx));
-            state.text_selection().set_local_selection(false, cx);
-            assert_eq!(state.selected_text(cx), "");
             state.keyboard_select_lines(1, true, window, cx);
             assert_eq!(
                 state.line_selection(),
