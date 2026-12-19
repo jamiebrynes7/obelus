@@ -20,7 +20,9 @@ fn context_document() -> DiffFile {
 }
 
 #[gpui_kit::test]
-fn unified_changes_keep_deletions_before_additions_and_source_selection(cx: &mut TestAppContext) {
+fn unified_changes_keep_deletions_before_additions_and_source_line_selection(
+    cx: &mut TestAppContext,
+) {
     let state = cx.new(|cx| {
         DiffState::new(
             [document(
@@ -34,7 +36,7 @@ fn unified_changes_keep_deletions_before_additions_and_source_selection(cx: &mut
         assert_eq!(state.mode(), DiffMode::Unified);
         state.set_mode(DiffMode::Split, cx);
         state.set_context_lines(None, cx);
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("review.txt", DiffSide::Original, 2, 3)),
             cx,
         );
@@ -68,7 +70,7 @@ fn unified_changes_keep_deletions_before_additions_and_source_selection(cx: &mut
             ]
         );
         assert_eq!(
-            state.selected_lines(),
+            state.line_selection(),
             Some(DiffLineRange::new("review.txt", DiffSide::Original, 2, 3))
         );
         assert_eq!(state.selected_text(cx), "old one\nold two\n");
@@ -97,7 +99,9 @@ fn unified_changes_keep_deletions_before_additions_and_source_selection(cx: &mut
 }
 
 #[gpui_kit::test]
-fn context_disclosures_reveal_source_ranges_without_retargeting_selection(cx: &mut TestAppContext) {
+fn context_disclosures_reveal_source_ranges_without_retargeting_the_line_selection(
+    cx: &mut TestAppContext,
+) {
     let state = cx.new(|cx| DiffState::new([context_document()], cx));
     state.update(cx, |state, cx| {
         state.set_mode(DiffMode::Split, cx);
@@ -112,7 +116,7 @@ fn context_disclosures_reveal_source_ranges_without_retargeting_selection(cx: &m
             .collect::<Vec<_>>();
         assert_eq!(folds, [0..13, 16..30]);
 
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("review.txt", DiffSide::Modified, 14, 16)),
             cx,
         );
@@ -153,7 +157,7 @@ fn context_disclosures_reveal_source_ranges_without_retargeting_selection(cx: &m
                 .any(|row| matches!(row, DisplayRow::Fold { .. }))
         );
         assert_eq!(
-            state.selected_lines(),
+            state.line_selection(),
             Some(DiffLineRange::new("review.txt", DiffSide::Modified, 14, 16))
         );
         assert_eq!(state.rows().len(), 31);
@@ -200,7 +204,7 @@ fn context_disclosures_reveal_source_ranges_without_retargeting_selection(cx: &m
 }
 
 #[gpui_kit::test]
-fn source_selection_clamps_ranges_and_preserves_original_bytes(cx: &mut TestAppContext) {
+fn source_line_selection_clamps_ranges_and_preserves_original_bytes(cx: &mut TestAppContext) {
     let state = cx.new(|cx| {
         DiffState::new(
             [document("\t旧值  \r\n\r\nlast", "\t新值  \r\n\r\nlast")],
@@ -208,7 +212,7 @@ fn source_selection_clamps_ranges_and_preserves_original_bytes(cx: &mut TestAppC
         )
     });
     state.update(cx, |state, cx| {
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new(
                 "review.txt",
                 DiffSide::Original,
@@ -218,11 +222,11 @@ fn source_selection_clamps_ranges_and_preserves_original_bytes(cx: &mut TestAppC
             cx,
         );
         assert_eq!(
-            state.selected_lines(),
+            state.line_selection(),
             Some(DiffLineRange::new("review.txt", DiffSide::Original, 1, 3))
         );
         assert_eq!(state.selected_text(cx), "\t旧值  \r\n\r\nlast");
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new(
                 "review.txt",
                 DiffSide::Modified,
@@ -232,33 +236,33 @@ fn source_selection_clamps_ranges_and_preserves_original_bytes(cx: &mut TestAppC
             cx,
         );
         assert_eq!(state.selected_text(cx), "\r\nlast");
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("review.txt", DiffSide::Original, 20, 30)),
             cx,
         );
-        assert_eq!(state.selected_lines(), None);
+        assert_eq!(state.line_selection(), None);
         assert_eq!(state.selected_text(cx), "");
-        state.set_selected_lines(None, cx);
+        state.set_line_selection(None, cx);
         assert_eq!(state.selected_text(cx), "");
     });
 
     let deleted =
         cx.new(|cx| DiffState::new([fixture::document(Some(("deleted", "one\n")), None)], cx));
     deleted.update(cx, |state, cx| {
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("review.txt", DiffSide::Modified, 1, 2)),
             cx,
         );
-        assert!(state.selected_lines().is_none());
+        assert!(state.line_selection().is_none());
         assert_eq!(state.selected_text(cx), "");
     });
     let empty = cx.new(|cx| DiffState::new([document("", "")], cx));
     empty.update(cx, |state, cx| {
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("review.txt", DiffSide::Original, 1, 1)),
             cx,
         );
-        assert!(state.selected_lines().is_none());
+        assert!(state.line_selection().is_none());
         assert_eq!(state.selected_text(cx), "");
     });
 }
@@ -305,14 +309,14 @@ fn change_navigation_wraps_groups_and_unchanged_documents_stay_in_place(cx: &mut
 }
 
 #[gpui_kit::test]
-fn controlled_selection_stays_silent_and_coherent_changes_notify(cx: &mut TestAppContext) {
+fn controlled_line_selection_stays_silent_and_coherent_changes_notify(cx: &mut TestAppContext) {
     let state = cx.new(|cx| DiffState::new([document("old\n", "new\n")], cx));
     let events = Rc::new(RefCell::new(Vec::new()));
     let notifications = Rc::new(RefCell::new(0));
     let _events = cx.update(|cx| {
         let events = events.clone();
         cx.subscribe(&state, move |_, event: &DiffEvent, _| {
-            if let DiffEvent::SelectionChanged(range) = event {
+            if let DiffEvent::LineSelectionChanged(range) = event {
                 events.borrow_mut().push(range.clone());
             }
         })
@@ -323,18 +327,18 @@ fn controlled_selection_stays_silent_and_coherent_changes_notify(cx: &mut TestAp
     });
     let range = DiffLineRange::new("review.txt", DiffSide::Modified, 1, 1);
     state.update(cx, |state, cx| {
-        state.set_selected_lines(Some(range.clone()), cx)
+        state.set_line_selection(Some(range.clone()), cx)
     });
     assert!(events.borrow().is_empty());
     assert_eq!(*notifications.borrow(), 1);
-    state.update(cx, |state, cx| state.set_selected_lines(Some(range), cx));
+    state.update(cx, |state, cx| state.set_line_selection(Some(range), cx));
     assert_eq!(*notifications.borrow(), 1);
     state.update(cx, |state, cx| state.set_mode(DiffMode::Split, cx));
     assert!(events.borrow().is_empty());
     assert_eq!(*notifications.borrow(), 2);
     state.update(cx, |state, cx| state.set_mode(DiffMode::Split, cx));
     assert_eq!(*notifications.borrow(), 2);
-    state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+    state.update(cx, |state, cx| state.set_line_selection(None, cx));
     assert!(events.borrow().is_empty());
     assert_eq!(*notifications.borrow(), 3);
 }
@@ -355,7 +359,7 @@ fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
     let _subscription = cx.update(|cx| {
         let events = events.clone();
         cx.subscribe(&state, move |_, event: &DiffEvent, _| {
-            if let DiffEvent::SelectionChanged(range) = event {
+            if let DiffEvent::LineSelectionChanged(range) = event {
                 events.borrow_mut().push(range.clone());
             }
         })
@@ -368,18 +372,18 @@ fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
                 window,
                 cx,
             );
-            assert!(state.selection().has_local_selection(cx));
-            state.selection().set_local_selection(false, cx);
+            assert!(state.text_selection().has_local_selection(cx));
+            state.text_selection().set_local_selection(false, cx);
             assert_eq!(state.selected_text(cx), "");
-            state.keyboard_select(1, true, window, cx);
+            state.keyboard_select_lines(1, true, window, cx);
             assert_eq!(
-                state.selected_lines(),
+                state.line_selection(),
                 Some(DiffLineRange::new("review.txt", DiffSide::Original, 2, 3))
             );
             assert_eq!(state.selected_text(cx), "old two\r\nold three");
-            state.keyboard_select(-1, true, window, cx);
+            state.keyboard_select_lines(-1, true, window, cx);
             assert_eq!(
-                state.selected_lines(),
+                state.line_selection(),
                 Some(DiffLineRange::new("review.txt", DiffSide::Original, 2, 2))
             );
             state.click_line(
@@ -389,7 +393,7 @@ fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
                 cx,
             );
             assert_eq!(
-                state.selected_lines(),
+                state.line_selection(),
                 Some(
                     DiffLineRange::new("review.txt", DiffSide::Original, 2, 3)
                         .with_end_side(DiffSide::Modified)
@@ -413,10 +417,10 @@ fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
                 cx,
             );
             assert_eq!(
-                state.selected_lines(),
+                state.line_selection(),
                 Some(DiffLineRange::new("review.txt", DiffSide::Modified, 3, 3))
             );
-            state.select_all(window, cx);
+            state.select_all_lines(window, cx);
             assert_eq!(state.selected_text(cx), "new one\r\nnew two\r\nnew three");
         });
     })
@@ -439,7 +443,7 @@ fn user_line_selection_extends_on_one_side(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn patch_navigation_and_selection_use_supplied_source_coordinates(cx: &mut TestAppContext) {
+fn patch_navigation_and_line_selection_use_supplied_source_coordinates(cx: &mut TestAppContext) {
     let document = DiffFile::parse(
         "--- a/review.txt\n+++ b/review.txt\n@@ -100,2 +100,2 @@ first\n context 100\n-old 101\n+new 101\n@@ -200,2 +200,2 @@ second\n context 200\n-old 201\n+new 201\n",
     )
@@ -463,12 +467,12 @@ fn patch_navigation_and_selection_use_supplied_source_coordinates(cx: &mut TestA
                     .iter()
                     .any(|row| matches!(row, DisplayRow::Fold { .. }))
             );
-            state.keyboard_select(1, false, window, cx);
-            assert_eq!(state.selected_lines().unwrap().start(), 100);
-            state.keyboard_select(1, true, window, cx);
-            state.keyboard_select(1, true, window, cx);
+            state.keyboard_select_lines(1, false, window, cx);
+            assert_eq!(state.line_selection().unwrap().start(), 100);
+            state.keyboard_select_lines(1, true, window, cx);
+            state.keyboard_select_lines(1, true, window, cx);
             assert_eq!(
-                state.selected_lines(),
+                state.line_selection(),
                 Some(DiffLineRange::new(
                     "review.txt",
                     DiffSide::Modified,
@@ -480,7 +484,7 @@ fn patch_navigation_and_selection_use_supplied_source_coordinates(cx: &mut TestA
                 state.selected_text(cx),
                 "context 100\nnew 101\ncontext 200\n"
             );
-            state.set_selected_lines(
+            state.set_line_selection(
                 Some(DiffLineRange::new(
                     "review.txt",
                     DiffSide::Modified,
@@ -489,7 +493,7 @@ fn patch_navigation_and_selection_use_supplied_source_coordinates(cx: &mut TestA
                 )),
                 cx,
             );
-            assert_eq!(state.selected_lines(), None);
+            assert_eq!(state.line_selection(), None);
             let top = state.list().logical_scroll_top();
             state.scroll_to_line(
                 DiffLinePosition::new("review.txt", DiffSide::Modified, 150),

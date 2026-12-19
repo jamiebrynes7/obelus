@@ -31,15 +31,15 @@ use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::file_tree_source::{FileTreeSource, root_items};
 use crate::ui::find_query::FindQuery;
 use crate::ui::finished_annotation::{Frame, recorded_annotation};
+use crate::ui::line_selection_gestures::{LineSelectionGestureFollowers, LineSelectionGestures};
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::review_panes::ReviewPanes;
 use crate::ui::reviewed_files::ReviewedFiles;
-use crate::ui::selection_gestures::{SelectionGestureFollowers, SelectionGestures};
 use crate::ui::step_direction::StepDirection;
 
 const HEADER_SUFFIX_TRAILING_MARGIN: Pixels = px(8.);
 const START_COMMENT: &str = "start-comment";
-const COMMENT_ON_SELECTION: &str = "comment-on-selection";
+const COMMENT_ON_LINE_SELECTION: &str = "comment-on-line-selection";
 
 #[derive(Clone, Copy)]
 pub enum ShownLines {
@@ -64,9 +64,9 @@ pub struct ReviewDiff {
     panes: Option<ReviewPanes>,
     file_changes: Rc<FileChanges>,
     file_tree_source: FileTreeSource,
-    selection_gestures: Entity<SelectionGestures>,
+    line_selection_gestures: Entity<LineSelectionGestures>,
     start_comment_focus: FocusHandle,
-    followers: Option<SelectionGestureFollowers>,
+    followers: Option<LineSelectionGestureFollowers>,
     matches: Matches<DiffSpanHighlight>,
     _diff_follows_the_selected_file: Subscription,
 }
@@ -102,7 +102,7 @@ impl ReviewDiff {
         });
         let diff_follows_the_selected_file =
             diff_follows_the_selected_file(file_tree_source.tree(), &state, cx);
-        let selection_gestures = cx.new(|cx| SelectionGestures::new(&state, cx));
+        let line_selection_gestures = cx.new(|cx| LineSelectionGestures::new(&state, cx));
         Self {
             state,
             file_paths,
@@ -110,7 +110,7 @@ impl ReviewDiff {
             panes: None,
             file_changes,
             file_tree_source,
-            selection_gestures,
+            line_selection_gestures,
             start_comment_focus: cx.focus_handle().tab_stop(true),
             followers: None,
             matches: Matches::default(),
@@ -224,29 +224,36 @@ impl ReviewDiff {
             .update(cx, |state, cx| state.scroll_to_file(first, cx));
     }
 
-    pub fn selection_gestures(&self) -> &Entity<SelectionGestures> {
-        &self.selection_gestures
+    pub fn line_selection_gestures(&self) -> &Entity<LineSelectionGestures> {
+        &self.line_selection_gestures
     }
 
-    pub fn follow_selection_gestures_once(
+    pub fn follow_line_selection_gestures_once(
         &mut self,
-        follow: impl FnOnce(&Entity<SelectionGestures>) -> SelectionGestureFollowers,
+        follow: impl FnOnce(&Entity<LineSelectionGestures>) -> LineSelectionGestureFollowers,
     ) {
         if self.followers.is_none() {
-            self.followers = Some(follow(&self.selection_gestures));
+            self.followers = Some(follow(&self.line_selection_gestures));
         }
     }
 
     fn gutter_markers(&self, cx: &App) -> Vec<DiffGutterMarker> {
-        let selection_gestures = self.selection_gestures.read(cx);
-        let keyboard_selection = selection_gestures.keyboard_selection().map(|selected| {
-            DiffGutterMarker::new(
-                COMMENT_ON_SELECTION,
-                DiffLinePosition::new(selected.path().clone(), selected.end_side(), selected.end()),
-            )
-            .with_label(comment_on_lines_label(selected))
-        });
-        let hovered_line = selection_gestures.hovered_line();
+        let line_selection_gestures = self.line_selection_gestures.read(cx);
+        let keyboard_line_selection =
+            line_selection_gestures
+                .keyboard_line_selection()
+                .map(|selected| {
+                    DiffGutterMarker::new(
+                        COMMENT_ON_LINE_SELECTION,
+                        DiffLinePosition::new(
+                            selected.path().clone(),
+                            selected.end_side(),
+                            selected.end(),
+                        ),
+                    )
+                    .with_label(comment_on_lines_label(selected))
+                });
+        let hovered_line = line_selection_gestures.hovered_line();
         let hovered = DiffGutterMarker::new(START_COMMENT, hovered_line.clone()).with_label(
             comment_on_lines_label(&DiffLineRange::new(
                 hovered_line.path().clone(),
@@ -255,7 +262,10 @@ impl ReviewDiff {
                 hovered_line.line(),
             )),
         );
-        keyboard_selection.into_iter().chain([hovered]).collect()
+        keyboard_line_selection
+            .into_iter()
+            .chain([hovered])
+            .collect()
     }
 }
 
@@ -478,50 +488,56 @@ fn drafted_diff(
     })
     .gutter_markers(review.gutter_markers(cx))
     .render_gutter_marker({
-        let selection_gestures = review.selection_gestures().clone();
+        let line_selection_gestures = review.line_selection_gestures().clone();
         let focus = review.start_comment_focus.clone();
         move |marker, _, cx| {
             if !editable {
                 div().into_any_element()
-            } else if *marker.id() == ElementId::from(COMMENT_ON_SELECTION) {
-                comment_on_selection_button(marker, selection_gestures.clone(), &focus, cx)
-                    .into_any_element()
+            } else if *marker.id() == ElementId::from(COMMENT_ON_LINE_SELECTION) {
+                comment_on_line_selection_button(
+                    marker,
+                    line_selection_gestures.clone(),
+                    &focus,
+                    cx,
+                )
+                .into_any_element()
             } else {
-                start_comment_button(marker, selection_gestures.clone(), cx).into_any_element()
+                start_comment_button(marker, line_selection_gestures.clone(), cx).into_any_element()
             }
         }
     })
     .when(editable, |diff| {
-        let selection_gestures = review.selection_gestures().clone();
+        let line_selection_gestures = review.line_selection_gestures().clone();
         diff.hover_highlight(DiffHoverHighlight::LineNumber)
             .on_line_hover(move |line, window, cx| {
-                let first_in_batch = selection_gestures.update(cx, |selection_gestures, cx| {
-                    selection_gestures.follow_line_hover(line, cx)
-                });
+                let first_in_batch =
+                    line_selection_gestures.update(cx, |line_selection_gestures, cx| {
+                        line_selection_gestures.follow_line_hover(line, cx)
+                    });
                 if first_in_batch {
-                    let selection_gestures = selection_gestures.clone();
+                    let line_selection_gestures = line_selection_gestures.clone();
                     window.defer(cx, move |_, cx| {
-                        selection_gestures.update(cx, SelectionGestures::settle_line_hover)
+                        line_selection_gestures.update(cx, LineSelectionGestures::settle_line_hover)
                     });
                 }
             })
     })
     .map(|diff| {
         let finish = {
-            let selection_gestures = review.selection_gestures().clone();
+            let line_selection_gestures = review.line_selection_gestures().clone();
             move |_: &MouseUpEvent, _: &mut Window, cx: &mut App| {
-                selection_gestures.update(cx, SelectionGestures::finish_start_comment_drag)
+                line_selection_gestures.update(cx, LineSelectionGestures::finish_start_comment_drag)
             }
         };
-        let selection_gestures = review.selection_gestures().clone();
+        let line_selection_gestures = review.line_selection_gestures().clone();
         div()
             .size_full()
             .on_mouse_up(MouseButton::Left, finish.clone())
             .on_mouse_up_out(MouseButton::Left, finish)
             .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
-                    selection_gestures.update(cx, |selection_gestures, _| {
-                        selection_gestures.abandon_start_comment_drag()
+                    line_selection_gestures.update(cx, |line_selection_gestures, _| {
+                        line_selection_gestures.abandon_start_comment_drag()
                     })
                 }
             })
@@ -585,7 +601,7 @@ fn reviewed_checkbox(
 
 fn start_comment_button(
     marker: &DiffGutterMarker,
-    selection_gestures: Entity<SelectionGestures>,
+    line_selection_gestures: Entity<LineSelectionGestures>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let line = marker.position().clone();
@@ -596,26 +612,27 @@ fn start_comment_button(
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             cx.stop_propagation();
             let extending = event.modifiers.shift;
-            selection_gestures.update(cx, |selection_gestures, cx| {
-                selection_gestures.drag_from_start_comment(&line, extending, cx)
+            line_selection_gestures.update(cx, |line_selection_gestures, cx| {
+                line_selection_gestures.drag_from_start_comment(&line, extending, cx)
             });
         })
 }
 
-fn comment_on_selection_button(
+fn comment_on_line_selection_button(
     marker: &DiffGutterMarker,
-    selection_gestures: Entity<SelectionGestures>,
+    line_selection_gestures: Entity<LineSelectionGestures>,
     focus: &FocusHandle,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let ring = cx.theme().ring;
-    gutter_button(COMMENT_ON_SELECTION, marker, cx)
+    gutter_button(COMMENT_ON_LINE_SELECTION, marker, cx)
         .test_support()
         .track_focus(focus)
         .focus(move |button| button.border_2().border_color(ring))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
-            selection_gestures.update(cx, SelectionGestures::finish_keyboard_selection)
+            line_selection_gestures
+                .update(cx, LineSelectionGestures::finish_keyboard_line_selection)
         })
 }
 

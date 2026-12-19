@@ -396,7 +396,7 @@ fn a_click_on_the_pinned_header_does_not_reach_the_line_beneath(cx: &mut TestApp
     for _ in 0..3 {
         draw(cx);
     }
-    assert_eq!(cx.update(|_, cx| state.read(cx).selected_lines()), None);
+    assert_eq!(cx.update(|_, cx| state.read(cx).line_selection()), None);
 }
 
 #[gpui_kit::test]

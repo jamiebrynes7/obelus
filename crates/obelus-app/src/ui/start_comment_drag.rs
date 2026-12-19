@@ -51,69 +51,69 @@ mod tests {
 
     #[test]
     fn starting_selects_the_line_alone() {
-        let mut selection = StartCommentDrag::default();
+        let mut drag = StartCommentDrag::default();
 
-        assert_eq!(selection.start(&new_line(4)), new_lines(4, 4));
-        assert_eq!(selection.extend_to(&new_line(4)), Some(new_lines(4, 4)));
+        assert_eq!(drag.start(&new_line(4)), new_lines(4, 4));
+        assert_eq!(drag.extend_to(&new_line(4)), Some(new_lines(4, 4)));
     }
 
     #[test]
     fn extending_selects_from_the_start_to_the_line_in_either_direction() {
-        let mut selection = StartCommentDrag::default();
-        selection.start(&new_line(4));
+        let mut drag = StartCommentDrag::default();
+        drag.start(&new_line(4));
 
-        assert_eq!(selection.extend_to(&new_line(7)), Some(new_lines(4, 7)));
-        assert_eq!(selection.extend_to(&new_line(2)), Some(new_lines(4, 2)));
+        assert_eq!(drag.extend_to(&new_line(7)), Some(new_lines(4, 7)));
+        assert_eq!(drag.extend_to(&new_line(2)), Some(new_lines(4, 2)));
     }
 
     #[test]
     fn extending_without_a_start_selects_nothing() {
-        let mut selection = StartCommentDrag::default();
+        let mut drag = StartCommentDrag::default();
 
-        assert_eq!(selection.extend_to(&new_line(7)), None);
+        assert_eq!(drag.extend_to(&new_line(7)), None);
     }
 
     #[test]
     fn extending_onto_the_other_side_ends_the_range_there() {
-        let mut selection = StartCommentDrag::default();
-        selection.start(&new_line(4));
+        let mut drag = StartCommentDrag::default();
+        drag.start(&new_line(4));
         let old_line = DiffLinePosition::new("src/socket.rs", DiffSide::Original, 5);
 
         assert_eq!(
-            selection.extend_to(&old_line),
+            drag.extend_to(&old_line),
             Some(new_lines(4, 5).with_end_side(DiffSide::Original))
         );
     }
 
     #[test]
     fn extending_into_another_file_starts_again_there() {
-        let mut selection = StartCommentDrag::default();
-        selection.start(&new_line(4));
+        let mut drag = StartCommentDrag::default();
+        drag.start(&new_line(4));
         let other = DiffLinePosition::new("src/other.rs", DiffSide::Modified, 2);
 
         assert_eq!(
-            selection.extend_to(&other),
+            drag.extend_to(&other),
             Some(DiffLineRange::new("src/other.rs", DiffSide::Modified, 2, 2))
         );
     }
 
     #[test]
-    fn finishing_ends_the_selection_once() {
-        let mut selection = StartCommentDrag::default();
-        selection.start(&new_line(4));
+    fn finishing_ends_the_line_selection_drag_once() {
+        let mut drag = StartCommentDrag::default();
+        drag.start(&new_line(4));
 
-        assert!(selection.finish());
-        assert!(!selection.finish());
-        assert_eq!(selection.extend_to(&new_line(5)), None);
+        assert!(drag.finish());
+        assert!(!drag.finish());
+        assert_eq!(drag.extend_to(&new_line(5)), None);
     }
 
     #[test]
     fn abandoning_leaves_nothing_to_finish() {
-        let mut selection = StartCommentDrag::default();
-        selection.start(&new_line(4));
-        selection.abandon();
+        let mut drag = StartCommentDrag::default();
+        drag.start(&new_line(4));
+        drag.abandon();
 
-        assert!(!selection.finish());
-        assert_eq!(selection.extend_to(&new_line(5)), None);
+        assert!(!drag.finish());
+        assert_eq!(drag.extend_to(&new_line(5)), None);
     }
 }

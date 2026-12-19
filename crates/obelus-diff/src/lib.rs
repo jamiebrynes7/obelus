@@ -9,6 +9,7 @@ mod change_color;
 mod code_layer;
 mod decoration;
 mod document;
+mod highlight_layers;
 mod language_name;
 mod line_columns;
 mod line_counts;
@@ -18,9 +19,9 @@ mod parser;
 mod parser_tests;
 mod presentation;
 mod reference_view;
-mod selection;
 mod state;
 mod syntax_names;
+mod text_selection;
 
 pub use change_color::change_color;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
@@ -53,7 +54,7 @@ use gpui_kit::{
 use line_columns::LineColumns;
 use painted_row::{LineCell, LineId, PaintedRow, RowCell};
 use presentation::FilePresentation;
-use state::{DisplayRow, EXPANSION_LINES, FoldExpansion, LayoutKey, SelectedLines};
+use state::{DisplayRow, EXPANSION_LINES, FoldExpansion, LayoutKey, ResolvedLineSelection};
 
 mod actions {
     gpui_kit::actions!(
@@ -346,8 +347,8 @@ fn render_diff(
         gutter_markers: props.gutter_markers,
         gutter_marker_content: props.gutter_marker_content.filter(|_| marker_lane),
         on_line_hover: props.on_line_hover,
-        selection: state.selection().clone(),
-        selected: state.selected_span(),
+        text_selection: state.text_selection().clone(),
+        line_selection: state.resolved_line_selection(),
         geometry: state.geometry().clone(),
         pieces: state.pieces().clone(),
         state: cx.entity(),
@@ -432,7 +433,7 @@ fn render_diff(
                 .into_any_element(),
             scrollbar.clone(),
             horizontal.clone(),
-            state.selection().clone(),
+            state.text_selection().clone(),
             state.geometry().clone(),
             line_input,
         ))
@@ -522,17 +523,17 @@ fn render_diff(
             if !body_focused(this, window, cx) {
                 return;
             }
-            this.keyboard_select(-1, true, window, cx)
+            this.keyboard_select_lines(-1, true, window, cx)
         }))
         .on_action(cx.listener(|this, _: &ExtendDown, window, cx| {
             if !body_focused(this, window, cx) {
                 return;
             }
-            this.keyboard_select(1, true, window, cx)
+            this.keyboard_select_lines(1, true, window, cx)
         }))
         .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
             if body_focused(this, window, cx) {
-                this.select_all(window, cx);
+                this.select_all_lines(window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &Copy, window, cx| {
@@ -612,8 +613,8 @@ struct CodePresentation {
     gutter_markers: Rc<GutterMarkers>,
     gutter_marker_content: Option<MarkerRenderer>,
     on_line_hover: Option<HoverHandler>,
-    selection: gpui_kit::base::TextSelectionHandle,
-    selected: Option<SelectedLines>,
+    text_selection: gpui_kit::base::TextSelectionHandle,
+    line_selection: Option<ResolvedLineSelection>,
     geometry: Rc<std::cell::RefCell<CodeGeometry>>,
     pieces: Rc<std::cell::RefCell<assembled_text::ShapedPieces>>,
     state: Entity<DiffState>,
@@ -665,10 +666,10 @@ impl CodePresentation {
         self.gutter_markers.at(&self.position(file, side, ix))
     }
 
-    fn is_selected(&self, file: usize, side: DiffSide, ix: usize) -> bool {
-        self.selected
+    fn is_line_selected(&self, file: usize, side: DiffSide, ix: usize) -> bool {
+        self.line_selection
             .as_ref()
-            .is_some_and(|selected| selected.contains(&self.files, file, side, ix))
+            .is_some_and(|span| span.contains(&self.files, file, side, ix))
     }
 }
 
@@ -1291,7 +1292,7 @@ fn line_highlights(
 
 struct LineLook {
     status: Hsla,
-    selected: bool,
+    line_selected: bool,
     highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
     text_side: DiffSide,
     text_ix: usize,
@@ -1310,24 +1311,24 @@ impl LineLook {
         let document = &code.files[file];
         let line = &document.lines(side)[ix];
         let status = change_color(side, cx.theme());
-        let selected = code
+        let line_selected = code
             .lines_in_row(file, side, ix, changed)
-            .any(|(side, ix)| code.is_selected(file, side, ix));
+            .any(|(side, ix)| code.is_line_selected(file, side, ix));
         let (text_side, text_ix) = if code.is_unified_row(file)
             && !changed
-            && let Some((selected_file, selected_side, _)) =
-                selection::selected_source_range(&code.selection, cx)
-            && selected_file == file
-            && selected_side != side
+            && let Some((text_selection_file, text_selection_side, _)) =
+                text_selection::text_selection_source_range(&code.text_selection, cx)
+            && text_selection_file == file
+            && text_selection_side != side
             && let Some(other_ix) = line.counterpart()
         {
-            (selected_side, other_ix)
+            (text_selection_side, other_ix)
         } else {
             (side, ix)
         };
         Self {
             status,
-            selected,
+            line_selected,
             highlights: line_highlights(file, side, ix, changed, status, code, cx),
             text_side,
             text_ix,
@@ -1454,6 +1455,8 @@ mod decoration_tests;
 #[cfg(test)]
 mod header_tests;
 #[cfg(test)]
+mod highlight_layers_tests;
+#[cfg(test)]
 mod newline_tests;
 #[cfg(test)]
 mod painted_row_tests;
@@ -1462,8 +1465,8 @@ mod review_tests;
 #[cfg(test)]
 mod scroll_tests;
 #[cfg(test)]
-mod selection_tests;
-#[cfg(test)]
 mod test_app;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_selection_tests;

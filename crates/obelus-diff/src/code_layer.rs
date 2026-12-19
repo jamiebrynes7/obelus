@@ -18,12 +18,12 @@ use gpui_kit::{
 use super::{
     DiffSide, HoverHandler,
     painted_row::{LineHover, PaintedLine},
-    selection::word_range,
     state::{DiffState, encode_key},
+    text_selection::word_range,
 };
 
 const LONGEST_MULTI_CLICK_GAP: Duration = Duration::from_secs(1);
-const LONGEST_SELECTION_CHUNK: usize = 512;
+const LONGEST_TEXT_SELECTION_CHUNK: usize = 512;
 
 #[derive(Default)]
 pub(crate) struct CodeGeometry {
@@ -34,13 +34,13 @@ pub(crate) struct CodeGeometry {
     hover: Cell<LineHover>,
     button_held: Cell<bool>,
     last_press: Cell<Option<Instant>>,
-    selectable_runs: Vec<TextSelectionRun>,
+    text_selection_runs: Vec<TextSelectionRun>,
 }
 
 impl CodeGeometry {
     fn begin_frame(&mut self, bounds: Bounds<Pixels>) {
         self.bounds = bounds;
-        self.selectable_runs.clear();
+        self.text_selection_runs.clear();
         self.begin_pass();
     }
 
@@ -58,8 +58,8 @@ impl CodeGeometry {
     }
 
     #[cfg(test)]
-    pub(crate) fn selectable_runs(&self) -> &[TextSelectionRun] {
-        &self.selectable_runs
+    pub(crate) fn text_selection_runs(&self) -> &[TextSelectionRun] {
+        &self.text_selection_runs
     }
 
     pub(crate) fn hover(&self) -> LineHover {
@@ -159,11 +159,11 @@ fn distance_to_bounds(point: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
     dx * dx + dy * dy
 }
 
-fn selection_chunks(text: &str) -> Vec<Range<usize>> {
+fn text_selection_chunks(text: &str) -> Vec<Range<usize>> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while start < text.len() {
-        let longest = text.floor_char_boundary(start + LONGEST_SELECTION_CHUNK);
+        let longest = text.floor_char_boundary(start + LONGEST_TEXT_SELECTION_CHUNK);
         let end = if longest == text.len() {
             longest
         } else {
@@ -177,20 +177,20 @@ fn selection_chunks(text: &str) -> Vec<Range<usize>> {
     chunks
 }
 
-fn lay_out_for_selection(
+fn lay_out_for_text_selection(
     line: &PaintedLine,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<TextSelectionRun> {
     let display = line.source_line().display();
-    if display.len() <= LONGEST_SELECTION_CHUNK {
+    if display.len() <= LONGEST_TEXT_SELECTION_CHUNK {
         let run = lay_out_chunk(line, display.clone(), 0, line.text_bounds, window, cx);
         return vec![run];
     }
     if line.text.reorders() {
         return Vec::new();
     }
-    selection_chunks(display)
+    text_selection_chunks(display)
         .into_iter()
         .filter_map(|chunk| {
             let span = line.text.span_of(&chunk);
@@ -344,7 +344,7 @@ pub(crate) struct CodeLayer {
     child: AnyElement,
     scroll: ListState,
     horizontal: ScrollHandle,
-    selection: TextSelectionHandle,
+    text_selection: TextSelectionHandle,
     geometry: Rc<RefCell<CodeGeometry>>,
     input: LineInput,
 }
@@ -354,7 +354,7 @@ impl CodeLayer {
         child: AnyElement,
         scroll: ListState,
         horizontal: ScrollHandle,
-        selection: TextSelectionHandle,
+        text_selection: TextSelectionHandle,
         geometry: Rc<RefCell<CodeGeometry>>,
         input: LineInput,
     ) -> Self {
@@ -362,7 +362,7 @@ impl CodeLayer {
             child,
             scroll,
             horizontal,
-            selection,
+            text_selection,
             geometry,
             input,
         }
@@ -382,8 +382,8 @@ impl Element for CodeLayer {
     type PrepaintState = Hitbox;
     fn id(&self) -> Option<ElementId> {
         Some(ElementId::NamedInteger(
-            "diff-selection".into(),
-            self.selection.entity_id().as_u64(),
+            "diff-text-selection".into(),
+            self.text_selection.entity_id().as_u64(),
         ))
     }
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -421,9 +421,9 @@ impl Element for CodeLayer {
                 let runs = geometry
                     .lines
                     .iter()
-                    .flat_map(|line| lay_out_for_selection(line, window, cx))
+                    .flat_map(|line| lay_out_for_text_selection(line, window, cx))
                     .collect();
-                geometry.selectable_runs = runs;
+                geometry.text_selection_runs = runs;
             }
             geometry
                 .lines
@@ -431,11 +431,11 @@ impl Element for CodeLayer {
                 .map(|line| line.visible_text)
                 .collect()
         };
-        self.selection.register(
+        self.text_selection.register(
             TextSelectionRegistration::new(hitbox.clone(), bounds)
                 .with_scroll_offset(offset)
                 .with_text_bounds(text_bounds)
-                .with_rendered_element(&self.selection, window, cx),
+                .with_rendered_element(&self.text_selection, window, cx),
             window,
             cx,
         );
@@ -451,8 +451,8 @@ impl Element for CodeLayer {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let runs = self.geometry.borrow().selectable_runs.clone();
-        self.selection.update_runs(&runs, cx);
+        let runs = self.geometry.borrow().text_selection_runs.clone();
+        self.text_selection.update_runs(&runs, cx);
         self.input.listen(&self.geometry, hitbox, window, cx);
         window.on_mouse_event({
             let geometry = self.geometry.clone();
