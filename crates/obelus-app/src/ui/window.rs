@@ -1287,8 +1287,8 @@ mod tests {
         review_filing, review_session, session_id, summary,
     };
     use obelus_protocol::{
-        AttachmentData, AttachmentDeclaration, AttachmentKind, ErrorCode, NewSession, Ruling,
-        Verdict,
+        AttachmentData, AttachmentDeclaration, AttachmentKind, ErrorCode, Event, NewSession,
+        Ruling, Verdict,
     };
     use obelusd::test_support::TestDaemon;
 
@@ -2161,9 +2161,39 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn nothing_is_open_once_the_open_decided_session_is_pruned(cx: &mut TestAppContext) {
+    fn nothing_is_open_once_the_open_decided_session_is_announced_pruned(cx: &mut TestAppContext) {
         let daemon = TestDaemon::start();
-        let pruned = file(&daemon, "Pruned");
+        let (window, queue, pruned) = open_a_decided_session(&daemon, cx);
+
+        queue.update(cx, |queue, cx| {
+            queue.record(Event::Pruned { id: pruned });
+            cx.notify();
+        });
+
+        wait_for(cx, window, "nothing is open", |open| {
+            matches!(open, OpenSession::Nothing)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_open_once_the_open_decided_session_is_absent_on_subscribing_again(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let (window, queue, _) = open_a_decided_session(&daemon, cx);
+
+        keep_pending_only(&queue, &daemon, &[], cx);
+
+        wait_for(cx, window, "nothing is open", |open| {
+            matches!(open, OpenSession::Nothing)
+        });
+    }
+
+    fn open_a_decided_session(
+        daemon: &TestDaemon,
+        cx: &mut TestAppContext,
+    ) -> (WindowHandle<QueueWindow>, Entity<SessionQueue>, SessionId) {
+        let pruned = file(daemon, "Pruned");
         Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
             .unwrap()
             .decide(
@@ -2175,7 +2205,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        let (window, queue) = queue_window_and_its_queue(daemon, cx);
         let give_up_at = Instant::now() + DEADLINE;
         while queue.read_with(cx, |queue, _| queue.decision(&pruned).is_none()) {
             assert!(
@@ -2186,12 +2216,7 @@ mod tests {
             cx.run_until_parked();
         }
         open_and_show(cx, window, &pruned);
-
-        keep_pending_only(&queue, &daemon, &[], cx);
-
-        wait_for(cx, window, "nothing is open", |open| {
-            matches!(open, OpenSession::Nothing)
-        });
+        (window, queue, pruned)
     }
 
     fn file_review(daemon: &TestDaemon, title: &str) -> SessionId {
