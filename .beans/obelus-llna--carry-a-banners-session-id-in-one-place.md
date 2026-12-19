@@ -1,11 +1,11 @@
 ---
 # obelus-llna
 title: Carry a banner's session id in one place
-status: todo
+status: completed
 type: task
 priority: low
 created_at: 2026-12-11T17:28:57Z
-updated_at: 2026-12-11T17:28:57Z
+updated_at: 2026-12-19T18:54:51Z
 parent: obelus-fww2
 ---
 
@@ -16,5 +16,9 @@ A posted banner carries its session id twice: as the request identifier (`Banner
 Have click routing read the session from the request identifier, so a banner has one carrier of session identity. Update the spec's Notifications section (which documents the `url` key) and check `scripts/smoke/notifications.sh` still holds.
 
 Todo:
-- [ ] `route_click` derives the session url from the request identifier; the userInfo `url` is dropped
-- [ ] Spec (Notifications) and the smoke script match
+- [x] `route_click` derives the session url from the request identifier; the userInfo `url` is dropped
+- [x] Spec (Notifications) and the smoke script match
+
+## Summary of Changes
+
+Click routing now reads the session from the banner's request identifier (parsed with `SessionId::try_from`), so the identifier is a banner's one carrier of session identity, shared with withdrawal. The userInfo `url`, its writer and reader, `UnroutableClick`, `Banner.url` and obelusd's now-unused `NSDictionary` feature are gone. The spec's Notifications section says the click opens the session named by the request identifier; `scripts/smoke/notifications.sh` waits only on the opener's unchanged log line, so it still holds.
