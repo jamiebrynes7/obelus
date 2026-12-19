@@ -31,7 +31,6 @@ pub use change_color::change_color;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
 pub use line_counts::{LineCountRuns, append_line_counts};
-pub use painted_row::LINE_HOVER_GROUP;
 pub use parser::DiffParseError;
 pub use state::{DiffEvent, DiffState};
 
@@ -1060,7 +1059,8 @@ fn render_pinned_header(
                     )
                     .absolute()
                     .size_full(),
-                ),
+                )
+                .test_support(),
         )
         .into_any_element()
 }

@@ -358,8 +358,6 @@ fn row_fills(
     fills
 }
 
-pub const LINE_HOVER_GROUP: &str = "diff-line";
-
 struct PlacedLine {
     id: LineId,
     column: DiffSide,
@@ -394,11 +392,7 @@ impl PlacedLine {
         if marker.is_none() && !cfg!(feature = "test-support") {
             return None;
         }
-        let shown_over = div()
-            .id(diff_row_id(row.0, row.1))
-            .group(LINE_HOVER_GROUP)
-            .relative()
-            .size_full();
+        let shown_over = div().id(diff_row_id(row.0, row.1)).relative().size_full();
         #[cfg(feature = "test-support")]
         let shown_over = shown_over.children(self.test_marks());
         let mut shown_over = shown_over.children(marker).into_any_element();
