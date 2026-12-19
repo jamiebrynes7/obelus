@@ -45,7 +45,7 @@ mod start_comment_drag;
 mod status;
 mod step_direction;
 mod table_of_contents;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_support;
 mod title_bar;
 mod verdict;
