@@ -227,8 +227,8 @@ fn split_columns_keep_half_the_viewport_beside_a_long_line(cx: &mut TestAppConte
     for _ in 0..3 {
         draw(cx);
     }
-    let gutters = || gpui_kit::ElementId::from(("line", 0usize));
-    let sources = || gpui_kit::ElementId::from("source");
+    let gutters = || crate::element_ids::line_number_id(0);
+    let sources = crate::element_ids::source_id;
     let gutters_before = lefts(cx, gutters());
     let before = lefts(cx, sources());
     assert_eq!(gutters_before.len(), 2, "one gutter per side");
@@ -463,7 +463,7 @@ fn a_pinned_header_holds_still_in_the_frame_of_a_sideways_swipe_past_either_edge
         };
         let pinned_left = |cx: &mut VisualTestContext| {
             cx.update(|window, _| {
-                let pinned = gpui_kit::ElementId::from(("diff-pinned-header", 0usize));
+                let pinned = crate::element_ids::pinned_header_id(0);
                 gpui_kit::base::test_support::find_all(window, &[], &"file-header-toggle".into())
                     .into_iter()
                     .find(|header| header.path().contains(&pinned))

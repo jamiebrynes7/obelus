@@ -1,13 +1,14 @@
 use gpui_kit::base::Scrollbar;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, ElementId, MouseButton, Role, ScrollDelta, TestAppContext,
-    Window, point, px,
+    AnyWindowHandle, App, AppContext, MouseButton, Role, ScrollDelta, TestAppContext, Window,
+    point, px,
 };
 use obelus_app::test_support::{
     decide_with_staged_verdict, listed_titles, session_row_id, start_app, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
+use obelus_diff::test_support::{diff_file_id, pinned_header_id};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
@@ -297,10 +298,7 @@ fn shows_the_first_file_header_unpinned_at_the_top(window: &Window) -> bool {
     let [header] = headers.as_slice() else {
         return false;
     };
-    header
-        .path()
-        .contains(&ElementId::from(("diff-file", 0usize)))
-        && header.bounds().top() >= diff_top
+    header.path().contains(&diff_file_id(0)) && header.bounds().top() >= diff_top
 }
 
 #[gpui_kit::test]
@@ -412,11 +410,9 @@ fn clicking_a_pinned_file_headers_name_collapses_the_file_and_shows_its_header(
         );
     });
     wait_until(cx, window, "src/long.rs's header is pinned", |window, _| {
-        window.try_find("file-header-toggle").is_some_and(|header| {
-            header
-                .path()
-                .contains(&ElementId::from(("diff-pinned-header", 0usize)))
-        })
+        window
+            .try_find("file-header-toggle")
+            .is_some_and(|header| header.path().contains(&pinned_header_id(0)))
     });
 
     act(cx, window, |window, cx| {
@@ -436,9 +432,7 @@ fn clicking_a_pinned_file_headers_name_collapses_the_file_and_shows_its_header(
             let [header] = headers.as_slice() else {
                 return false;
             };
-            header
-                .path()
-                .contains(&ElementId::from(("diff-file", 0usize)))
+            header.path().contains(&diff_file_id(0))
                 && header.bounds().top() >= diff_top
                 && window.try_find_by_label("Collapse notes.txt").is_some()
         },

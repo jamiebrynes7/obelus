@@ -38,8 +38,8 @@ use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::step_direction::StepDirection;
 
 const HEADER_SUFFIX_TRAILING_MARGIN: Pixels = px(8.);
-const START_COMMENT: &str = "start-comment";
-const COMMENT_ON_LINE_SELECTION: &str = "comment-on-line-selection";
+pub const START_COMMENT: &str = "start-comment";
+pub const COMMENT_ON_LINE_SELECTION: &str = "comment-on-line-selection";
 
 #[derive(Clone, Copy)]
 pub enum ShownLines {
@@ -608,7 +608,7 @@ fn start_comment_button(
     gutter_button(START_COMMENT, marker, cx)
         .test_support()
         .opacity(0.)
-        .group_hover("diff-line", |button| button.opacity(1.))
+        .group_hover(obelus_diff::LINE_HOVER_GROUP, |button| button.opacity(1.))
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             cx.stop_propagation();
             let extending = event.modifiers.shift;

@@ -1280,7 +1280,7 @@ mod tests {
     use gpui_kit::component::ThemeMode;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        ElementId, InputEvent, Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext,
+        InputEvent, Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext,
         WindowHandle, point,
     };
     use obelus_client::{Client, ConnectOptions};
@@ -1304,6 +1304,7 @@ mod tests {
     use crate::ui::title_bar::{
         CONTENT_TITLE_BAR_ID, SIDEBAR_TITLE_BAR_ID, TITLE_BAR_ROW_HEIGHT, TRAFFIC_LIGHTS_CLEARANCE,
     };
+    use obelus_diff::test_support::diff_file_id;
 
     const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
     const DEADLINE: Duration = Duration::from_secs(10);
@@ -2409,9 +2410,7 @@ mod tests {
                 );
             };
             assert!(
-                header
-                    .path()
-                    .contains(&ElementId::from(("diff-file", 0usize))),
+                header.path().contains(&diff_file_id(0)),
                 "the file header is pinned over the diff, so deciding scrolled into the file"
             );
             assert!(header.bounds().top() >= diff_top);

@@ -1,10 +1,11 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window};
 use obelus_app::test_support::{
     AnnotationId, choose_verdict, listed_titles, open_session_title, open_url_of, session_row_id,
     sidebar_statuses, start_app, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
+use obelus_diff::test_support::{diff_file_id, source_id};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
 use obelus_protocol::{
     Anchor, Annotation, DiffLines, FileSpan, NewSession, Ruling, SessionId, Verdict,
@@ -389,20 +390,18 @@ fn a_decided_diff_taller_than_its_viewport_opens_at_its_first_file_header(cx: &m
             );
         };
         assert!(
-            header
-                .path()
-                .contains(&ElementId::from(("diff-file", 0usize))),
+            header.path().contains(&diff_file_id(0)),
             "the file header is pinned over the diff, so it opened scrolled into the file"
         );
         assert!(header.bounds().top() >= diff_top);
         let first_line = window
-            .find_all("source")
+            .find_all(source_id())
             .into_iter()
             .find(|line| line.value() == Some("line 1"))
             .expect("the first line is shown");
         assert!(first_line.bounds().top() >= header.bounds().bottom());
         let last_line_shown = window
-            .find_all("source")
+            .find_all(source_id())
             .iter()
             .any(|line| line.value() == Some("line 80") && line.visible());
         assert!(!last_line_shown, "the diff must overflow its viewport");
@@ -450,7 +449,7 @@ fn a_decided_diff_shows_an_annotation_on_context_the_diff_would_fold(cx: &mut Te
         "every carried line is shown, with the annotation inline",
         |window, _| {
             labelled(window, "Collapse src/config.rs")
-                && window.find_all("source").len() == 21
+                && window.find_all(source_id()).len() == 21
                 && notes(window) == ["Folded at three lines of context"]
         },
     );

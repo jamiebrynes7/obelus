@@ -2,6 +2,7 @@ use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window, point, px};
 use obelus_app::test_support::{listed_titles, session_row_id, start_app, wait_until};
 use obelus_client::{Client, ConnectOptions};
+use obelus_diff::test_support::source_id;
 use obelus_protocol::test_support::{annotate_filing, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
@@ -85,7 +86,7 @@ fn counts(window: &Window, expected: &str) -> bool {
 
 fn source_lines(window: &Window) -> Vec<String> {
     window
-        .find_all("source")
+        .find_all(source_id())
         .iter()
         .map(|line| line.value().unwrap().to_owned())
         .collect()
@@ -105,7 +106,7 @@ fn open_wide_context_review(cx: &mut TestAppContext) -> (TestDaemon, AnyWindowHa
 fn select_source_line(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
     act(cx, window, |window, cx| {
         let line = window
-            .find_all("source")
+            .find_all(source_id())
             .into_iter()
             .find(|line| line.value() == Some(text))
             .unwrap_or_else(|| panic!("no source line reads {text:?}"))

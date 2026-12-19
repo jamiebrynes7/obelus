@@ -13,6 +13,7 @@ use super::{
     CodePresentation, DiffFile, DiffHoverHighlight, DiffLinePosition, DiffSide, LineLook,
     assembled_text::{AssembledText, CodeFont},
     document::SourceLine,
+    element_ids::diff_row_id,
     highlight_layers::merge_highlights,
     side_label,
     text_selection::text_selection_in_line,
@@ -357,6 +358,8 @@ fn row_fills(
     fills
 }
 
+pub const LINE_HOVER_GROUP: &str = "diff-line";
+
 struct PlacedLine {
     id: LineId,
     column: DiffSide,
@@ -392,8 +395,8 @@ impl PlacedLine {
             return None;
         }
         let shown_over = div()
-            .id(row_id(row.0, row.1))
-            .group("diff-line")
+            .id(diff_row_id(row.0, row.1))
+            .group(LINE_HOVER_GROUP)
             .relative()
             .size_full();
         #[cfg(feature = "test-support")]
@@ -408,21 +411,20 @@ impl PlacedLine {
         use gpui_kit::StatefulInteractiveElement as _;
         use gpui_kit::base::TestSupportExt as _;
 
+        use crate::element_ids::{gutter_id, line_number_id, source_id};
+
         let number = &self.gutter.number;
         let number = div()
-            .id(match number.line.side {
-                DiffSide::Original => "old-gutter",
-                DiffSide::Modified => "new-gutter",
-            })
+            .id(gutter_id(number.line.side))
             .child(
                 over(number.target, self.bounds.origin)
-                    .id(("line", number.line.ix))
+                    .id(line_number_id(number.line.ix))
                     .test_support()
                     .aria_label(number.label.clone()),
             )
             .into_any_element();
         let source = over(self.text_bounds, self.bounds.origin)
-            .id("source")
+            .id(source_id())
             .test_support()
             .aria_value(self.spoken.clone())
             .into_any_element();
@@ -487,13 +489,6 @@ fn code_font(code: &CodePresentation, color: Hsla, cx: &App) -> CodeFont {
         },
         size: code.font_size,
         color,
-    }
-}
-
-fn row_id(side: DiffSide, ix: usize) -> ElementId {
-    match side {
-        DiffSide::Original => ("old", ix).into(),
-        DiffSide::Modified => ("new", ix).into(),
     }
 }
 
