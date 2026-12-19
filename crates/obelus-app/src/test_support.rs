@@ -19,4 +19,4 @@ pub use crate::ui::test_support::verdict_menu::{
 pub use starting_the_app::{
     RECONNECT_INTERVAL, open_url_of, start_app, start_app_for_user, test_config,
 };
-pub use ui_waiting::{UI_DEADLINE, UI_POLL, poll_until, wait_until};
+pub use ui_waiting::{UI_DEADLINE, UI_POLL, poll_until, settle, settle_holding, wait_until};

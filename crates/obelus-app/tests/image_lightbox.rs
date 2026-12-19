@@ -153,7 +153,7 @@ fn a_press_on_the_image_keeps_the_lightbox_open_and_one_beside_it_closes_it(
     });
 }
 
-const FRAMES_TO_SETTLE: usize = 8;
+const MOST_FRAMES_THE_WINDOW_MAY_ASK_FOR: usize = 8;
 
 fn click_then_leave_undrawn(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     window.render_frame(cx);
@@ -183,13 +183,13 @@ fn click_then_leave_undrawn(window: &mut Window, id: impl Into<ElementId>, cx: &
 
 fn draw_only_the_frames_the_window_asks_for(window: &mut Window, cx: &mut App) {
     window.draw(cx).clear(cx);
-    for _ in 0..FRAMES_TO_SETTLE {
+    for _ in 0..MOST_FRAMES_THE_WINDOW_MAY_ASK_FOR {
         if window.simulate_next_frame(cx) == 0 {
             return;
         }
         window.draw(cx).clear(cx);
     }
-    panic!("the window still asks for frames after {FRAMES_TO_SETTLE}");
+    panic!("the window still asks for frames after {MOST_FRAMES_THE_WINDOW_MAY_ASK_FOR} of them");
 }
 
 #[gpui_kit::test]
@@ -226,10 +226,13 @@ fn a_reopened_lightbox_places_a_region_card_by_its_measured_height_without_furth
     act(cx, window, |window, cx| {
         click_then_leave_undrawn(window, ("drawn-image", 0usize), cx);
         draw_only_the_frames_the_window_asks_for(window, cx);
-        let settled = window.within("lightbox").find(card).bounds();
+        let drawn_unprompted = window.within("lightbox").find(card).bounds();
 
         window.render_frame(cx);
-        assert_eq!(settled, window.within("lightbox").find(card).bounds());
+        assert_eq!(
+            drawn_unprompted,
+            window.within("lightbox").find(card).bounds()
+        );
     });
 }
 
