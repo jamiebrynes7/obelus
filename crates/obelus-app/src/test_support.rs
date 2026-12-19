@@ -1,4 +1,5 @@
-mod app_entry_points;
+mod starting_the_app;
+mod ui_waiting;
 
 pub use crate::queue::READ_AFTER;
 pub use crate::theme::install as install_theme;
@@ -15,4 +16,7 @@ pub use crate::ui::test_support::verdict_menu::{
     choose_verdict, decide_with_staged_verdict, is_verdict_menu_open, is_verdict_staged,
     open_verdict_menu, pick_offered_verdict, stage_verdict,
 };
-pub use app_entry_points::{open_url_of, start_and_wait_for_window};
+pub use starting_the_app::{
+    RECONNECT_INTERVAL, open_url_of, start_app, start_app_for_user, test_config,
+};
+pub use ui_waiting::{UI_DEADLINE, UI_POLL, poll_until, wait_until};

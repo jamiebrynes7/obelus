@@ -1,24 +1,17 @@
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
-use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, Pixels, TestAppContext, Window, point, px, size};
-use obelus_app::Config;
+use gpui_kit::{AnyWindowHandle, AppContext, Pixels, TestAppContext, Window, point, px, size};
 use obelus_app::test_support::{
-    listed_pending_groups, listed_row, listed_titles, open_session_title, open_url_of,
-    sidebar_statuses,
+    RECONNECT_INTERVAL, listed_pending_groups, listed_row, listed_titles, open_session_title,
+    open_url_of, sidebar_statuses, start_app, start_app_for_user, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{Home, SessionId, SessionUrl};
 use obelusd::test_support::TestDaemon;
-
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn file(daemon: &TestDaemon, group: &str, title: &str) -> SessionId {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
@@ -27,53 +20,9 @@ fn file(daemon: &TestDaemon, group: &str, title: &str) -> SessionId {
         .unwrap()
 }
 
-fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
-    start_app_for_user(home, None, cx)
-}
-
-fn start_app_for_user(
-    home: Home,
-    user_home: Option<PathBuf>,
-    cx: &mut TestAppContext,
-) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home,
-        user_home,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
 fn show_queue_window(cx: &mut TestAppContext) -> anyhow::Result<AnyWindowHandle> {
     let showing = cx.update(obelus_app::show_queue_window);
     cx.foreground_executor().block_test(showing)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn shown(window: &Window, id: &'static str) -> bool {

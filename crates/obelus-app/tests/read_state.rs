@@ -1,21 +1,16 @@
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, VisualTestContext, Window};
-use obelus_app::Config;
 use obelus_app::test_support::{
-    READ_AFTER, is_row_menu_open, listed_read_titles, listed_row, listed_titles,
-    listed_unread_titles, open_row_menu, pick_row_menu_item, row_menu_items,
+    READ_AFTER, UI_POLL, is_row_menu_open, listed_read_titles, listed_row, listed_titles,
+    listed_unread_titles, open_row_menu, pick_row_menu_item, row_menu_items, start_app, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_session;
-use obelus_protocol::{Home, Ruling, SessionId, Verdict};
+use obelus_protocol::{Ruling, SessionId, Verdict};
 use obelusd::test_support::TestDaemon;
-
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn client(daemon: &TestDaemon) -> Client {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
@@ -35,42 +30,6 @@ fn read_at_in_daemon(daemon: &TestDaemon, id: &SessionId) -> Option<jiff::Timest
         .find(|session| session.metadata.id == *id)
         .unwrap()
         .read_at
-}
-
-fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home,
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act<R>(

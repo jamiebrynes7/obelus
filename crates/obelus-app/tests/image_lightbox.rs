@@ -1,14 +1,12 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, ElementId, InputEvent, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, TestAppContext, Window, point, px,
     size,
 };
-use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles, session_row_id};
+use obelus_app::test_support::{
+    AnnotationId, choose_verdict, listed_titles, session_row_id, start_app, wait_until,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::test_support::file_lines;
@@ -20,35 +18,6 @@ use obelusd::test_support::TestDaemon;
 
 const QUEUE_MOCK: &[u8] = include_bytes!("fixtures/queue-mock.png");
 const DOC: &str = "# Queue\n\n![the queue](queue.png)\n\nShip it.\n";
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
-}
 
 fn act<T>(
     cx: &mut TestAppContext,
@@ -96,16 +65,6 @@ fn file_doc_with(daemon: &TestDaemon, doc: &str) -> SessionId {
     id
 }
 
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
 fn show_session(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
     wait_until(cx, window, "the session is listed", |window, _| {
         !listed_titles(window).is_empty()
@@ -125,7 +84,7 @@ fn file_and_show_doc_with_an_image(
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, SessionId) {
     let id = file_doc_with_an_image(daemon);
-    let window = start_app(daemon, cx);
+    let window = start_app(daemon.home(), cx);
     show_session(cx, window, &id);
     (window, id)
 }
@@ -624,7 +583,7 @@ fn a_decided_sessions_regions_are_outlined_inline_and_in_a_read_only_lightbox_th
             },
         )
         .unwrap();
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "Done is offered", |window, _| {
         window.try_find("show-done").is_some()
     });
@@ -681,7 +640,7 @@ fn an_image_in_a_sentence_is_drawn_below_it_and_opens_the_lightbox_while_the_tex
         &daemon,
         "# Queue\n\nSee ![the queue](queue.png) for the layout.\n",
     );
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     show_session(cx, window, &id);
     act(cx, window, |window, _| {
         assert!(
@@ -720,7 +679,7 @@ fn open_first_of_the_docs_images(
     daemon: &TestDaemon,
 ) -> (AnyWindowHandle, SessionId) {
     let id = file_doc_with(daemon, DOC_OF_IMAGES);
-    let window = start_app(daemon, cx);
+    let window = start_app(daemon.home(), cx);
     show_session(cx, window, &id);
     act(cx, window, |window, cx| {
         window

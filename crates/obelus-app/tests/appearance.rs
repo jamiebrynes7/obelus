@@ -1,26 +1,21 @@
 use std::fs;
-use std::time::Duration;
 
 use gpui_kit::component::{ActiveTheme, ThemeMode};
 use gpui_kit::{Action, AnyWindowHandle, AppContext, Keystroke, OwnedMenuItem, TestAppContext};
-use obelus_app::Config;
+use obelus_app::test_support::start_app;
 use obelus_protocol::Home;
 use obelusd::test_support::TestDaemon;
 
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-
-fn start_app(home: Home, configured: Option<&str>, cx: &mut TestAppContext) -> AnyWindowHandle {
-    if let Some(appearance) = configured {
+fn start_app_with_configured_appearance(
+    home: Home,
+    configured_appearance: Option<&str>,
+    cx: &mut TestAppContext,
+) -> AnyWindowHandle {
+    if let Some(appearance) = configured_appearance {
         let settings = format!(r#"{{"appearance": "{appearance}"}}"#);
         fs::write(home.config_file(), settings).unwrap();
     }
-    cx.executor().allow_parking();
-    let config = Config {
-        home,
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
+    start_app(home, cx)
 }
 
 fn theme_mode(cx: &mut TestAppContext) -> ThemeMode {
@@ -89,7 +84,7 @@ fn preferences(home: &Home) -> String {
 fn a_dark_appearance_opens_the_queue_window_in_the_dark_theme(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
 
-    start_app(daemon.home(), Some("dark"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("dark"), cx);
 
     assert_eq!(theme_mode(cx), ThemeMode::Dark);
 }
@@ -98,7 +93,7 @@ fn a_dark_appearance_opens_the_queue_window_in_the_dark_theme(cx: &mut TestAppCo
 fn without_a_preference_the_configured_appearance_is_the_checked_default(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
 
-    start_app(daemon.home(), Some("light"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("light"), cx);
 
     assert_eq!(theme_mode(cx), ThemeMode::Light);
     assert_eq!(checked_appearance(cx), ["Use Default (Light)"]);
@@ -107,7 +102,7 @@ fn without_a_preference_the_configured_appearance_is_the_checked_default(cx: &mu
 #[gpui_kit::test]
 fn choosing_an_appearance_switches_the_theme_and_saves_it_as_a_preference(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    start_app(daemon.home(), Some("light"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("light"), cx);
 
     choose_appearance("Dark", cx);
 
@@ -121,7 +116,7 @@ fn a_saved_preference_wins_over_the_configured_appearance_at_launch(cx: &mut Tes
     let daemon = TestDaemon::start();
     fs::write(daemon.home().preferences_file(), r#"{"appearance":"dark"}"#).unwrap();
 
-    start_app(daemon.home(), Some("light"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("light"), cx);
 
     assert_eq!(theme_mode(cx), ThemeMode::Dark);
     assert_eq!(checked_appearance(cx), ["Dark"]);
@@ -132,7 +127,7 @@ fn using_the_default_drops_the_preference_and_returns_to_the_configured_appearan
     cx: &mut TestAppContext,
 ) {
     let daemon = TestDaemon::start();
-    start_app(daemon.home(), Some("light"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("light"), cx);
     choose_appearance("Dark", cx);
 
     choose_appearance("Use Default (Light)", cx);
@@ -145,7 +140,7 @@ fn using_the_default_drops_the_preference_and_returns_to_the_configured_appearan
 #[gpui_kit::test]
 fn choosing_light_over_a_dark_default_switches_to_the_light_theme(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    start_app(daemon.home(), Some("dark"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("dark"), cx);
 
     choose_appearance("Light", cx);
 
@@ -159,7 +154,7 @@ fn choosing_an_appearance_leaves_the_config_file_untouched(cx: &mut TestAppConte
     let daemon = TestDaemon::start();
     let config = r#"{"appearance": "light"}"#;
     fs::write(daemon.home().config_file(), config).unwrap();
-    start_app(daemon.home(), None, cx);
+    start_app_with_configured_appearance(daemon.home(), None, cx);
 
     choose_appearance("Dark", cx);
     choose_appearance("Use Default (Light)", cx);
@@ -175,7 +170,7 @@ fn a_malformed_preferences_file_still_opens_in_the_configured_appearance(cx: &mu
     let daemon = TestDaemon::start();
     fs::write(daemon.home().preferences_file(), "not json").unwrap();
 
-    start_app(daemon.home(), Some("dark"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("dark"), cx);
 
     assert_eq!(theme_mode(cx), ThemeMode::Dark);
     assert_eq!(checked_appearance(cx), ["Use Default (Dark)"]);
@@ -184,7 +179,7 @@ fn a_malformed_preferences_file_still_opens_in_the_configured_appearance(cx: &mu
 #[gpui_kit::test]
 fn quit_obelus_is_in_the_app_menu_and_bound_to_command_q(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    let window = start_app(daemon.home(), Some("light"), cx);
+    let window = start_app_with_configured_appearance(daemon.home(), Some("light"), cx);
 
     let (_, quit, _) = actions_of(menu_items("Obelus", cx))
         .into_iter()
@@ -207,7 +202,7 @@ fn quit_obelus_is_in_the_app_menu_and_bound_to_command_q(cx: &mut TestAppContext
 fn without_any_settings_the_default_follows_the_system(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
 
-    start_app(daemon.home(), None, cx);
+    start_app_with_configured_appearance(daemon.home(), None, cx);
 
     assert_eq!(checked_appearance(cx), ["Use Default (System)"]);
 }
@@ -215,7 +210,7 @@ fn without_any_settings_the_default_follows_the_system(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn choosing_system_over_a_dark_default_saves_it_as_a_preference(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    start_app(daemon.home(), Some("dark"), cx);
+    start_app_with_configured_appearance(daemon.home(), Some("dark"), cx);
 
     choose_appearance("System", cx);
 

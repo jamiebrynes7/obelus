@@ -1,10 +1,6 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, Window};
-use obelus_app::Config;
-use obelus_app::test_support::{listed_titles, session_row_id};
+use obelus_app::test_support::{listed_titles, session_row_id, start_app, wait_until};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_session;
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
@@ -12,9 +8,6 @@ use obelusd::test_support::TestDaemon;
 
 const DESCRIPTION: &str = "# Why\n\nStart with *`a.txt`*.\n";
 const DESCRIPTION_READ_ALOUD: &str = "Why Start with a.txt.";
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn client(daemon: &TestDaemon) -> Client {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
@@ -27,42 +20,6 @@ fn file(daemon: &TestDaemon, title: &str, description: Option<&str>) -> SessionI
             ..review_session(title, "/repos/alpha")
         })
         .unwrap()
-}
-
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(
@@ -100,7 +57,7 @@ fn shown_description(window: &Window) -> Option<String> {
 fn a_review_shows_its_description_above_the_diff_and_it_collapses(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file(&daemon, "Described", Some(DESCRIPTION));
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, "Described", &id);
 
     wait_until(cx, window, "the description is shown", |window, _| {
@@ -130,7 +87,7 @@ fn a_collapsed_description_opens_expanded_when_its_review_is_opened_again(cx: &m
     let daemon = TestDaemon::start();
     let first = file(&daemon, "First", Some(DESCRIPTION));
     let second = file(&daemon, "Second", Some(DESCRIPTION));
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, "First", &first);
     act(cx, window, |window, cx| {
         window.click("toggle-review-description", cx);
@@ -151,7 +108,7 @@ fn a_collapsed_description_opens_expanded_when_its_review_is_opened_again(cx: &m
 fn a_review_without_a_description_shows_no_description_panel(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file(&daemon, "Undescribed", None);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, "Undescribed", &id);
 
     act(cx, window, |window, _| {
@@ -173,7 +130,7 @@ fn a_decided_review_still_shows_its_description(cx: &mut TestAppContext) {
             },
         )
         .unwrap();
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the Done row is offered", |window, _| {
         window.try_find("show-done").is_some()
     });
@@ -189,7 +146,7 @@ fn a_decided_review_still_shows_its_description(cx: &mut TestAppContext) {
 fn clicking_the_description_header_collapses_and_expands_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file(&daemon, "Described", Some(DESCRIPTION));
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, "Described", &id);
     wait_until(cx, window, "the description is shown", |window, _| {
         shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)
@@ -216,7 +173,7 @@ fn clicking_the_description_header_collapses_and_expands_it(cx: &mut TestAppCont
 fn clicking_the_description_text_leaves_it_shown(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file(&daemon, "Described", Some(DESCRIPTION));
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, "Described", &id);
     wait_until(cx, window, "the description is shown", |window, _| {
         shown_description(window).as_deref() == Some(DESCRIPTION_READ_ALOUD)

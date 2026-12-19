@@ -1,12 +1,10 @@
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, MouseButton, Pixels, Role, TestAppContext, Window, point, px,
+    AnyWindowHandle, AppContext, MouseButton, Pixels, Role, TestAppContext, Window, point, px,
 };
-use obelus_app::Config;
-use obelus_app::test_support::{listed_titles, session_row_id};
+use obelus_app::test_support::{listed_titles, session_row_id, start_app, wait_until};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_session, review_filing};
 use obelus_protocol::{NewSession, SessionId};
@@ -27,9 +25,6 @@ const EVERY_ACROSS_FOLDERS_ROW: [&str; 9] = [
     "README.md, modified",
 ];
 const PAST_TOOLTIP_SHOW_DELAY: Duration = Duration::from_secs(1);
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn file_session(daemon: &TestDaemon, session: NewSession) -> SessionId {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
@@ -48,42 +43,6 @@ fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
             attachments: Vec::new(),
         },
     )
-}
-
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title: &str) {
@@ -169,7 +128,7 @@ fn added_file(path: &str, lines: usize) -> String {
 fn opening_a_diff_lists_its_files_in_a_tree_of_their_folders(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Two files", TWO_FILES);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Two files");
 
     wait_until(cx, window, "the file tree lists the files", |window, _| {
@@ -181,7 +140,7 @@ fn opening_a_diff_lists_its_files_in_a_tree_of_their_folders(cx: &mut TestAppCon
 fn a_markdown_doc_has_no_file_tree(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_session(&daemon, annotate_session("Plan", "/repos/alpha"));
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Plan");
 
     wait_until(cx, window, "the doc is shown", |window, _| {
@@ -198,7 +157,7 @@ fn selecting_a_file_in_the_tree_scrolls_the_diff_to_it(cx: &mut TestAppContext) 
     let daemon = TestDaemon::start();
     let patch = added_file("long.txt", 300) + &added_file("short.txt", 1);
     let id = file_patch(&daemon, "Long diff", &patch);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Long diff");
     wait_until(cx, window, "the first file is shown", |window, _| {
         window.try_find_by_label("Collapse long.txt").is_some()
@@ -222,7 +181,7 @@ fn moving_the_tree_selection_with_the_keyboard_scrolls_the_diff_to_the_file(
     let daemon = TestDaemon::start();
     let patch = added_file("long.txt", 300) + &added_file("short.txt", 1);
     let id = file_patch(&daemon, "Long diff", &patch);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Long diff");
     wait_until(
         cx,
@@ -258,7 +217,7 @@ fn the_file_tree_hides_to_a_strip_and_comes_back_for_every_diff(cx: &mut TestApp
     let daemon = TestDaemon::start();
     let first = file_patch(&daemon, "First", TWO_FILES);
     let second = file_patch(&daemon, "Second", TWO_FILES);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &first, "First");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         !tree_rows(window).is_empty()
@@ -303,7 +262,7 @@ fn the_file_tree_hides_to_a_strip_and_comes_back_for_every_diff(cx: &mut TestApp
 fn dragging_the_file_tree_edge_resizes_it_within_its_bounds(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Two files", TWO_FILES);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Two files");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         !tree_rows(window).is_empty()
@@ -332,7 +291,7 @@ fn dragging_the_file_tree_edge_resizes_it_within_its_bounds(cx: &mut TestAppCont
 fn hovering_a_file_row_shows_its_full_path(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Two files", TWO_FILES);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Two files");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         !tree_rows(window).is_empty()
@@ -353,7 +312,7 @@ fn hovering_a_file_row_shows_its_full_path(cx: &mut TestAppContext) {
 fn hovering_a_folder_row_shows_its_path_with_a_trailing_slash(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Two files", TWO_FILES);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Two files");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         !tree_rows(window).is_empty()
@@ -371,7 +330,7 @@ fn hovering_a_folder_row_shows_its_path_with_a_trailing_slash(cx: &mut TestAppCo
 fn each_file_row_is_marked_and_labelled_with_how_the_patch_changed_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Every change", EVERY_FILE_CHANGE);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Every change");
 
     wait_until(cx, window, "every file is marked", |window, _| {
@@ -395,7 +354,7 @@ fn each_file_row_is_marked_and_labelled_with_how_the_patch_changed_it(cx: &mut T
 fn hovering_a_renamed_file_row_shows_its_old_and_new_paths(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Every change", EVERY_FILE_CHANGE);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Every change");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         !tree_rows(window).is_empty()
@@ -438,7 +397,7 @@ fn clear_file_filter(cx: &mut TestAppContext, window: AnyWindowHandle) {
 
 fn open_across_folders(cx: &mut TestAppContext, daemon: &TestDaemon) -> AnyWindowHandle {
     let id = file_patch(daemon, "Across folders", ACROSS_FOLDERS);
-    let window = start_app(daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Across folders");
     wait_until(cx, window, "the whole file tree is shown", |window, _| {
         tree_rows(window) == EVERY_ACROSS_FOLDERS_ROW
@@ -647,7 +606,7 @@ fn selecting_a_filtered_file_scrolls_the_diff_to_it(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let patch = added_file("long.txt", 300) + &added_file("short.txt", 1);
     let id = file_patch(&daemon, "Long diff", &patch);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Long diff");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         tree_rows(window) == ["long.txt, added", "short.txt, added"]
@@ -672,7 +631,7 @@ fn the_filter_starts_empty_for_every_diff(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let first = file_patch(&daemon, "First", TWO_FILES);
     let second = file_patch(&daemon, "Second", TWO_FILES);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &first, "First");
     wait_until(cx, window, "the file tree is shown", |window, _| {
         !tree_rows(window).is_empty()

@@ -11,13 +11,12 @@ use obelus_protocol::{
 use serde_json::{Value, json};
 
 use crate::support::{
-    ScriptedDaemon, TestDaemon, TestDaemonExt, daemon_never_replying,
-    daemon_silent_after_the_handshake, obelus, obelus_without_a_home, stderr,
+    RELEASE_DEADLINE, ScriptedDaemon, TestDaemon, TestDaemonExt, daemon_never_replying,
+    daemon_silent_after_the_handshake, obelus, obelus_without_a_home, output_within, stderr,
 };
 
 const LONGER_THAN_A_POLL: Duration = Duration::from_millis(1500);
 const SOONER_THAN_A_POLL: Duration = Duration::from_millis(900);
-const RELEASE_DEADLINE: Duration = Duration::from_secs(10);
 const SOONER_THAN_THE_POLL_REPLY_CEILING: Duration = Duration::from_secs(4);
 const SHORTER_THAN_THE_RESTART_GRACE: Duration = Duration::from_secs(2);
 const LONGER_THAN_THE_RESTART_GRACE: Duration = Duration::from_secs(9);
@@ -83,18 +82,6 @@ fn released_by_a_decision_on(daemon: &TestDaemon, id: &SessionId, args: &[&str])
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(stdout_json(&output), decision_json(id));
-}
-
-fn output_within(mut waiting: Child, deadline: Duration) -> Output {
-    let give_up_at = Instant::now() + deadline;
-    while waiting.try_wait().unwrap().is_none() {
-        if Instant::now() >= give_up_at {
-            waiting.kill().unwrap();
-            panic!("wait did not exit within {deadline:?}");
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    waiting.wait_with_output().unwrap()
 }
 
 fn spawn_wait(daemon: &TestDaemon, id: &SessionId, args: &[&str]) -> Child {

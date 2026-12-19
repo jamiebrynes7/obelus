@@ -1,14 +1,12 @@
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, Window};
-use obelus_app::Config;
 use obelus_app::test_support::{
-    choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles, session_row_id,
-    stage_verdict,
+    UI_POLL, choose_verdict, decide_with_staged_verdict, is_verdict_staged, listed_titles,
+    session_row_id, stage_verdict, start_app, start_app_for_user, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{
@@ -20,9 +18,7 @@ use obelus_protocol::{
 };
 use obelusd::test_support::{ScriptedConnection, ScriptedDaemon, TestDaemon};
 
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
+const DAEMON_DEADLINE: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(200);
 
 struct DecideHoldingDaemon {
@@ -54,7 +50,7 @@ impl DecideHoldingDaemon {
     }
 
     fn announce(&self, event: &Event) -> ScriptedConnection {
-        let mut subscriber = self.subscribers.recv_timeout(UI_DEADLINE).unwrap();
+        let mut subscriber = self.subscribers.recv_timeout(DAEMON_DEADLINE).unwrap();
         subscriber.send(event);
         subscriber
     }
@@ -65,7 +61,7 @@ impl DecideHoldingDaemon {
 
     fn held_decide(&self) -> HeldDecide {
         HeldDecide {
-            connection: self.decides.recv_timeout(UI_DEADLINE).unwrap(),
+            connection: self.decides.recv_timeout(DAEMON_DEADLINE).unwrap(),
         }
     }
 }
@@ -119,50 +115,6 @@ fn file(daemon: &TestDaemon, title: &str) -> SessionId {
         .unwrap()
         .create(annotate_session(title, "/repos/alpha"))
         .unwrap()
-}
-
-fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
-    start_app_for_user(home, None, cx)
-}
-
-fn start_app_for_user(
-    home: Home,
-    user_home: Option<PathBuf>,
-    cx: &mut TestAppContext,
-) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home,
-        user_home,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(

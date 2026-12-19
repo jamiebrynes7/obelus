@@ -1,22 +1,19 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Context as _;
 use gpui_kit::component::ThemeMode;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, App, HeadlessAppContext, PlatformTextSystem, Window};
-use obelus_app::{AppAssets, Config};
+use obelus_app::AppAssets;
+use obelus_app::test_support::{poll_until, test_config};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{
     AttachmentData, AttachmentDeclaration, AttachmentKind, Filing, NewSession, Ruling, SessionId,
 };
 use obelusd::test_support::TestDaemon;
 
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 pub const USER_HOME: &str = "/Users/reviewer";
 
 pub struct Harness {
@@ -40,11 +37,7 @@ impl Harness {
             gpui_platform::current_headless_renderer,
         );
         cx.allow_parking();
-        let config = Config {
-            home: daemon.home(),
-            user_home: Some(USER_HOME.into()),
-            reconnect_interval: RECONNECT_INTERVAL,
-        };
+        let config = test_config(daemon.home(), Some(USER_HOME.into()));
         let opening = cx
             .update(|cx| obelus_app::start(&config, cx))
             .context("failed to start the app")?;
@@ -130,22 +123,13 @@ impl Harness {
         what: &str,
         mut condition: impl FnMut(&mut Window, &mut App) -> bool,
     ) -> anyhow::Result<()> {
-        let give_up_at = Instant::now() + UI_DEADLINE;
-        loop {
+        poll_until(what, || {
             self.cx.run_until_parked();
-            let met = self.update_window(|window, cx| {
+            self.update_window(|window, cx| {
                 window.render_frame(cx);
                 condition(window, cx)
-            })?;
-            if met {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                Instant::now() < give_up_at,
-                "timed out waiting until {what}"
-            );
-            thread::sleep(UI_POLL);
-        }
+            })
+        })
     }
 
     pub fn capture_last_frame(mut self, png: &Path) -> anyhow::Result<()> {

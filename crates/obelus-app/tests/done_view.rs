@@ -1,17 +1,13 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use obelus_app::Config;
 use obelus_app::test_support::{
     AnnotationId, choose_verdict, listed_titles, open_session_title, open_url_of, session_row_id,
-    sidebar_statuses,
+    sidebar_statuses, start_app, wait_until,
 };
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, annotate_session, file_lines, review_filing};
 use obelus_protocol::{
-    Anchor, Annotation, DiffLines, FileSpan, Home, NewSession, Ruling, SessionId, Verdict,
+    Anchor, Annotation, DiffLines, FileSpan, NewSession, Ruling, SessionId, Verdict,
 };
 use obelusd::test_support::TestDaemon;
 
@@ -19,9 +15,6 @@ const SOCKET_PATCH: &str = include_str!("fixtures/socket.patch");
 const LONG_FILE_PATCH: &str = include_str!("fixtures/long-file.patch");
 const WIDE_CONTEXT_PATCH: &str = include_str!("fixtures/wide-context.patch");
 const PLAN: &str = "# Plan\n\nShip the queue first.\n\n- then the diff\n";
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn client(daemon: &TestDaemon) -> Client {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
@@ -33,42 +26,6 @@ fn file(daemon: &TestDaemon, session: NewSession) -> SessionId {
 
 fn decide(daemon: &TestDaemon, id: &SessionId, ruling: Ruling) {
     client(daemon).decide(id.clone(), ruling).unwrap();
-}
-
-fn start_app(home: Home, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home,
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(

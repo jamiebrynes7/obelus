@@ -1,13 +1,9 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, ElementId, MouseButton, Pixels, Point, ScrollDelta,
+    AnyWindowHandle, AppContext, Bounds, ElementId, MouseButton, Pixels, Point, ScrollDelta,
     TestAppContext, Window, point, px,
 };
-use obelus_app::Config;
-use obelus_app::test_support::{listed_titles, session_row_id};
+use obelus_app::test_support::{listed_titles, session_row_id, start_app, wait_until};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId};
@@ -16,9 +12,6 @@ use obelusd::test_support::TestDaemon;
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
 const MALFORMED: &str = include_str!("fixtures/malformed.patch");
 const WIDE_CONTEXT: &str = include_str!("fixtures/wide-context.patch");
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
@@ -32,45 +25,9 @@ fn file_patch(daemon: &TestDaemon, title: &str, patch: &str) -> SessionId {
         .unwrap()
 }
 
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
-}
-
 fn open(cx: &mut TestAppContext, daemon: &TestDaemon, title: &str, patch: &str) -> AnyWindowHandle {
     let id = file_patch(daemon, title, patch);
-    let window = start_app(daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window).iter().any(|listed| listed == title)
     });

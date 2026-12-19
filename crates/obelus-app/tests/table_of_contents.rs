@@ -1,18 +1,13 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
-use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, listed_titles, session_row_id};
+use obelus_app::test_support::{
+    AnnotationId, listed_titles, session_row_id, start_app, wait_until,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, review_filing};
 use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
 
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 const SECTIONED: &str = "# Plan\n\nIntro.\n\n## Scope\n\nWhat ships.\n\n### Later\n\nWhat waits.\n";
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
 
@@ -33,42 +28,6 @@ fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
             attachments: Vec::new(),
         },
     )
-}
-
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(
@@ -92,7 +51,7 @@ fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title:
 
 fn open_doc(cx: &mut TestAppContext, daemon: &TestDaemon, snapshot: &str) -> AnyWindowHandle {
     let id = file_doc(daemon, "Release plan", snapshot);
-    let window = start_app(daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Release plan");
     wait_until(cx, window, "the doc is rendered", |window, _| {
         window.try_find(("block", 0usize)).is_some()
