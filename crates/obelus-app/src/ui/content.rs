@@ -20,7 +20,7 @@ use crate::ui::review_description::review_description;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_content::{ShownContent, ShownPatch};
 use crate::ui::sidebar::SidebarView;
-use crate::ui::{diff, markdown, notice};
+use crate::ui::{diff, markdown, notice, status};
 
 pub enum OpenDecision<'a> {
     Drafting(&'a DecisionDraft),
@@ -55,6 +55,24 @@ pub struct ContentSessions<'a> {
     pub listed: SidebarView,
 }
 
+fn nothing_open(
+    connection: &Connection,
+    listed: SidebarView,
+    queue: &SessionQueue,
+    cx: &App,
+) -> AnyElement {
+    match connection {
+        Connection::Connecting => status::main_pane_connecting(),
+        Connection::Disconnected { reason } => status::main_pane_disconnected(reason, cx),
+        Connection::Connected if listed == SidebarView::Pending && !queue.has_pending() => {
+            nothing_to_review(cx)
+        }
+        Connection::Connected => {
+            notice::centred_notice("no-open-session", "Select a session to read it", cx)
+        }
+    }
+}
+
 pub fn content_pane(
     sessions: ContentSessions<'_>,
     connection: &Connection,
@@ -77,24 +95,9 @@ pub fn content_pane(
         listed,
     } = sessions;
     match open {
-        OpenSession::Nothing
-            if listed == SidebarView::Pending
-                && *connection == Connection::Connected
-                && !queue.has_pending() =>
-        {
-            column
-                .children(find_bar)
-                .child(pane.child(nothing_to_review(cx)))
-        }
-        OpenSession::Nothing => {
-            column
-                .children(find_bar)
-                .child(pane.child(notice::centred_notice(
-                    "no-open-session",
-                    "Select a session to read it",
-                    cx,
-                )))
-        }
+        OpenSession::Nothing => column
+            .children(find_bar)
+            .child(pane.child(nothing_open(connection, listed, queue, cx))),
         OpenSession::Loading { .. } => {
             column
                 .children(find_bar)

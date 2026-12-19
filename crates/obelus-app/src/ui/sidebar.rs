@@ -100,12 +100,18 @@ pub fn sidebar(
             }),
         );
     let framed = match (connection, view) {
+        (Connection::Connecting | Connection::Disconnected { .. }, _)
+            if sessions.open_id.is_none() =>
+        {
+            frame
+        }
         (Connection::Connecting, _) => {
-            frame.child(scrolling("status-scroll", status::connecting(cx)))
+            frame.child(scrolling("status-scroll", status::sidebar_connecting(cx)))
         }
-        (Connection::Disconnected { reason }, _) => {
-            frame.child(scrolling("status-scroll", status::disconnected(reason, cx)))
-        }
+        (Connection::Disconnected { reason }, _) => frame.child(scrolling(
+            "status-scroll",
+            status::sidebar_disconnected(reason, cx),
+        )),
         (Connection::Connected, SidebarView::Pending) => frame
             .child(pending_header(sessions.queue, cx))
             .child(scrolling(

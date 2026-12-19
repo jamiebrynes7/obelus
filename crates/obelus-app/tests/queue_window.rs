@@ -1,9 +1,12 @@
 use std::cell::Cell;
+use std::os::unix::net::UnixListener;
 use std::rc::Rc;
 use std::thread;
 
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, AppContext, Pixels, TestAppContext, Window, point, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext, ElementId, Pixels, TestAppContext, Window, point, px, size,
+};
 use obelus_app::test_support::{
     RECONNECT_INTERVAL, listed_pending_groups, listed_row, listed_titles, open_session_title,
     open_url_of, sidebar_statuses, start_app, start_app_for_user, wait_until,
@@ -298,6 +301,96 @@ fn shows_a_disconnected_state_while_the_daemon_is_down_and_recovers(cx: &mut Tes
         !shown(window, "disconnected")
             && listed_pending_groups(window) == [group("/repos/alpha", &["After restart"])]
     });
+}
+
+fn shown_inside(window: &Window, id: &'static str, container: &'static str) -> bool {
+    let container = ElementId::from(container);
+    window
+        .try_find(id)
+        .is_some_and(|element| element.visible() && element.path().contains(&container))
+}
+
+fn says_why_obelusd_is_unreachable(window: &Window) -> bool {
+    window
+        .try_find("disconnected")
+        .and_then(|status| status.label().map(str::to_owned))
+        .and_then(|label| {
+            label
+                .strip_prefix("obelusd is not reachable. Retrying… ")
+                .map(|reason| !reason.is_empty())
+        })
+        .unwrap_or(false)
+}
+
+fn asks_for_no_session(window: &Window) -> bool {
+    !shown(window, "no-open-session") && !shown(window, "nothing-to-review")
+}
+
+#[gpui_kit::test]
+fn the_main_pane_says_it_is_connecting_while_no_session_is_open(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let home = Home::new(root.path());
+    let _silent_obelusd = UnixListener::bind(home.socket()).unwrap();
+
+    let window = start_app(home, cx);
+
+    wait_until(
+        cx,
+        window,
+        "only the main pane says it is connecting",
+        |window, _| {
+            shown_inside(window, "connecting", "content")
+                && !shown_inside(window, "connecting", "sidebar")
+                && asks_for_no_session(window)
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn the_main_pane_says_obelusd_is_unreachable_while_no_session_is_open(cx: &mut TestAppContext) {
+    let mut daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home(), cx);
+    wait_until(
+        cx,
+        window,
+        "the session waits to be selected",
+        |window, _| shown(window, "no-open-session"),
+    );
+
+    daemon.stop();
+
+    wait_until(
+        cx,
+        window,
+        "only the main pane says obelusd is unreachable",
+        |window, _| {
+            shown_inside(window, "disconnected", "content")
+                && !shown_inside(window, "disconnected", "sidebar")
+                && says_why_obelusd_is_unreachable(window)
+                && asks_for_no_session(window)
+        },
+    );
+}
+
+#[gpui_kit::test]
+fn the_sidebar_says_obelusd_is_unreachable_while_a_session_is_open(cx: &mut TestAppContext) {
+    let mut daemon = TestDaemon::start();
+    file(&daemon, "/repos/alpha", "Plan");
+    let window = start_app(daemon.home(), cx);
+    open_session(cx, window, "Plan");
+
+    daemon.stop();
+
+    wait_until(
+        cx,
+        window,
+        "only the sidebar says obelusd is unreachable",
+        |window, _| {
+            shown_inside(window, "disconnected", "sidebar")
+                && !shown_inside(window, "disconnected", "content")
+        },
+    );
 }
 
 #[gpui_kit::test]

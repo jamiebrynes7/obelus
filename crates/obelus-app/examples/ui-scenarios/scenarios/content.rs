@@ -43,6 +43,10 @@ pub const SCENARIOS: &[Scenario] = &[
         run: open_annotate_session,
     },
     Scenario {
+        name: "nothing-open-as-obelusd-stops",
+        run: nothing_open_as_obelusd_stops,
+    },
+    Scenario {
         name: "session-opened-as-obelusd-stops",
         run: session_opened_as_obelusd_stops,
     },
@@ -99,6 +103,20 @@ fn open_footnoted_session(harness: &mut Harness) -> anyhow::Result<()> {
     })?;
     harness.wait_until("the footnote is shown", |window, _| {
         !window.find_all_by_role(Role::DocFootnote).is_empty()
+    })
+}
+
+fn nothing_open_as_obelusd_stops(harness: &mut Harness) -> anyhow::Result<()> {
+    harness.file(review_session(
+        "Tighten socket error handling",
+        "/repos/beta",
+    ))?;
+    harness.wait_until("the filed session is listed", |window, _| {
+        listed_titles(window).len() == 1
+    })?;
+    harness.stop_daemon();
+    harness.wait_until("the main pane says obelusd is unreachable", |window, _| {
+        window.try_find("disconnected").is_some()
     })
 }
 
