@@ -142,7 +142,7 @@ fn gutter_markers_activate_without_selecting_lines(cx: &mut TestAppContext) {
     cx.simulate_click(marker.center(), Default::default());
     draw(cx);
     assert_eq!(*clicked.borrow(), [position(DiffSide::Modified, 2)]);
-    assert!(cx.update(|_, cx| state.read(cx).selected_lines().is_none()));
+    assert!(cx.update(|_, cx| state.read(cx).line_selection().is_none()));
 }
 
 #[gpui_kit::test]
@@ -185,11 +185,11 @@ fn a_span_highlight_on_an_unchanged_lines_old_side_paints_in_unified_view(cx: &m
 }
 
 #[gpui_kit::test]
-fn an_unchanged_lines_old_side_selection_marks_its_unified_row_selected(cx: &mut TestAppContext) {
+fn an_unchanged_lines_old_side_line_selection_marks_its_unified_row(cx: &mut TestAppContext) {
     let (state, _, cx) = show_markers(Vec::new(), cx);
     cx.simulate_accessibility_activation();
     state.update(cx, |state, cx| {
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(super::DiffLineRange::new(
                 "file.txt",
                 DiffSide::Original,

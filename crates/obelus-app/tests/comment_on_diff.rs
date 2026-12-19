@@ -266,20 +266,23 @@ fn select_first_three_lines_from_the_keyboard(cx: &mut TestAppContext, window: A
     wait_until(cx, window, "the selection offers a comment", |window, _| {
         window
             .within((Gutter::New.row(), 2usize))
-            .try_find("comment-on-selection")
+            .try_find("comment-on-line-selection")
             .is_some()
     });
 }
 
-fn tab_to_comment_on_selection(cx: &mut TestAppContext, window: AnyWindowHandle) {
+fn tab_to_comment_on_line_selection(cx: &mut TestAppContext, window: AnyWindowHandle) {
     act(cx, window, |window, cx| {
         for _ in 0..MAX_TABS_TO_COMMENT_ON_SELECTION {
-            if window.find("comment-on-selection").focused() == Some(true) {
+            if window.find("comment-on-line-selection").focused() == Some(true) {
                 return;
             }
             window.press("tab", cx);
         }
-        assert_eq!(window.find("comment-on-selection").focused(), Some(true));
+        assert_eq!(
+            window.find("comment-on-line-selection").focused(),
+            Some(true)
+        );
     });
 }
 
@@ -734,7 +737,7 @@ fn clicking_a_line_number_anchors_a_comment_to_that_line(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn a_blank_comment_box_moves_to_the_next_selection(cx: &mut TestAppContext) {
+fn a_blank_comment_box_moves_to_the_next_line_selection(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
     select(cx, window, line(Gutter::New, 4), line(Gutter::New, 4), 0);
@@ -819,7 +822,7 @@ fn lines_selected_from_the_keyboard_offer_a_comment_on_all_of_them(cx: &mut Test
 
     act(cx, window, |window, _| {
         assert_eq!(
-            window.find("comment-on-selection").label(),
+            window.find("comment-on-line-selection").label(),
             Some("Comment on new lines 1 to 3")
         );
     });
@@ -830,7 +833,7 @@ fn tab_then_enter_comments_on_lines_selected_from_the_keyboard(cx: &mut TestAppC
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
     select_first_three_lines_from_the_keyboard(cx, window);
-    tab_to_comment_on_selection(cx, window);
+    tab_to_comment_on_line_selection(cx, window);
 
     act(cx, window, |window, cx| window.press("enter", cx));
 
@@ -850,7 +853,7 @@ fn space_comments_on_lines_selected_from_the_keyboard(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
     select_first_three_lines_from_the_keyboard(cx, window);
-    tab_to_comment_on_selection(cx, window);
+    tab_to_comment_on_line_selection(cx, window);
 
     act(cx, window, |window, cx| window.press("space", cx));
 
@@ -860,7 +863,9 @@ fn space_comments_on_lines_selected_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn clicking_the_selection_button_comments_on_the_whole_selection(cx: &mut TestAppContext) {
+fn clicking_the_line_selection_button_comments_on_the_whole_line_selection(
+    cx: &mut TestAppContext,
+) {
     let daemon = TestDaemon::start();
     let (window, id) = start_reviewing(&daemon, cx);
     select_first_three_lines_from_the_keyboard(cx, window);
@@ -868,7 +873,7 @@ fn clicking_the_selection_button_comments_on_the_whole_selection(cx: &mut TestAp
     act(cx, window, |window, cx| {
         window
             .within((Gutter::New.row(), 2usize))
-            .click("comment-on-selection", cx);
+            .click("comment-on-line-selection", cx);
     });
 
     wait_until(cx, window, "the comment box is shown", |window, _| {
@@ -880,16 +885,19 @@ fn clicking_the_selection_button_comments_on_the_whole_selection(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn hovering_another_line_keeps_the_focused_selection_button(cx: &mut TestAppContext) {
+fn hovering_another_line_keeps_the_focused_line_selection_button(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let (window, _) = start_reviewing(&daemon, cx);
     select_first_three_lines_from_the_keyboard(cx, window);
-    tab_to_comment_on_selection(cx, window);
+    tab_to_comment_on_line_selection(cx, window);
 
     hover(cx, window, line(Gutter::New, 7));
 
     act(cx, window, |window, _| {
-        assert_eq!(window.find("comment-on-selection").focused(), Some(true));
+        assert_eq!(
+            window.find("comment-on-line-selection").focused(),
+            Some(true)
+        );
     });
 }
 

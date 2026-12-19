@@ -169,20 +169,21 @@ fn diff_lines_selected_from_the_keyboard(harness: &mut Harness) -> anyhow::Resul
     harness.wait_until("the selection offers a comment", |window, _| {
         window
             .within(("new", 2usize))
-            .try_find("comment-on-selection")
+            .try_find("comment-on-line-selection")
             .is_some()
     })?;
     harness.update_window(|window, cx| {
         for _ in 0..MAX_TABS_TO_COMMENT_ON_SELECTION {
-            if window.find("comment-on-selection").focused() == Some(true) {
+            if window.find("comment-on-line-selection").focused() == Some(true) {
                 break;
             }
             window.press("tab", cx);
         }
     })?;
-    harness.wait_until("the comment-on-selection button has focus", |window, _| {
-        window.find("comment-on-selection").focused() == Some(true)
-    })
+    harness.wait_until(
+        "the comment-on-line-selection button has focus",
+        |window, _| window.find("comment-on-line-selection").focused() == Some(true),
+    )
 }
 
 fn diff_lines_commented_across_sides(harness: &mut Harness) -> anyhow::Result<()> {

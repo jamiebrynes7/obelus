@@ -30,10 +30,10 @@ use crate::ui::lightbox::{
     CloseLightbox, Lightbox, LightboxMode, LightboxTool, NextImage, Press, PreviousImage, Release,
     recorded_in,
 };
+use crate::ui::line_selection_gestures::{LineSelectionFinished, LineSelectionGestureFollowers};
 use crate::ui::matches::Findable;
 use crate::ui::navigator::{NavigatorColumn, NavigatorWidth};
 use crate::ui::reviewed_files::ReviewedFiles;
-use crate::ui::selection_gestures::{LinesSelected, SelectionGestureFollowers};
 use crate::ui::session_header::{header_without_summary, session_header};
 use crate::ui::shown_content::{ParsedContent, ShownContent};
 use crate::ui::shown_doc::ShownDoc;
@@ -1157,14 +1157,16 @@ impl Render for QueueWindow {
         if let Some(review) = self.shown_diff_mut() {
             review.prepare_file_filter(window, cx);
             review.prepare_panes(cx);
-            review.follow_selection_gestures_once(|selection_gestures| SelectionGestureFollowers {
-                _annotate: cx.subscribe_in(
-                    selection_gestures,
-                    window,
-                    |this, _, LinesSelected(anchor), window, cx| {
-                        this.annotate(DraftAnchor::Diff(anchor.clone()), window, cx);
-                    },
-                ),
+            review.follow_line_selection_gestures_once(|line_selection_gestures| {
+                LineSelectionGestureFollowers {
+                    _annotate: cx.subscribe_in(
+                        line_selection_gestures,
+                        window,
+                        |this, _, LineSelectionFinished(anchor), window, cx| {
+                            this.annotate(DraftAnchor::Diff(anchor.clone()), window, cx);
+                        },
+                    ),
+                }
             });
         }
         let decidable = self.decidable_session(cx);

@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::{
     Diff, DiffAnnotation, DiffEvent, DiffFile, DiffGutterMarker, DiffLinePosition, DiffMode,
     DiffSide, DiffState, assembled_text::AssembledText, document::fixture,
-    selection::selected_source_range,
+    text_selection::text_selection_source_range,
 };
 
 const ORIGINAL: &str = "fn first() {\n    alpha(beta);\n}\nlast line\n";
@@ -185,10 +185,10 @@ impl<'a> Shown<'a> {
         self.release(to, 1);
     }
 
-    fn selected_source(&mut self) -> Option<String> {
+    fn text_selection_source(&mut self) -> Option<String> {
         self.cx.update(|_, cx| {
             let state = self.state.read(cx);
-            let (file, side, range) = selected_source_range(state.selection(), cx)?;
+            let (file, side, range) = text_selection_source_range(state.text_selection(), cx)?;
             Some(state.files()[file].source(side)[range].to_owned())
         })
     }
@@ -267,7 +267,7 @@ fn clicking_a_line_number_selects_that_line(cx: &mut TestAppContext) {
         let (text, side) = shown.state.read_with(shown.cx, |state, cx| {
             (
                 state.selected_text(cx),
-                state.selected_lines().map(|lines| lines.side()),
+                state.line_selection().map(|lines| lines.side()),
             )
         });
         vec![text, format!("{side:?}")]
@@ -283,7 +283,7 @@ fn dragging_over_code_selects_text(cx: &mut TestAppContext) {
             let from = shown.text_at(DiffSide::Modified, 2, 4);
             let to = shown.text_at(DiffSide::Modified, 4, 4);
             shown.drag(from, to);
-            shown.selected_source().into_iter().collect()
+            shown.text_selection_source().into_iter().collect()
         });
         assert_eq!(selected.len(), 1, "some text is selected in {mode:?}");
         assert!(
@@ -304,7 +304,7 @@ fn double_and_triple_clicks_select_a_word_and_a_line(cx: &mut TestAppContext) {
                 shown.press(word, click);
                 shown.release(word, click);
             }
-            shown.selected_source().into_iter().collect()
+            shown.text_selection_source().into_iter().collect()
         });
         assert_eq!(selected, [expected]);
     }
@@ -384,13 +384,13 @@ fn a_quick_drag_after_a_triple_click_still_ends_on_a_whole_line(cx: &mut TestApp
         .simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
     shown.release(to, 3);
     assert_eq!(
-        shown.selected_source().as_deref(),
+        shown.text_selection_source().as_deref(),
         Some("    gamma(delta_one);\n}\nlast line")
     );
 }
 
 #[gpui_kit::test]
-fn shift_clicking_a_line_number_extends_the_selection(cx: &mut TestAppContext) {
+fn shift_clicking_a_line_number_extends_the_line_selection(cx: &mut TestAppContext) {
     let mut shown = Shown::open(DiffMode::Split, cx);
     let first = shown.number_at(DiffSide::Original, 1);
     let last = shown.number_at(DiffSide::Original, 3);
@@ -487,7 +487,7 @@ fn a_press_on_a_very_long_line_lays_out_only_short_visible_runs(cx: &mut TestApp
     cx.update(|_, cx| {
         let geometry = state.read(cx).geometry().borrow();
         let lengths: Vec<_> = geometry
-            .selectable_runs()
+            .text_selection_runs()
             .iter()
             .map(|run| run.text().len())
             .collect();
@@ -498,7 +498,7 @@ fn a_press_on_a_very_long_line_lays_out_only_short_visible_runs(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn a_press_beside_the_diff_lays_nothing_out_for_selection(cx: &mut TestAppContext) {
+fn a_press_beside_the_diff_lays_nothing_out_for_text_selection(cx: &mut TestAppContext) {
     let file = fixture::modified("code.rs", ORIGINAL, MODIFIED);
     let (state, cx) = open_file(file, DiffMode::Unified, cx);
     cx.simulate_event(MouseDownEvent {
@@ -514,7 +514,7 @@ fn a_press_beside_the_diff_lays_nothing_out_for_selection(cx: &mut TestAppContex
                 .read(cx)
                 .geometry()
                 .borrow()
-                .selectable_runs()
+                .text_selection_runs()
                 .is_empty()
         )
     });

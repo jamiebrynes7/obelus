@@ -158,22 +158,22 @@ fn line_selection_reports_a_gesture_lifecycle(cx: &mut TestAppContext) {
     let cross =
         DiffLineRange::new("first.txt", DiffSide::Original, 1, 2).with_end_side(DiffSide::Modified);
     let events = events.borrow();
-    assert!(matches!(&events[0], DiffEvent::SelectionStarted(range)
+    assert!(matches!(&events[0], DiffEvent::LineSelectionStarted(range)
         if *range == DiffLineRange::new("first.txt", DiffSide::Original, 1, 1)));
     assert!(
-        matches!(&events[1], DiffEvent::SelectionChanged(Some(range))
+        matches!(&events[1], DiffEvent::LineSelectionChanged(Some(range))
         if *range == DiffLineRange::new("first.txt", DiffSide::Original, 1, 1))
     );
     assert!(
-        matches!(&events[2], DiffEvent::SelectionChanged(Some(range))
+        matches!(&events[2], DiffEvent::LineSelectionChanged(Some(range))
         if *range == DiffLineRange::new("first.txt", DiffSide::Original, 1, 2))
     );
-    assert!(matches!(&events[3], DiffEvent::SelectionChanged(Some(range)) if *range == cross));
-    assert!(matches!(&events[4], DiffEvent::SelectionEnded(range) if *range == cross));
+    assert!(matches!(&events[3], DiffEvent::LineSelectionChanged(Some(range)) if *range == cross));
+    assert!(matches!(&events[4], DiffEvent::LineSelectionEnded(range) if *range == cross));
     assert_eq!(events.len(), 5);
     cx.update(|cx| {
         let state = state.read(cx);
-        assert_eq!(state.selected_lines(), Some(cross.clone()));
+        assert_eq!(state.line_selection(), Some(cross.clone()));
         assert_eq!(state.selected_text(cx), "one\ntwo\nTWO\n");
     });
 }
@@ -182,7 +182,7 @@ fn line_selection_reports_a_gesture_lifecycle(cx: &mut TestAppContext) {
 fn programmatic_cross_side_ranges_clip_to_supplied_lines(cx: &mut TestAppContext) {
     let state = cx.new(|cx| DiffState::new(DiffFile::parse(PATCH).unwrap(), cx));
     state.update(cx, |state, cx| {
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(
                 DiffLineRange::new("first.txt", DiffSide::Original, 2, 99)
                     .with_end_side(DiffSide::Modified),
@@ -190,19 +190,19 @@ fn programmatic_cross_side_ranges_clip_to_supplied_lines(cx: &mut TestAppContext
             cx,
         );
         assert_eq!(
-            state.selected_lines(),
+            state.line_selection(),
             Some(
                 DiffLineRange::new("first.txt", DiffSide::Original, 2, 3)
                     .with_end_side(DiffSide::Modified)
             )
         );
         assert_eq!(state.selected_text(cx), "two\nTWO\nthree\n");
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("first.txt", DiffSide::Modified, 3, 1)),
             cx,
         );
         assert_eq!(
-            state.selected_lines(),
+            state.line_selection(),
             Some(DiffLineRange::new("first.txt", DiffSide::Modified, 1, 3))
         );
         state.list().scroll_to(ListOffset::default());
@@ -247,7 +247,7 @@ fn unchanged_files_show_every_line_without_folding(cx: &mut TestAppContext) {
                 .iter()
                 .any(|row| matches!(row, DisplayRow::Fold { .. }))
         );
-        state.set_selected_lines(
+        state.set_line_selection(
             Some(DiffLineRange::new("notes.txt", DiffSide::Modified, 2, 3)),
             cx,
         );
