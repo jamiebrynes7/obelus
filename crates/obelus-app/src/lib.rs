@@ -9,7 +9,7 @@ mod dock;
 mod json_file;
 mod queue;
 mod settings;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod theme;
 mod ui;

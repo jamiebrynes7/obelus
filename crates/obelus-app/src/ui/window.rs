@@ -1274,9 +1274,6 @@ impl Render for QueueWindow {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
-    use std::time::{Duration, Instant};
-
     use gpui_kit::component::ThemeMode;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
@@ -1295,6 +1292,7 @@ mod tests {
     use obelusd::test_support::TestDaemon;
 
     use super::*;
+    use crate::test_support::{RECONNECT_INTERVAL, poll_until, wait_until};
     use crate::ui::file_filter::FileFilter;
     use crate::ui::find_query::{FindQuery, MatchCase};
     use crate::ui::matches::MatchCount;
@@ -1305,9 +1303,6 @@ mod tests {
         CONTENT_TITLE_BAR_ID, SIDEBAR_TITLE_BAR_ID, TITLE_BAR_ROW_HEIGHT, TRAFFIC_LIGHTS_CLEARANCE,
     };
     use obelus_diff::test_support::diff_file_id;
-
-    const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-    const DEADLINE: Duration = Duration::from_secs(10);
 
     fn queue_window(daemon: &TestDaemon, cx: &mut TestAppContext) -> WindowHandle<QueueWindow> {
         queue_window_and_its_queue(daemon, cx).0
@@ -1375,38 +1370,41 @@ mod tests {
         );
     }
 
+    #[track_caller]
     fn wait_until_listed(cx: &mut TestAppContext, queue: &Entity<SessionQueue>, count: usize) {
-        let give_up_at = Instant::now() + DEADLINE;
-        while queue.read_with(cx, |queue, _| queue.pending_count()) < count {
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting for {count} pending sessions"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
+        let waited = poll_until(&format!("at least {count} sessions are pending"), || {
             cx.run_until_parked();
+            Ok(queue.read_with(cx, |queue, _| queue.pending_count()) >= count)
+        });
+        if let Err(error) = waited {
+            panic!("{error:#}");
         }
     }
 
+    #[track_caller]
+    fn wait_until_decided(cx: &mut TestAppContext, queue: &Entity<SessionQueue>, id: &SessionId) {
+        let waited = poll_until("the session's decision is listed", || {
+            cx.run_until_parked();
+            Ok(queue.read_with(cx, |queue, _| queue.decision(id).is_some()))
+        });
+        if let Err(error) = waited {
+            panic!("{error:#}");
+        }
+    }
+
+    #[track_caller]
     fn wait_for(
         cx: &mut TestAppContext,
         window: WindowHandle<QueueWindow>,
         what: &str,
         condition: impl Fn(&OpenSession<ShownContent>) -> bool,
     ) {
-        let give_up_at = Instant::now() + DEADLINE;
-        loop {
+        let waited = poll_until(what, || {
             cx.run_until_parked();
-            let met = window
-                .read_with(cx, |window, _| condition(&window.open_session))
-                .unwrap();
-            if met {
-                return;
-            }
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting until {what}"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
+            window.read_with(cx, |window, _| condition(&window.open_session))
+        });
+        if let Err(error) = waited {
+            panic!("{error:#}");
         }
     }
 
@@ -1437,17 +1435,18 @@ mod tests {
         cx.executor().advance_clock(READ_AFTER);
         cx.run_until_parked();
 
-        let give_up_at = Instant::now() + DEADLINE;
         let mut client =
             Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
                 .unwrap();
-        while client.list().unwrap()[0].read_at.is_none() {
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting for the session to be marked read"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
+        let waited = poll_until("the session is marked read", || {
             cx.run_until_parked();
+            Ok(client
+                .list()?
+                .first()
+                .is_some_and(|session| session.read_at.is_some()))
+        });
+        if let Err(error) = waited {
+            panic!("{error:#}");
         }
     }
 
@@ -2209,15 +2208,7 @@ mod tests {
             )
             .unwrap();
         let (window, queue) = queue_window_and_its_queue(daemon, cx);
-        let give_up_at = Instant::now() + DEADLINE;
-        while queue.read_with(cx, |queue, _| queue.decision(&pruned).is_none()) {
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting for the decided session"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
-            cx.run_until_parked();
-        }
+        wait_until_decided(cx, &queue, &pruned);
         open_and_show(cx, window, &pruned);
         (window, queue, pruned)
     }
@@ -2317,15 +2308,7 @@ mod tests {
                 },
             )
             .unwrap();
-        let give_up_at = Instant::now() + DEADLINE;
-        while queue.read_with(cx, |queue, _| queue.decision(&id).is_none()) {
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting for the decision"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
-            cx.run_until_parked();
-        }
+        wait_until_decided(cx, &queue, &id);
 
         window
             .update(cx, |queue_window, window, cx| {
@@ -2369,15 +2352,7 @@ mod tests {
             )
             .unwrap();
         let (window, queue) = queue_window_and_its_queue(&daemon, cx);
-        let give_up_at = Instant::now() + DEADLINE;
-        while queue.read_with(cx, |queue, _| queue.decision(&id).is_none()) {
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting for the decision"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
-            cx.run_until_parked();
-        }
+        wait_until_decided(cx, &queue, &id);
 
         window
             .update(cx, |queue_window, _, cx| {
@@ -2647,18 +2622,11 @@ mod tests {
     }
 
     fn wait_until_the_image_is_shown(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
-        let give_up_at = Instant::now() + DEADLINE;
-        while rendered(cx, window, |window| {
-            window.find_all("image-shown").is_empty()
-                || !window.find_all("image-loading").is_empty()
-                || !window.find_all("image-decoding").is_empty()
-        }) {
-            assert!(
-                Instant::now() < give_up_at,
-                "timed out waiting for the image"
-            );
-            thread::sleep(RECONNECT_INTERVAL);
-        }
+        wait_until(cx, window.into(), "the image is shown", |window, _| {
+            !window.find_all("image-shown").is_empty()
+                && window.find_all("image-loading").is_empty()
+                && window.find_all("image-decoding").is_empty()
+        });
     }
 
     fn click_the_first_image(cx: &mut TestAppContext, window: WindowHandle<QueueWindow>) {
