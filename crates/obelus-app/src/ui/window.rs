@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
 use crate::content::{DocRef, LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
-use crate::queue::{PendingOrder, READ_AFTER, ReadCountdown, SessionQueue};
+use crate::queue::{DecidedIds, PendingOrder, READ_AFTER, ReadCountdown, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
@@ -54,7 +54,7 @@ pub struct QueueWindow {
     user_home: Option<PathBuf>,
     open_session: OpenSession<ShownContent>,
     last_seen_pending_order: PendingOrder,
-    last_seen_decided_ids: BTreeSet<SessionId>,
+    last_seen_decided_ids: DecidedIds,
     decision_drafts: HashMap<SessionId, DecisionDraft>,
     diff_mode: DiffMode,
     sidebar_view: SidebarView,
@@ -127,7 +127,7 @@ impl QueueWindow {
                 }
             });
         let last_seen_pending_order = PendingOrder::of(queue.read(cx));
-        let last_seen_decided_ids = decided_ids(queue.read(cx));
+        let last_seen_decided_ids = DecidedIds::of(queue.read(cx));
         Self {
             focus_handle,
             link,
@@ -1063,7 +1063,7 @@ impl QueueWindow {
     }
 
     fn close_open_session_once_pruned(&mut self, cx: &mut Context<Self>) {
-        let decided = decided_ids(self.queue.read(cx));
+        let decided = DecidedIds::of(self.queue.read(cx));
         let open_was_pruned = self.open_session.open_id().is_some_and(|open| {
             self.last_seen_decided_ids.contains(open) && !decided.contains(open)
         });
@@ -1134,14 +1134,6 @@ impl QueueWindow {
             self.open(id.clone(), cx);
         }
     }
-}
-
-fn decided_ids(queue: &SessionQueue) -> BTreeSet<SessionId> {
-    queue
-        .decided_newest_first()
-        .into_iter()
-        .map(|decided| decided.session.metadata.id.clone())
-        .collect()
 }
 
 impl Render for QueueWindow {
