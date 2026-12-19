@@ -4,9 +4,11 @@ use std::path::Path;
 
 use obelus_protocol::{Decision, Event, SessionId, SessionSummary};
 
+mod decided_ids;
 mod pending_order;
 mod read_countdown;
 
+pub use decided_ids::DecidedIds;
 pub use pending_order::PendingOrder;
 pub use read_countdown::{READ_AFTER, ReadCountdown};
 
@@ -339,7 +341,7 @@ mod tests {
         assert_eq!(queue.pending_count(), 1);
     }
 
-    fn decided_ids(queue: &SessionQueue) -> Vec<&str> {
+    fn decided_newest_first_ids(queue: &SessionQueue) -> Vec<&str> {
         queue
             .decided_newest_first()
             .into_iter()
@@ -365,7 +367,10 @@ mod tests {
             ),
         ]);
 
-        assert_eq!(decided_ids(&queue), ["ob-bbbbb1", "ob-aaaaa1", "ob-ccccc1"]);
+        assert_eq!(
+            decided_newest_first_ids(&queue),
+            ["ob-bbbbb1", "ob-aaaaa1", "ob-ccccc1"]
+        );
     }
 
     #[test]
@@ -374,14 +379,14 @@ mod tests {
         let decision = annotate_decision("2026-11-29T12:00:00Z");
         let mut queue = queue_of([filed.clone()]);
         assert_eq!(queue.decision(&filed.metadata.id), None);
-        assert_eq!(decided_ids(&queue), Vec::<&str>::new());
+        assert_eq!(decided_newest_first_ids(&queue), Vec::<&str>::new());
 
         queue.record(Event::Decided {
             session: decided(filed.clone(), decision.clone()),
         });
 
         assert_eq!(queue.decision(&filed.metadata.id), Some(&decision));
-        assert_eq!(decided_ids(&queue), ["ob-aaaaa1"]);
+        assert_eq!(decided_newest_first_ids(&queue), ["ob-aaaaa1"]);
         assert_eq!(queue.decided_count(), 1);
     }
 
@@ -398,7 +403,7 @@ mod tests {
         });
 
         assert_eq!(queue.decision(&pruned.metadata.id), None);
-        assert_eq!(decided_ids(&queue), Vec::<&str>::new());
+        assert_eq!(decided_newest_first_ids(&queue), Vec::<&str>::new());
     }
 
     #[test]
