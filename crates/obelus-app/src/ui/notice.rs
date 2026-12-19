@@ -17,11 +17,15 @@ pub fn notice(id: &'static str, text: &'static str, cx: &App) -> AnyElement {
 }
 
 pub fn centred_notice(id: &'static str, text: &'static str, cx: &App) -> AnyElement {
+    centred(notice(id, text, cx))
+}
+
+pub fn centred(content: impl IntoElement) -> AnyElement {
     div()
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(notice(id, text, cx))
+        .child(content)
         .into_any_element()
 }
