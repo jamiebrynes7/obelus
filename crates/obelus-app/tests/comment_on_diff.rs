@@ -7,7 +7,7 @@ use gpui_kit::{
     ScrollDelta, TestAppContext, Window, point, px,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles};
+use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_diff::DiffMode;
 use obelus_protocol::test_support::{annotate_session, review_filing};
@@ -133,7 +133,7 @@ fn open_review(
             .any(|listed| listed == "Socket errors")
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     });
     (window, id)
 }
@@ -594,7 +594,7 @@ fn a_diff_opens_unified_until_another_mode_is_chosen_and_then_in_that_mode(
     show_as(cx, window, DiffMode::Split);
     for session in [&second, &first] {
         act(cx, window, |window, cx| {
-            window.click(ElementId::Name(session.as_str().to_owned().into()), cx);
+            window.click(session_row_id(session), cx);
         });
         wait_until_shown_as(cx, window, DiffMode::Split);
     }
@@ -972,13 +972,13 @@ fn comments_stay_with_their_session_while_another_is_open(cx: &mut TestAppContex
     );
 
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(other.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&other), cx);
     });
     wait_until(cx, window, "the other session is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     });
     wait_until(cx, window, "the comment is shown again", |window, _| {
         saved_comment(window, 0).as_deref() == Some("kept")

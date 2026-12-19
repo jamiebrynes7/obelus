@@ -3,9 +3,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, TestAppContext, Window};
 use obelus_app::Config;
-use obelus_app::test_support::{choose_verdict, listed_titles};
+use obelus_app::test_support::{choose_verdict, listed_titles, session_row_id};
 use obelus_protocol::test_support::annotate_session;
 use obelus_protocol::{SessionId, Verdict};
 use serde_json::{Value, json};
@@ -53,7 +53,7 @@ impl Reviewer<'_> {
     }
 
     fn decide(&mut self, id: &SessionId, comment: &str, verdict: Verdict) {
-        let row = ElementId::Name(id.as_str().to_owned().into());
+        let row = session_row_id(id);
         self.wait_until("the session is listed", |window| {
             window.try_find(row.clone()).is_some()
         });

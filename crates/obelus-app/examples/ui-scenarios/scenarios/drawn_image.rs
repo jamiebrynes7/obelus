@@ -1,6 +1,6 @@
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{App, ElementId, Window};
-use obelus_app::test_support::listed_titles;
+use gpui_kit::{App, Window};
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_protocol::test_support::{annotate_filing, png_header};
 
 use crate::harness::Harness;
@@ -41,7 +41,7 @@ pub fn open(harness: &mut Harness, doc: &str, images: &[(&str, &[u8])]) -> anyho
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the doc is shown", |window, _| {
         window.try_find(("block", 0usize)).is_some()

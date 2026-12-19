@@ -8,7 +8,7 @@ use gpui_kit::{
     size,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles};
+use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::test_support::file_lines;
@@ -111,7 +111,7 @@ fn show_session(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId
         !listed_titles(window).is_empty()
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     });
     wait_until(cx, window, "the image is drawn", |window, _| {
         window.find_all("image-loading").is_empty()

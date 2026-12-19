@@ -8,7 +8,7 @@ use gpui_kit::{
     Window, point, px,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{decide_with_staged_verdict, listed_titles};
+use obelus_app::test_support::{decide_with_staged_verdict, listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId, Verdict};
@@ -95,7 +95,7 @@ fn open_showing(
         listed_titles(window).iter().any(|listed| listed == title)
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     });
     wait_until(cx, window, "the diff is shown", |window, _| {
         window
@@ -292,7 +292,7 @@ fn a_decided_review_shows_no_reviewed_files(cx: &mut TestAppContext) {
             .any(|listed| listed == "Decided")
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     });
     wait_until(
         cx,

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window, point, px};
 use obelus_app::Config;
-use obelus_app::test_support::listed_titles;
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
@@ -101,7 +101,7 @@ fn open(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId, title:
         listed_titles(window).iter().any(|listed| listed == title)
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx)
+        window.click(session_row_id(id), cx)
     });
 }
 

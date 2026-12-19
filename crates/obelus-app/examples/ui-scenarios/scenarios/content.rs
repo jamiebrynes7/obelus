@@ -1,6 +1,6 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Role, point, px};
-use obelus_app::test_support::listed_titles;
+use gpui_kit::{Role, point, px};
+use obelus_app::test_support::{listed_titles, session_row_id};
 use obelus_protocol::NewSession;
 use obelus_protocol::test_support::{annotate_filing, review_session};
 
@@ -77,7 +77,7 @@ pub fn open_annotate_session(harness: &mut Harness) -> anyhow::Result<()> {
         listed_titles(window).len() == 2
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the markdown document is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
@@ -95,7 +95,7 @@ fn open_footnoted_session(harness: &mut Harness) -> anyhow::Result<()> {
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the footnote is shown", |window, _| {
         !window.find_all_by_role(Role::DocFootnote).is_empty()
@@ -114,7 +114,7 @@ fn session_opened_as_obelusd_stops(harness: &mut Harness) -> anyhow::Result<()> 
     })?;
     harness.stop_daemon();
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the open session waits for obelusd", |window, _| {
         window.try_find("session-waiting-for-obelusd").is_some() && listed_titles(window).is_empty()
@@ -167,7 +167,7 @@ fn open_single_document(harness: &mut Harness, snapshot: &str) -> anyhow::Result
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the markdown document is shown", |window, _| {
         window.try_find("markdown-doc").is_some()

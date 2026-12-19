@@ -41,7 +41,7 @@ fn open_session_example(harness: &mut Harness) -> anyhow::Result<()> {
         listed_titles(window).iter().any(|title| title == "Draft the release notes")
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the markdown document is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
@@ -53,7 +53,7 @@ The `Harness` (`harness.rs`) gives a scenario:
 
 - `file(NewSession)` — files a session into the scenario's own daemon and returns its id. Fixtures are in `obelus_protocol::test_support` (`annotate_session`, `review_session`, `annotate_filing`, `review_filing`).
 - `update_window(|window, cx| ...)` — drive the UI with gpui-kit's `TestWindowExt` (`click`, `scroll`, `hover`, `press`, `input`, `drag_to`, ...) and query it with `TestQueryExt` (`try_find`, `find_all_by_role`, `try_find_by_label`, ...).
-- `obelus_app::test_support` — `listed_titles`, `listed_pending_groups` and `listed_row` read the sessions the sidebar lists. Use them to wait for a session rather than `try_find_by_label(title)` or counting `Role::ListItem`: the session header repeats the title, and markdown list items are list items too.
+- `obelus_app::test_support` — `listed_titles`, `listed_pending_groups` and `listed_row` read the sessions the sidebar lists. Use them to wait for a session rather than `try_find_by_label(title)` or counting `Role::ListItem`: the session header repeats the title, and markdown list items are list items too. To click a session you filed, address its row by `session_row_id(&id)`; `listed_row(window, title)` is for a row you know only by its shown title.
 - `wait_until(description, condition)` — renders frames until the condition holds or 10s pass. The app talks to the daemon asynchronously, so wait on what you expect to see after every filing and every interaction; never capture on a guess. Write the description as the state you are waiting for ("the session is listed").
 
 The runner captures the last frame `wait_until` rendered, after the function returns `Ok`, so end the function by waiting for the exact state the PNG should show.

@@ -6,9 +6,9 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::resizable::{HandleEdge, resize_handle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, Axis, ClickEvent, Context, Div, DragMoveEvent, Empty, FontWeight, IntoElement,
-    ParentElement, Pixels, Render, Role, SharedString, Styled, TestSupportExt, Window, div,
-    prelude::*, px,
+    AnyElement, Axis, ClickEvent, Context, Div, DragMoveEvent, ElementId, Empty, FontWeight,
+    IntoElement, ParentElement, Pixels, Render, Role, SharedString, Styled, TestSupportExt, Window,
+    div, prelude::*, px,
 };
 use jiff::Timestamp;
 use obelus_protocol::{SessionId, SessionSummary, display_path, group_name};
@@ -23,6 +23,10 @@ use crate::ui::{QueueWindow, notice, status};
 
 pub(crate) const SIDEBAR_ID: &str = "sidebar";
 pub(crate) const GROUP_ID_PREFIX: &str = "group:";
+
+pub fn session_row_id(id: &SessionId) -> ElementId {
+    ElementId::Name(id.as_str().to_owned().into())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SidebarWidth(Pixels);
@@ -400,7 +404,7 @@ fn session_row(
     let title = SharedString::from(session.metadata.filing.title.as_str().to_owned());
     let theme = cx.theme();
     div()
-        .id(SharedString::from(id.as_str().to_owned()))
+        .id(session_row_id(&id))
         .role(Role::ListItem)
         .test_support()
         .aria_label(label)

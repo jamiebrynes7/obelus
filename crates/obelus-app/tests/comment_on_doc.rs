@@ -7,7 +7,7 @@ use gpui_kit::{
     Window, point, px,
 };
 use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles};
+use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles, session_row_id};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, png_header};
 use obelus_protocol::{
@@ -82,7 +82,7 @@ fn start_annotating_with_images(
             .any(|listed| listed == "Release plan")
     });
     act(cx, window, |window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     });
     wait_until(cx, window, "the doc is rendered", |window, _| {
         window.try_find(("block", 0usize)).is_some()

@@ -1,7 +1,7 @@
-use gpui_kit::ElementId;
 use gpui_kit::test::TestWindowExt;
 use obelus_app::test_support::{
-    is_verdict_menu_open, is_verdict_staged, listed_titles, open_verdict_menu, pick_offered_verdict,
+    is_verdict_menu_open, is_verdict_staged, listed_titles, open_verdict_menu,
+    pick_offered_verdict, session_row_id,
 };
 use obelus_protocol::Verdict;
 use obelus_protocol::test_support::{annotate_session, review_session};
@@ -45,7 +45,7 @@ fn group_under_user_home(harness: &mut Harness) -> anyhow::Result<()> {
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the session header names the group", |window, _| {
         window.try_find("session-group").is_some()
@@ -103,7 +103,7 @@ fn write_comment(harness: &mut Harness) -> anyhow::Result<()> {
         listed_titles(window).len() == 2
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(&id), cx);
     })?;
     harness.wait_until("the decision actions are shown", |window, _| {
         window.try_find("decision-actions").is_some()

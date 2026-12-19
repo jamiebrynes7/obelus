@@ -1,6 +1,6 @@
+use gpui_kit::Role;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{ElementId, Role};
-use obelus_app::test_support::{AnnotationId, listed_titles};
+use obelus_app::test_support::{AnnotationId, listed_titles, session_row_id};
 use obelus_protocol::test_support::{annotate_filing, file_lines, review_filing};
 use obelus_protocol::{
     Anchor, Annotation, DiffLines, FileSpan, ImageRegion, NewSession, PixelRegion, Ruling,
@@ -274,7 +274,7 @@ fn open_from_done(harness: &mut Harness, id: &SessionId) -> anyhow::Result<()> {
         listed_titles(window).len() == 1
     })?;
     harness.update_window(|window, cx| {
-        window.click(ElementId::Name(id.as_str().to_owned().into()), cx);
+        window.click(session_row_id(id), cx);
     })
 }
 

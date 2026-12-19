@@ -1300,6 +1300,7 @@ mod tests {
     use crate::ui::matches::MatchCount;
     use crate::ui::review_panes::renders;
     use crate::ui::shown_doc::ContentRef;
+    use crate::ui::sidebar::session_row_id;
     use crate::ui::title_bar::{
         CONTENT_TITLE_BAR_ID, SIDEBAR_TITLE_BAR_ID, TITLE_BAR_ROW_HEIGHT, TRAFFIC_LIGHTS_CLEARANCE,
     };
@@ -2005,7 +2006,7 @@ mod tests {
             window.render_frame(cx);
             let header_bar = window.find(CONTENT_TITLE_BAR_ID).bounds();
             let sidebar_bar = window.find(SIDEBAR_TITLE_BAR_ID).bounds();
-            let row = ElementId::Name(id.as_str().to_owned().into());
+            let row = session_row_id(&id);
             let first_row = window.find(row).bounds();
             assert_eq!(header_bar.top(), px(0.));
             assert_eq!(header_bar.size.height, TITLE_BAR_ROW_HEIGHT);
