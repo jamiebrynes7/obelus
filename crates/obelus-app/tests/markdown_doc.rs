@@ -1,20 +1,15 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::base::test_support;
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, Role, TestAppContext, Window, point, px};
-use obelus_app::Config;
-use obelus_app::test_support::{listed_pending_groups, listed_titles, session_row_id};
+use gpui_kit::{AnyWindowHandle, AppContext, Role, TestAppContext, Window, point, px};
+use obelus_app::test_support::{
+    listed_pending_groups, listed_titles, session_row_id, start_app, wait_until,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::annotate_filing;
 use obelus_protocol::{NewSession, SessionId};
 use obelusd::test_support::TestDaemon;
 
 const EVERY_BLOCK: &str = include_str!("fixtures/every-block.md");
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
@@ -26,42 +21,6 @@ fn file_doc(daemon: &TestDaemon, title: &str, snapshot: &str) -> SessionId {
             attachments: Vec::new(),
         })
         .unwrap()
-}
-
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn click(cx: &mut TestAppContext, window: AnyWindowHandle, id: &SessionId) {
@@ -102,7 +61,7 @@ fn block(role: Role, painted: &str) -> (Role, String) {
 fn selecting_an_annotate_session_renders_each_block_of_its_doc(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window)
             .iter()
@@ -135,7 +94,7 @@ fn selecting_an_annotate_session_renders_each_block_of_its_doc(cx: &mut TestAppC
 fn a_doc_s_list_items_are_not_listed_as_sessions(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window) == ["Release plan"]
     });
@@ -164,7 +123,7 @@ fn selecting_another_session_replaces_the_doc(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let first = file_doc(&daemon, "First", "# First doc\n");
     let second = file_doc(&daemon, "Second", "# Second doc\n\nMore.\n");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the sessions are listed", |window, _| {
         listed_titles(window)
             .iter()
@@ -191,7 +150,7 @@ fn the_comments_column_keeps_its_width_for_the_next_session_opened(cx: &mut Test
     let daemon = TestDaemon::start();
     let first = file_doc(&daemon, "First", "# First doc\n");
     let second = file_doc(&daemon, "Second", "# Second doc\n");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the sessions are listed", |window, _| {
         listed_titles(window)
             .iter()
@@ -253,7 +212,7 @@ fn opening_a_session_shows_the_comments_column_only_if_its_doc_lists_a_comment_e
     let daemon = TestDaemon::start();
     let commented = file_doc(&daemon, "Commented", "# Commented doc\n");
     let uncommented = file_doc(&daemon, "Uncommented", "# Uncommented doc\n");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the sessions are listed", |window, _| {
         listed_titles(window).len() == 2
     });
@@ -294,7 +253,7 @@ fn opening_a_session_shows_the_comments_column_only_if_its_doc_lists_a_comment_e
 fn nothing_is_shown_until_a_session_is_opened(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
 
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window)
@@ -317,7 +276,7 @@ fn each_block_is_labelled_with_its_accessible_name(cx: &mut TestAppContext) {
         "Footnoted",
         "Queues need *care*.[^q]\n\n- one\n  - nested\n\n[^q]: Twice.\n",
     );
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window) == ["Footnoted"]
     });

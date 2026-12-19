@@ -1,10 +1,14 @@
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::{DaemonHello, SessionSummary};
 pub use obelusd::test_support::{ScriptedDaemon, TestDaemon};
+
+pub const RELEASE_DEADLINE: Duration = Duration::from_secs(10);
 
 pub trait TestDaemonExt {
     fn client(&self) -> Client;
@@ -76,4 +80,16 @@ pub fn daemon_silent_after_the_handshake() -> ScriptedDaemon {
         connection.greet();
         connection.wait_for_the_client_to_leave();
     })
+}
+
+pub fn output_within(mut waiting: Child, deadline: Duration) -> Output {
+    let give_up_at = Instant::now() + deadline;
+    while waiting.try_wait().unwrap().is_none() {
+        if Instant::now() >= give_up_at {
+            waiting.kill().unwrap();
+            panic!("wait did not exit within {deadline:?}");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    waiting.wait_with_output().unwrap()
 }

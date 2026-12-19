@@ -1,10 +1,6 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, TestAppContext, Window, point, px};
-use obelus_app::Config;
-use obelus_app::test_support::{listed_titles, session_row_id};
+use obelus_app::test_support::{listed_titles, session_row_id, start_app, wait_until};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, review_filing};
 use obelus_protocol::{NewSession, Ruling, SessionId, Verdict};
@@ -12,9 +8,6 @@ use obelusd::test_support::TestDaemon;
 
 const WIDE_CONTEXT: &str = include_str!("fixtures/wide-context.patch");
 const EVERY_BLOCK: &str = include_str!("fixtures/every-block.md");
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn client(daemon: &TestDaemon) -> Client {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
@@ -53,42 +46,6 @@ fn approve(daemon: &TestDaemon, id: &SessionId) {
             },
         )
         .unwrap();
-}
-
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(cx: &mut TestAppContext, window: AnyWindowHandle, act: impl FnOnce(&mut Window, &mut App)) {
@@ -137,7 +94,7 @@ fn source_lines(window: &Window) -> Vec<String> {
 fn open_wide_context_review(cx: &mut TestAppContext) -> (TestDaemon, AnyWindowHandle) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Retries", WIDE_CONTEXT);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Retries");
     wait_until(cx, window, "the folded diff is shown", |window, _| {
         source_lines(window).contains(&"impl Config {".to_owned())
@@ -306,7 +263,7 @@ fn cmd_f_reopens_with_the_typed_text_once_a_selection_has_been_found(cx: &mut Te
 #[gpui_kit::test]
 fn cmd_f_does_nothing_until_a_session_is_open(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "nothing to review is shown", |window, _| {
         window.try_find("nothing-to-review").is_some()
     });
@@ -328,7 +285,7 @@ fn cmd_f_still_works_once_the_focused_comment_field_is_gone(cx: &mut TestAppCont
     let daemon = TestDaemon::start();
     let leaving = file_doc(&daemon, "Leaving", EVERY_BLOCK);
     file_patch(&daemon, "Next", WIDE_CONTEXT);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "both sessions are listed", |window, _| {
         listed_titles(window).len() == 2
     });
@@ -360,7 +317,7 @@ fn the_find_bar_stays_open_and_finds_again_in_the_next_session_opened(cx: &mut T
     let daemon = TestDaemon::start();
     let review = file_patch(&daemon, "Retries", WIDE_CONTEXT);
     let doc = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &review, "Retries");
     wait_until(cx, window, "the diff is shown", |window, _| {
         source_lines(window).contains(&"impl Config {".to_owned())
@@ -381,7 +338,7 @@ fn the_find_bar_stays_open_and_finds_again_in_the_next_session_opened(cx: &mut T
 fn cmd_f_from_a_comment_field_moves_typing_to_the_find_bar(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Release plan");
     wait_until(cx, window, "the doc is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
@@ -402,7 +359,7 @@ fn cmd_f_from_a_comment_field_moves_typing_to_the_find_bar(cx: &mut TestAppConte
 fn enter_steps_through_the_matches_of_a_doc(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Release plan");
     wait_until(cx, window, "the doc is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
@@ -424,7 +381,7 @@ fn cmd_f_finds_in_a_decided_diff(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Retries", WIDE_CONTEXT);
     approve(&daemon, &id);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "Done is offered", |window, _| {
         window.try_find("show-done").is_some()
     });
@@ -445,7 +402,7 @@ fn cmd_f_finds_in_a_decided_diff(cx: &mut TestAppContext) {
 fn cmd_f_finds_the_rendered_text_of_a_doc(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Release plan");
     wait_until(cx, window, "the doc is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
@@ -476,7 +433,7 @@ fn cmd_f_finds_the_rendered_text_of_a_doc(cx: &mut TestAppContext) {
 fn find_reaches_the_text_of_each_table_cell(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_doc(&daemon, "Release plan", EVERY_BLOCK);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Release plan");
     wait_until(cx, window, "the doc is shown", |window, _| {
         window.try_find("markdown-doc").is_some()
@@ -495,7 +452,7 @@ fn the_current_match_of_a_long_doc_is_scrolled_into_view(cx: &mut TestAppContext
     let paragraphs: Vec<String> = (1..=60).map(|n| format!("Paragraph {n}.")).collect();
     let doc = format!("{}\n\nThe needle is here.\n", paragraphs.join("\n\n"));
     let id = file_doc(&daemon, "Haystack", &doc);
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Haystack");
     wait_until(cx, window, "the doc is shown", |window, _| {
         window.try_find("markdown-doc").is_some()

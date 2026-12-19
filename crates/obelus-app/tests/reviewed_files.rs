@@ -1,14 +1,12 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::base::Scrollbar;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, MouseButton, Role, ScrollDelta, TestAppContext,
     Window, point, px,
 };
-use obelus_app::Config;
-use obelus_app::test_support::{decide_with_staged_verdict, listed_titles, session_row_id};
+use obelus_app::test_support::{
+    decide_with_staged_verdict, listed_titles, session_row_id, start_app, wait_until,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::review_filing;
 use obelus_protocol::{NewSession, SessionId, Verdict};
@@ -16,9 +14,6 @@ use obelusd::test_support::TestDaemon;
 
 const LONG_FILE_PATCH: &str = include_str!("fixtures/long-file.patch");
 const TWO_FILES: &str = include_str!("fixtures/two-files.patch");
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn client(daemon: &TestDaemon) -> Client {
     Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket())).unwrap()
@@ -33,42 +28,6 @@ fn file_patch(daemon: &TestDaemon, title: &str) -> SessionId {
             attachments: Vec::new(),
         })
         .unwrap()
-}
-
-fn start_app(daemon: &TestDaemon, cx: &mut TestAppContext) -> AnyWindowHandle {
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    obelus_app::test_support::start_and_wait_for_window(&config, cx)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(
@@ -166,7 +125,7 @@ fn shows_src_queue_rs_reviewed(window: &Window) -> bool {
 fn ticking_a_file_collapses_it_marks_it_and_counts_it(cx: &mut TestAppContext, split: bool) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Ticked");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Ticked");
     if split {
         act(cx, window, |window, cx| window.click("split-diff", cx));
@@ -217,7 +176,7 @@ fn reviewed_files_survive_switching_to_another_session_and_back(cx: &mut TestApp
     let daemon = TestDaemon::start();
     let first = file_patch(&daemon, "First");
     let second = file_patch(&daemon, "Second");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &first, "First");
     tick(cx, window, "src/queue.rs");
     wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
@@ -250,7 +209,7 @@ fn reviewed_files_survive_switching_to_another_session_and_back(cx: &mut TestApp
 fn a_reviewed_file_is_still_announced_reviewed_while_the_tree_is_filtered(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Filtered");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Filtered");
     tick(cx, window, "src/queue.rs");
     wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
@@ -274,7 +233,7 @@ fn a_reviewed_file_is_still_announced_reviewed_while_the_tree_is_filtered(cx: &m
 fn a_decided_review_shows_no_reviewed_files(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Decided");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Decided");
     tick(cx, window, "src/queue.rs");
     wait_until(cx, window, "src/queue.rs is reviewed", |window, _| {
@@ -351,7 +310,7 @@ fn a_session_reopened_with_a_later_file_reviewed_opens_at_its_first_file_header(
     let daemon = TestDaemon::start();
     let first = long_file_then_notes(&daemon, "First");
     let second = file_patch(&daemon, "Second");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open_showing(cx, window, &first, "First", "src/long.rs");
     act(cx, window, |window, cx| {
         let row = window
@@ -389,7 +348,7 @@ fn a_session_reopened_with_a_later_file_reviewed_opens_at_its_first_file_header(
 fn clicking_the_reviewed_tickbox_label_ticks_the_file(cx: &mut TestAppContext) {
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Eye");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Eye");
     wait_until(cx, window, "no file is reviewed yet", |window, _| {
         progress(window).as_deref() == Some("0 / 2 reviewed")
@@ -415,7 +374,7 @@ fn the_reviewed_tickbox_label_stays_clear_of_the_vertical_scrollbar(cx: &mut Tes
     let scrollbar_width = Scrollbar::width();
     let daemon = TestDaemon::start();
     let id = file_patch(&daemon, "Clear");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open(cx, window, &id, "Clear");
     wait_until(
         cx,
@@ -443,7 +402,7 @@ fn clicking_a_pinned_file_headers_name_collapses_the_file_and_shows_its_header(
 ) {
     let daemon = TestDaemon::start();
     let id = long_file_then_notes(&daemon, "Pinned");
-    let window = start_app(&daemon, cx);
+    let window = start_app(daemon.home(), cx);
     open_showing(cx, window, &id, "Pinned", "src/long.rs");
     act(cx, window, |window, cx| {
         window.scroll(

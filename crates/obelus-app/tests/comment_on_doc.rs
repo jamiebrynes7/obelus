@@ -1,13 +1,13 @@
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, MouseButton, Pixels, ScrollDelta, TestAppContext,
     Window, point, px,
 };
-use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles, session_row_id};
+use obelus_app::test_support::{
+    AnnotationId, choose_verdict, listed_titles, session_row_id, start_app, wait_until,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_protocol::test_support::{annotate_filing, png_header};
 use obelus_protocol::{
@@ -22,9 +22,6 @@ const PARAGRAPH: usize = 1;
 const SECOND_LIST_ITEM: usize = 3;
 const CODE: usize = 4;
 const TABLE: usize = 5;
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 fn start_annotating(
     daemon: &TestDaemon,
@@ -69,13 +66,7 @@ fn start_annotating_with_images(
         }
         client.commit(id.clone()).unwrap();
     }
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    let window = obelus_app::test_support::start_and_wait_for_window(&config, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window)
             .iter()
@@ -88,32 +79,6 @@ fn start_annotating_with_images(
         window.try_find(("block", 0usize)).is_some()
     });
     (window, id)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(

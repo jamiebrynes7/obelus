@@ -1,13 +1,11 @@
-use std::thread;
-use std::time::{Duration, Instant};
-
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, ElementId, Modifiers, MouseButton, Pixels, Point,
     ScrollDelta, TestAppContext, Window, point, px,
 };
-use obelus_app::Config;
-use obelus_app::test_support::{AnnotationId, choose_verdict, listed_titles, session_row_id};
+use obelus_app::test_support::{
+    AnnotationId, choose_verdict, listed_titles, session_row_id, start_app, wait_until,
+};
 use obelus_client::{Client, ConnectOptions};
 use obelus_diff::DiffMode;
 use obelus_protocol::test_support::{annotate_session, review_filing};
@@ -22,9 +20,6 @@ const TWO_HUNKS_SHOWN_ROWS: usize = 10;
 const TWO_HUNKS_SECOND_HUNK_STARTS_AT: usize = 20;
 const TWO_HUNKS_FIRST_HUNK_NEW_LINES: usize = 4;
 const MAX_TABS_TO_COMMENT_ON_SELECTION: usize = 8;
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(20);
-const UI_DEADLINE: Duration = Duration::from_secs(10);
-const UI_POLL: Duration = Duration::from_millis(10);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gutter {
@@ -120,13 +115,7 @@ fn open_review(
             attachments: Vec::new(),
         })
         .unwrap();
-    cx.executor().allow_parking();
-    let config = Config {
-        home: daemon.home(),
-        user_home: None,
-        reconnect_interval: RECONNECT_INTERVAL,
-    };
-    let window = obelus_app::test_support::start_and_wait_for_window(&config, cx);
+    let window = start_app(daemon.home(), cx);
     wait_until(cx, window, "the session is listed", |window, _| {
         listed_titles(window)
             .iter()
@@ -136,32 +125,6 @@ fn open_review(
         window.click(session_row_id(&id), cx);
     });
     (window, id)
-}
-
-fn wait_until(
-    cx: &mut TestAppContext,
-    window: AnyWindowHandle,
-    what: &str,
-    mut condition: impl FnMut(&mut Window, &mut App) -> bool,
-) {
-    let give_up_at = Instant::now() + UI_DEADLINE;
-    loop {
-        cx.run_until_parked();
-        let met = cx
-            .update_window(window, |_, window, cx| {
-                window.render_frame(cx);
-                condition(window, cx)
-            })
-            .unwrap();
-        if met {
-            return;
-        }
-        assert!(
-            Instant::now() < give_up_at,
-            "timed out waiting until {what}"
-        );
-        thread::sleep(UI_POLL);
-    }
 }
 
 fn act(
