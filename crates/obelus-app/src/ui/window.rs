@@ -14,7 +14,7 @@ use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
 use crate::content::{DocRef, LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
-use crate::queue::{PendingOrder, SessionQueue};
+use crate::queue::{PendingOrder, READ_AFTER, ReadCountdown, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
@@ -65,11 +65,14 @@ pub struct QueueWindow {
     comments_column: CommentsColumn,
     pointings_started: u64,
     find_bar: Option<FindBar>,
+    window_is_key: bool,
+    read_countdown: ReadCountdown,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
     _rerender_as_time_passes: Task<()>,
     _keeps_focus_within_the_window: Subscription,
     _recolors_found_matches: Subscription,
+    _runs_read_countdown_while_key: Subscription,
 }
 
 impl QueueWindow {
@@ -97,6 +100,7 @@ impl QueueWindow {
             this.follow_open_session_out_of_pending(cx);
             this.close_open_session_once_pruned(cx);
             this.list_an_open_decided_session_under_done(cx);
+            this.determine_read_countdown(cx);
             cx.notify();
         });
         let rerender_as_time_passes = cx.spawn(async move |this, cx| {
@@ -113,6 +117,15 @@ impl QueueWindow {
                 cx.notify();
             }
         });
+        let runs_read_countdown_while_key =
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.window_is_key = window.is_window_active();
+                if this.window_is_key {
+                    this.run_read_countdown(cx);
+                } else {
+                    this.read_countdown.rewind();
+                }
+            });
         let pending_order = PendingOrder::of(queue.read(cx));
         let decided_ids = decided_ids(queue.read(cx));
         Self {
@@ -133,11 +146,14 @@ impl QueueWindow {
             comments_column: CommentsColumn::default(),
             pointings_started: 0,
             find_bar: None,
+            window_is_key: window.is_window_active(),
+            read_countdown: ReadCountdown::default(),
             _rerender_on_link_change: rerender_on_link_change,
             _rerender_on_queue_change: rerender_on_queue_change,
             _rerender_as_time_passes: rerender_as_time_passes,
             _keeps_focus_within_the_window: keeps_focus_within_the_window,
             _recolors_found_matches: recolors_found_matches,
+            _runs_read_countdown_while_key: runs_read_countdown_while_key,
         }
     }
 
@@ -145,6 +161,8 @@ impl QueueWindow {
         if !self.open_session.open(id.clone()) {
             return;
         }
+        self.read_countdown.opened(id.clone());
+        self.determine_read_countdown(cx);
         self.list_an_open_decided_session_under_done(cx);
         cx.notify();
         let link = self.link.read(cx);
@@ -503,6 +521,7 @@ impl QueueWindow {
     }
 
     pub fn mark(&mut self, id: SessionId, read: bool, cx: &mut Context<Self>) {
+        self.read_countdown.stop_for(&id);
         let marked = self.link.read(cx).mark(id.clone(), read);
         cx.spawn(async move |_, _| {
             if let Err(error) = marked.await {
@@ -1052,7 +1071,51 @@ impl QueueWindow {
         self.sidebar_hidden && self.open_session.open_id().is_some()
     }
 
+    fn is_pending_and_unread(&self, id: &SessionId, cx: &App) -> bool {
+        self.queue
+            .read(cx)
+            .summary(id)
+            .is_some_and(|session| session.is_pending() && !session.is_read())
+    }
+
+    fn determine_read_countdown(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.read_countdown.undetermined() {
+            let Some(summary) = self.queue.read(cx).summary(id) else {
+                return;
+            };
+            let unread = summary.is_pending() && !summary.is_read();
+            self.read_countdown.determined(unread);
+        }
+        self.run_read_countdown(cx);
+    }
+
+    fn run_read_countdown(&mut self, cx: &mut Context<Self>) {
+        if !self.window_is_key {
+            return;
+        }
+        let Some(id) = self.read_countdown.waiting_to_run().cloned() else {
+            return;
+        };
+        let countdown = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(READ_AFTER).await;
+            let _ignored_once_the_window_is_gone =
+                this.update(cx, |this, cx| this.read_countdown_elapsed(id, cx));
+        });
+        self.read_countdown.run(countdown);
+    }
+
+    fn read_countdown_elapsed(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if !self.read_countdown.elapse(&id) {
+            return;
+        }
+        let still_open = self.open_session.open_id() == Some(&id);
+        if still_open && self.is_pending_and_unread(&id, cx) {
+            self.mark(id, true, cx);
+        }
+    }
+
     fn close_open_session(&mut self) {
+        self.read_countdown.stop();
         self.open_session.close();
         self.sidebar_hidden = false;
         if let Some(bar) = &mut self.find_bar {
@@ -1342,6 +1405,47 @@ mod tests {
                 "timed out waiting until {what}"
             );
             thread::sleep(RECONNECT_INTERVAL);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_session_opened_before_the_queue_lists_it_is_marked_read_once_listed_unread(
+        cx: &mut TestAppContext,
+    ) {
+        let daemon = TestDaemon::start();
+        let id = file(&daemon, "Spec");
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 1);
+        let listed = queue.read_with(cx, |queue, _| queue.summary(&id).cloned().unwrap());
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        queue.update(cx, |queue, cx| {
+            queue.replace(Vec::new());
+            cx.notify();
+        });
+
+        window
+            .update(cx, |window, _, cx| window.open(id.clone(), cx))
+            .unwrap();
+        queue.update(cx, |queue, cx| {
+            queue.replace(vec![listed]);
+            cx.notify();
+        });
+        cx.executor().advance_clock(READ_AFTER);
+        cx.run_until_parked();
+
+        let give_up_at = Instant::now() + DEADLINE;
+        let mut client =
+            Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
+                .unwrap();
+        while client.list().unwrap()[0].read_at.is_none() {
+            assert!(
+                Instant::now() < give_up_at,
+                "timed out waiting for the session to be marked read"
+            );
+            thread::sleep(RECONNECT_INTERVAL);
+            cx.run_until_parked();
         }
     }
 
