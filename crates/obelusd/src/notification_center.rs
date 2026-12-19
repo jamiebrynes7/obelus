@@ -10,18 +10,15 @@ use obelus_protocol::{SessionId, SessionSummary, SessionUrl, display_path};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
-    UNNotificationContent, UNNotificationDefaultActionIdentifier, UNNotificationRequest,
-    UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter,
-    UNUserNotificationCenterDelegate,
+    UNNotificationDefaultActionIdentifier, UNNotificationRequest, UNNotificationResponse,
+    UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 
 use crate::notifier::Notifier;
 use crate::session_opener::SessionOpener;
-
-const SESSION_URL_KEY: &str = "url";
 
 const PROMPT_PATIENCE: Duration = Duration::from_secs(10 * 60);
 const CENTER_PATIENCE: Duration = Duration::from_secs(10);
@@ -71,10 +68,9 @@ define_class!(
             response: &UNNotificationResponse,
             done: &DynBlock<dyn Fn()>,
         ) {
-            let request = response.notification().request();
             route_click(
                 &response.actionIdentifier(),
-                &request.content(),
+                &response.notification().request().identifier(),
                 &**self.ivars(),
             );
             done.call(());
@@ -89,40 +85,15 @@ impl ClickRouter {
     }
 }
 
-fn route_click(action: &NSString, content: &UNNotificationContent, opener: &dyn SessionOpener) {
+fn route_click(action: &NSString, banner_identifier: &NSString, opener: &dyn SessionOpener) {
     if action != unsafe { UNNotificationDefaultActionIdentifier } {
         tracing::debug!(%action, "ignoring a notification action that is not a click");
         return;
     }
-    match session_url_of(content) {
-        Ok(url) => opener.open(&url),
+    match SessionId::try_from(banner_identifier.to_string()) {
+        Ok(session) => opener.open(&SessionUrl::of(session)),
         Err(unroutable) => tracing::warn!(%unroutable, "cannot route a notification click"),
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum UnroutableClick {
-    #[error("the notification carries no session url")]
-    NoUrl,
-    #[error(transparent)]
-    InvalidUrl(#[from] obelus_protocol::InvalidSessionUrl),
-}
-
-fn carry_session_url(content: &UNMutableNotificationContent, url: &str) {
-    let user_info = NSDictionary::<NSString, NSString>::from_slices(
-        &[&*NSString::from_str(SESSION_URL_KEY)],
-        &[&*NSString::from_str(url)],
-    );
-    unsafe { content.setUserInfo(user_info.cast_unchecked()) };
-}
-
-fn session_url_of(content: &UNNotificationContent) -> Result<SessionUrl, UnroutableClick> {
-    let url = content
-        .userInfo()
-        .objectForKey(&NSString::from_str(SESSION_URL_KEY))
-        .and_then(|url| url.downcast::<NSString>().ok())
-        .ok_or(UnroutableClick::NoUrl)?;
-    Ok(url.to_string().parse()?)
 }
 
 impl Notifier for NotificationCenter {
@@ -175,7 +146,6 @@ struct Banner {
     title: String,
     body: String,
     thread: String,
-    url: SessionUrl,
 }
 
 impl Banner {
@@ -186,7 +156,6 @@ impl Banner {
             title: filing.title.as_str().to_owned(),
             body: display_path(&filing.group, user_home),
             thread: filing.group.display().to_string(),
-            url: SessionUrl::of(session.metadata.id.clone()),
         }
     }
 
@@ -195,7 +164,6 @@ impl Banner {
         content.setTitle(&NSString::from_str(&self.title));
         content.setBody(&NSString::from_str(&self.body));
         content.setThreadIdentifier(&NSString::from_str(&self.thread));
-        carry_session_url(&content, &self.url.to_string());
         UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(&self.identifier),
             &content,
@@ -323,20 +291,17 @@ mod tests {
         }
     }
 
-    fn respond(action: &NSString, content: &UNNotificationContent) -> Vec<SessionUrl> {
+    fn respond(action: &NSString, banner_identifier: &NSString) -> Vec<SessionUrl> {
         let opener = RecordingOpener::default();
-        route_click(action, content, &opener);
+        route_click(action, banner_identifier, &opener);
         opener.opened.into_inner().unwrap()
     }
 
-    fn click(content: &UNNotificationContent) -> Vec<SessionUrl> {
-        respond(unsafe { UNNotificationDefaultActionIdentifier }, content)
-    }
-
-    fn content_carrying(url: &str) -> Retained<UNMutableNotificationContent> {
-        let content = UNMutableNotificationContent::new();
-        carry_session_url(&content, url);
-        content
+    fn click(banner_identifier: &NSString) -> Vec<SessionUrl> {
+        respond(
+            unsafe { UNNotificationDefaultActionIdentifier },
+            banner_identifier,
+        )
     }
 
     #[test]
@@ -349,7 +314,7 @@ mod tests {
         let request = Banner::for_session(&session, None).request();
 
         assert_eq!(
-            click(&request.content()),
+            click(&request.identifier()),
             ["obelus://session/ob-abc123".parse().unwrap()]
         );
     }
@@ -370,19 +335,17 @@ mod tests {
     }
 
     #[test]
-    fn clicking_a_notification_without_a_session_url_opens_nothing() {
-        assert_eq!(click(&UNMutableNotificationContent::new()), []);
-        assert_eq!(click(&content_carrying("https://example.com")), []);
+    fn clicking_a_notification_whose_identifier_is_not_a_session_id_opens_nothing() {
+        assert_eq!(click(&NSString::from_str("")), []);
+        assert_eq!(click(&NSString::from_str("obelus://session/ob-abc123")), []);
+        assert_eq!(click(&NSString::from_str("ob-ABC123")), []);
     }
 
     #[test]
     fn a_response_other_than_a_click_opens_nothing() {
         let dismissed = NSString::from_str("com.apple.UNNotificationDismissActionIdentifier");
 
-        assert_eq!(
-            respond(&dismissed, &content_carrying("obelus://session/ob-abc123")),
-            []
-        );
+        assert_eq!(respond(&dismissed, &NSString::from_str("ob-abc123")), []);
     }
 
     #[test]
@@ -415,7 +378,6 @@ mod tests {
                 title: "Spec for review".into(),
                 body: "~/src/obelus".into(),
                 thread: "/Users/me/src/obelus".into(),
-                url: "obelus://session/ob-abc123".parse().unwrap(),
             }
         );
     }

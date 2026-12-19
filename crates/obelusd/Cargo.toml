@@ -12,7 +12,7 @@ getrandom.workspace = true
 jiff.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSWorkspace"] }
-objc2-foundation = { workspace = true, features = ["NSBundle", "NSDictionary", "NSError", "NSURL"] }
+objc2-foundation = { workspace = true, features = ["NSBundle", "NSError", "NSURL"] }
 objc2-user-notifications = { workspace = true, features = ["UNNotification", "UNNotificationResponse"] }
 obelus-protocol.workspace = true
 serde.workspace = true
