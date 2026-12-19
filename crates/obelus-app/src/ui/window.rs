@@ -66,7 +66,7 @@ pub struct QueueWindow {
     pointings_started: u64,
     find_bar: Option<FindBar>,
     window_is_key: bool,
-    read_countdown: ReadCountdown,
+    read_countdown: ReadCountdown<Task<()>>,
     _rerender_on_link_change: Subscription,
     _rerender_on_queue_change: Subscription,
     _rerender_as_time_passes: Task<()>,
