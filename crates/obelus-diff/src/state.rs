@@ -6,9 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui_kit::base::{
-    TextSelection, TextSelectionContentKey, TextSelectionEvent, TextSelectionHandle,
-};
+use gpui_kit::base::{TextSelection, TextSelectionContentKey, TextSelectionHandle};
 use gpui_kit::{
     App, Context, ElementId, EventEmitter, FocusHandle, Focusable, HighlightStyle, ListAlignment,
     ListOffset, ListState, Pixels, ScrollHandle, SharedString, Size, Subscription, Task, Window,
@@ -19,6 +17,7 @@ use super::{
     DiffAnnotation, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     assembled_text::ShapedPieces,
     code_layer::CodeGeometry,
+    line_selection::{LineSelectionChange, LineSelectionState, range_between},
     presentation::{DiffSyntaxHighlighter, FilePresentation},
 };
 
@@ -161,9 +160,7 @@ pub struct DiffState {
     text_selection: TextSelectionHandle,
     geometry: Rc<RefCell<CodeGeometry>>,
     pieces: Rc<RefCell<ShapedPieces>>,
-    line_selection: Option<DiffLineRange>,
-    line_selection_anchor: Option<DiffLinePosition>,
-    line_selection_cursor: Option<DiffLinePosition>,
+    line_selection_state: LineSelectionState,
     selecting_lines: bool,
     syntax_highlighter: Option<DiffSyntaxHighlighter>,
     presentations: Vec<Option<Arc<FilePresentation>>>,
@@ -240,23 +237,10 @@ impl DiffState {
         let _text_selection_subscription = text_selection.subscribe(
             move |event, cx| {
                 let _ = weak.update(cx, |state, cx| {
-                    if !state.text_selection.has_local_selection(cx) {
-                        match event {
-                            TextSelectionEvent::SelectionChanged(Some(_)) => {
-                                let changed = state.line_selection.take().is_some();
-                                state.line_selection_anchor = None;
-                                state.line_selection_cursor = None;
-                                if changed {
-                                    cx.emit(DiffEvent::LineSelectionChanged(None));
-                                }
-                            }
-                            TextSelectionEvent::Cleared
-                                if state.line_selection.take().is_some() =>
-                            {
-                                cx.emit(DiffEvent::LineSelectionChanged(None));
-                            }
-                            _ => {}
-                        }
+                    if let LineSelectionChange::Changed =
+                        state.line_selection_state.follow_text_selection(event, cx)
+                    {
+                        cx.emit(DiffEvent::LineSelectionChanged(None));
                     }
                     cx.notify();
                 });
@@ -293,12 +277,10 @@ impl DiffState {
             list,
             horizontal_scroll: ScrollHandle::new(),
             focus,
-            text_selection,
+            text_selection: text_selection.clone(),
             geometry,
             pieces: Rc::default(),
-            line_selection: None,
-            line_selection_anchor: None,
-            line_selection_cursor: None,
+            line_selection_state: LineSelectionState::claiming(text_selection),
             selecting_lines: false,
             syntax_highlighter: None,
             viewport: Size::default(),
@@ -371,7 +353,7 @@ impl DiffState {
         self.context_lines
     }
     pub fn line_selection(&self) -> Option<DiffLineRange> {
-        self.line_selection.clone()
+        self.line_selection_state.range().cloned()
     }
     pub fn is_file_collapsed(&self, path: &str) -> bool {
         self.collapsed.contains(path)
@@ -527,18 +509,13 @@ impl DiffState {
 
     pub fn set_line_selection(&mut self, range: Option<DiffLineRange>, cx: &mut Context<Self>) {
         let range = range.and_then(|range| self.clip_range(&range));
-        if self.line_selection == range {
-            return;
+        if let LineSelectionChange::Changed = self.line_selection_state.replace(range, cx) {
+            cx.notify();
         }
-        self.line_selection_anchor = range.as_ref().map(DiffLineRange::start_position);
-        self.line_selection_cursor = range.as_ref().map(DiffLineRange::end_position);
-        self.text_selection.set_local_selection(range.is_some(), cx);
-        self.line_selection = range;
-        cx.notify();
     }
 
     pub fn selected_text(&self, cx: &App) -> String {
-        if self.text_selection.has_local_selection(cx)
+        if self.line_selection_state.holds_the_claim(cx)
             && let Some(selected) = self.resolved_line_selection()
         {
             return match selected {
@@ -731,8 +708,9 @@ impl DiffState {
             return;
         }
         let anchor = self
-            .line_selection_anchor
-            .clone()
+            .line_selection_state
+            .anchor()
+            .cloned()
             .filter(|anchor| extend && self.can_extend(anchor, &position))
             .unwrap_or_else(|| position.clone());
         TextSelection::clear(window, cx);
@@ -749,12 +727,12 @@ impl DiffState {
         position: DiffLinePosition,
         cx: &mut Context<Self>,
     ) {
-        let Some(anchor) = self.line_selection_anchor.clone() else {
+        let Some(anchor) = self.line_selection_state.anchor().cloned() else {
             return;
         };
         if !self.selecting_lines
             || !self.can_extend(&anchor, &position)
-            || self.line_selection_cursor.as_ref() == Some(&position)
+            || self.line_selection_state.cursor() == Some(&position)
             || self.line_index(&position).is_none()
         {
             return;
@@ -771,7 +749,7 @@ impl DiffState {
         if !std::mem::take(&mut self.selecting_lines) {
             return;
         }
-        if let Some(range) = self.line_selection.clone() {
+        if let Some(range) = self.line_selection_state.range().cloned() {
             cx.emit(DiffEvent::LineSelectionEnded(range));
         }
     }
@@ -800,8 +778,8 @@ impl DiffState {
         };
         let count = self.files[file].lines_count(side);
         let ix = self
-            .line_selection_cursor
-            .as_ref()
+            .line_selection_state
+            .cursor()
             .filter(|position| {
                 position.side() == side && self.file_ix(position.path()) == Some(file)
             })
@@ -810,8 +788,9 @@ impl DiffState {
             .unwrap_or(0);
         let position = self.position(file, side, ix);
         let anchor = self
-            .line_selection_anchor
-            .clone()
+            .line_selection_state
+            .anchor()
+            .cloned()
             .filter(|anchor| extend && anchor.path() == position.path())
             .unwrap_or_else(|| position.clone());
         TextSelection::clear(window, cx);
@@ -839,7 +818,7 @@ impl DiffState {
     }
 
     pub(crate) fn resolved_line_selection(&self) -> Option<ResolvedLineSelection> {
-        let range = self.line_selection.as_ref()?;
+        let range = self.line_selection_state.range()?;
         let file = self.file_ix(range.path())?;
         if range.is_single_side() {
             let (start, end) = (
@@ -963,10 +942,10 @@ impl DiffState {
 
     fn active_side(&self, cx: &App) -> Option<(usize, DiffSide)> {
         let (file, side) = self
-            .line_selection_cursor
-            .as_ref()
+            .line_selection_state
+            .cursor()
             .and_then(|cursor| Some((self.file_ix(cursor.path())?, Some(cursor.side()))))
-            .filter(|_| self.line_selection.is_some())
+            .filter(|_| self.line_selection_state.range().is_some())
             .or_else(|| {
                 super::text_selection::text_selection_source_range(&self.text_selection, cx)
                     .map(|(file, side, _)| (file, Some(side)))
@@ -1000,13 +979,8 @@ impl DiffState {
         cursor: DiffLinePosition,
         cx: &mut Context<Self>,
     ) -> DiffLineRange {
-        let range = range_between(&anchor, &cursor);
-        let changed = self.line_selection.as_ref() != Some(&range);
-        self.line_selection = Some(range.clone());
-        self.line_selection_anchor = Some(anchor);
-        self.line_selection_cursor = Some(cursor);
-        self.text_selection.set_local_selection(true, cx);
-        if changed {
+        let (range, change) = self.line_selection_state.select(anchor, cursor, cx);
+        if let LineSelectionChange::Changed = change {
             cx.emit(DiffEvent::LineSelectionChanged(Some(range.clone())));
         }
         cx.notify();
@@ -1214,25 +1188,6 @@ impl DiffState {
                 }
             }
         });
-    }
-}
-
-fn range_between(anchor: &DiffLinePosition, cursor: &DiffLinePosition) -> DiffLineRange {
-    if anchor.side() == cursor.side() {
-        DiffLineRange::new(
-            cursor.path().clone(),
-            cursor.side(),
-            anchor.line().min(cursor.line()),
-            anchor.line().max(cursor.line()),
-        )
-    } else {
-        DiffLineRange::new(
-            cursor.path().clone(),
-            anchor.side(),
-            anchor.line(),
-            cursor.line(),
-        )
-        .with_end_side(cursor.side())
     }
 }
 

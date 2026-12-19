@@ -13,6 +13,7 @@ mod highlight_layers;
 mod language_name;
 mod line_columns;
 mod line_counts;
+mod line_selection;
 mod painted_row;
 mod parser;
 #[cfg(test)]
@@ -1456,6 +1457,8 @@ mod decoration_tests;
 mod header_tests;
 #[cfg(test)]
 mod highlight_layers_tests;
+#[cfg(test)]
+mod line_selection_tests;
 #[cfg(test)]
 mod newline_tests;
 #[cfg(test)]
