@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: low
 created_at: 2026-12-19T18:57:10Z
-updated_at: 2026-12-19T18:57:10Z
+updated_at: 2026-12-20T10:20:32Z
 parent: obelus-2au4
 ---
 
@@ -17,3 +17,8 @@ Spawned by obelus-160k (ontological review, pre-existing).
 ## Todo
 - [ ] Rename window.rs's `wait_for` into the `wait_until_*` family
 - [ ] Decide whether queue_window.rs's reconnect-interval sleep should use `settle_holding`
+
+
+## Update (2026-12-20)
+
+This is related to obelus-ai8q (shared obelus-app test support, epic obelus-04d3), which may complete the rename.

@@ -1,0 +1,13 @@
+id: no-reexport
+valid:
+  - 'use std::fmt;'
+  - 'use crate::queue::PendingOrder;'
+  - 'pub mod queue;'
+  - 'pub(crate) mod content;'
+  - 'fn f() { use std::fmt::Write; }'
+invalid:
+  - 'pub use queue::PendingOrder;'
+  - 'pub(crate) use queue::PendingOrder;'
+  - 'pub(super) use super::content::*;'
+  - 'pub use theme::install as install_theme;'
+  - 'pub use crate::ui::{annotation_id::AnnotationId, diff::START_COMMENT};'

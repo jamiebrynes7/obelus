@@ -1024,7 +1024,10 @@ fn pinned_slide(next_header: Option<usize>, bar: Option<Pixels>, list: &ListStat
     if gap < bar { gap - bar } else { px(0.) }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a free render fn over CodePresentation; becomes a method that drops the code argument"
+)]
 fn render_pinned_header(
     file: usize,
     strip_width: Pixels,
@@ -1348,7 +1351,10 @@ impl LineLook {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "threads a (file, side, line) triple that a LineId would carry"
+)]
 fn line_extras(
     file: usize,
     side: DiffSide,

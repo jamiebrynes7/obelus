@@ -1,9 +1,13 @@
 # obelus
 
-Freshness: 2026-12-16
+Freshness: 2026-12-20
 
 A native macOS review queue for coding agents (Rust, gpui). Design:
 `docs/specs/2026-11-28-obelus.md`. Work is tracked with beans in `.beans/`.
+
+Domain words are defined in `docs/vocabulary.md`, which is current. Specs record decisions at a
+point in time and keep the words of their day. A change that adds or renames a concept updates
+the vocabulary in the same commit.
 
 ## Commands
 
@@ -51,6 +55,14 @@ covering every tracked `.rs`, `.nix`, `.yml` and `.yaml` file except `.beans.yml
 beans CLI generates. Run the rule tests with
 `direnv exec . ast-grep test --skip-snapshot-tests`. `--no-ignore hidden` on the scan is what
 brings `.github/` in.
+
+### Code style
+
+`docs/code-style.md` covers how Rust here is organized and written: constructors and methods
+over free functions, module grouping, no re-exports, names that don't stand in for comments, and
+domain logic kept apart from gpui. Follow it in new code. ast-grep and clippy (workspace
+`[lints]`) enforce part of it. Some ast-grep rules carry a ratchet `ignores:` list of files that
+broke the rule when it landed. Delete a file's entry when you fix it, and never add one.
 
 ### User reviews go through obelus
 

@@ -20,3 +20,6 @@ unicode-width.workspace = true
 anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui-platform = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

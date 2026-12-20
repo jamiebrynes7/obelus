@@ -1,0 +1,10 @@
+id: no-sibling-test-module
+valid:
+  - '#[cfg(test)] mod tests;'
+  - '#[cfg(test)] mod tests { use super::*; }'
+  - 'mod test_support;'
+  - 'mod contests;'
+invalid:
+  - '#[cfg(test)] mod parser_tests;'
+  - 'mod scroll_tests;'
+  - '#[cfg(test)] mod copy_tests { use super::*; }'
