@@ -763,8 +763,10 @@ fn clicking_an_excerpt_scrolls_the_doc_to_its_block_and_points_it_out_for_a_mome
     let (window, _) = start_annotating(&daemon, &long_doc, cx);
     let deep_block_in_view = |window: &Window| {
         let doc = window.find("markdown-doc").bounds();
-        let shown = window.find(("block", DEEP_BLOCK)).bounds();
-        doc.top() <= shown.top() && shown.bottom() <= doc.bottom()
+        window.try_find(("block", DEEP_BLOCK)).is_some_and(|block| {
+            let shown = block.bounds();
+            doc.top() <= shown.top() && shown.bottom() <= doc.bottom()
+        })
     };
     wait_until(cx, window, "the deep block is scrolled to", |window, cx| {
         let in_view = deep_block_in_view(window);
@@ -826,6 +828,70 @@ fn clicking_an_excerpt_scrolls_the_doc_to_its_block_and_points_it_out_for_a_mome
         window,
         "the block stops being pointed out",
         |window, _| window.try_find("pointed-out-block").is_none(),
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_the_excerpt_of_a_block_taller_than_the_doc_scrolls_to_its_start(
+    cx: &mut TestAppContext,
+) {
+    const TALL_BLOCK: usize = 30;
+    let daemon = TestDaemon::start();
+    let filler: String = (0..TALL_BLOCK)
+        .map(|n| format!("Paragraph {n}.\n\n"))
+        .collect();
+    let code: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+    let doc = format!("{filler}```\n{code}```\n\nThe end.\n");
+    let (window, _) = start_annotating(&daemon, &doc, cx);
+    let tall_block_top_below_doc_top = |window: &Window| {
+        let doc = window.find("markdown-doc").bounds();
+        window
+            .try_find(("block", TALL_BLOCK))
+            .map(|block| block.bounds().top() - doc.top())
+    };
+    wait_until(
+        cx,
+        window,
+        "the tall block starts near the doc's top",
+        |window, cx| {
+            let near_top = tall_block_top_below_doc_top(window)
+                .is_some_and(|below| px(0.) <= below && below <= px(100.));
+            if !near_top {
+                window.scroll(
+                    "markdown-doc",
+                    ScrollDelta::Pixels(point(px(0.), px(-40.))),
+                    cx,
+                );
+            }
+            near_top
+        },
+    );
+    comment_on(cx, window, TALL_BLOCK, 0, "split this");
+    act(cx, window, |window, cx| {
+        window.scroll(
+            "markdown-doc",
+            ScrollDelta::Pixels(point(px(0.), px(10_000.))),
+            cx,
+        )
+    });
+    wait_until(
+        cx,
+        window,
+        "the tall block is scrolled away",
+        |window, _| tall_block_top_below_doc_top(window).is_none(),
+    );
+
+    act(cx, window, |window, cx| {
+        window
+            .within(AnnotationId::Drafted(0).listed())
+            .click("comment-excerpt", cx)
+    });
+
+    wait_until(
+        cx,
+        window,
+        "the tall block starts at the doc's top",
+        |window, _| tall_block_top_below_doc_top(window).is_some_and(|below| below.abs() < px(1.)),
     );
 }
 
