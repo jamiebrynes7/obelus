@@ -1,13 +1,13 @@
 mod annotation;
 mod annotation_card;
 pub(crate) mod annotation_id;
+mod block_scroller;
 mod change_colors;
 mod column;
 mod comments_column;
 mod content;
 mod decision_draft;
 pub(crate) mod diff;
-mod doc_rows;
 mod drawn_image;
 mod excerpt;
 mod file_change;

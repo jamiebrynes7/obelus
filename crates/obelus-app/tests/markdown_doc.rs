@@ -302,3 +302,46 @@ fn each_block_is_labelled_with_its_accessible_name(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn only_the_blocks_near_the_viewport_of_a_long_doc_are_drawn(cx: &mut TestAppContext) {
+    const FAR_BLOCK: usize = 150;
+    let daemon = TestDaemon::start();
+    let doc: String = (0..=FAR_BLOCK)
+        .map(|n| format!("Paragraph {n}.\n\n"))
+        .collect();
+    let id = file_doc(&daemon, "Long", &doc);
+    let window = start_app(daemon.home(), cx);
+    wait_until(cx, window, "the session is listed", |window, _| {
+        listed_titles(window).len() == 1
+    });
+    click(cx, window, &id);
+
+    wait_until(cx, window, "the top of the doc is drawn", |window, _| {
+        window.try_find(("block", 0usize)).is_some()
+    });
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find(("block", FAR_BLOCK)).is_none());
+    })
+    .unwrap();
+    wait_until(
+        cx,
+        window,
+        "the far block is drawn once scrolled to",
+        |window, cx| {
+            let drawn = window.try_find(("block", FAR_BLOCK)).is_some();
+            if !drawn {
+                window.scroll(
+                    "markdown-doc",
+                    gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-2_000.))),
+                    cx,
+                );
+            }
+            drawn
+        },
+    );
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find(("block", 0usize)).is_none());
+    })
+    .unwrap();
+}

@@ -8,14 +8,17 @@ use crate::content::AnnotatedDoc;
 use crate::ui::annotation::DocAnchor;
 
 #[derive(Debug, Default)]
-pub struct OutlinedRegions<'a> {
-    regions: Vec<(usize, &'a ImageRegion)>,
+pub struct OutlinedRegions {
+    regions: Vec<(usize, ImageRegion)>,
 }
 
-impl<'a> OutlinedRegions<'a> {
-    pub fn of(regions: impl IntoIterator<Item = (usize, &'a ImageRegion)>) -> Self {
+impl OutlinedRegions {
+    pub fn of<'a>(regions: impl IntoIterator<Item = (usize, &'a ImageRegion)>) -> Self {
         Self {
-            regions: regions.into_iter().collect(),
+            regions: regions
+                .into_iter()
+                .map(|(block, region)| (block, region.clone()))
+                .collect(),
         }
     }
 

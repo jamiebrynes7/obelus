@@ -117,7 +117,7 @@ fn no_headings(cx: &App) -> AnyElement {
 }
 
 fn contents_entry(entry: ContentsEntry, shown: &ShownDoc, cx: &App) -> AnyElement {
-    let rows = shown.rows();
+    let scroller = shown.block_scroller();
     let block = entry.block;
     let title = SharedString::from(entry.title.clone());
     ListItem::new(("contents-entry", block))
@@ -139,7 +139,7 @@ fn contents_entry(entry: ContentsEntry, shown: &ShownDoc, cx: &App) -> AnyElemen
                 .when(entry.commented, |row| row.child(commented_section_mark(cx))),
         )
         .on_click(move |_, window, _| {
-            rows.scroll_block_to_top(block);
+            scroller.scroll_block_to_top(block);
             window.refresh();
         })
         .into_any_element()

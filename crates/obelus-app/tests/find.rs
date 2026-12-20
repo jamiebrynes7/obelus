@@ -478,8 +478,10 @@ fn the_current_match_of_a_long_doc_is_scrolled_into_view(cx: &mut TestAppContext
 
 fn shown_within_the_doc(window: &Window, block: &ElementId) -> bool {
     let doc = window.find("markdown-doc").bounds();
-    let block = window.find(block.clone()).bounds();
-    block.top() >= doc.top() && block.bottom() <= doc.bottom()
+    window.try_find(block.clone()).is_some_and(|block| {
+        let block = block.bounds();
+        block.top() >= doc.top() && block.bottom() <= doc.bottom()
+    })
 }
 
 fn source_lines_now(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {

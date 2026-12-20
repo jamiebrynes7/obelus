@@ -1,5 +1,5 @@
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window};
+use gpui_kit::{AnyWindowHandle, App, AppContext, ElementId, Role, TestAppContext, Window, px};
 use obelus_app::test_support::{
     AnnotationId, listed_titles, session_row_id, start_app, wait_until,
 };
@@ -123,8 +123,12 @@ fn clicking_an_entry_scrolls_its_heading_to_the_top_of_the_doc(cx: &mut TestAppC
     );
     let heading_at_top = |window: &Window| {
         let doc = window.find("markdown-doc").bounds();
-        let heading = window.find(("block", FAR_HEADING)).bounds();
-        doc.top() <= heading.top() && heading.top() <= doc.top() + doc.size.height / 4.
+        window
+            .try_find(("block", FAR_HEADING))
+            .is_some_and(|heading| {
+                let heading = heading.bounds();
+                (heading.top() - doc.top()).abs() < px(1.)
+            })
     };
     act(cx, window, |window, _| assert!(!heading_at_top(window)));
 

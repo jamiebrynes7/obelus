@@ -3,8 +3,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Pixels, Role,
-    SharedString, Styled, TestSupportExt, div, prelude::*, px, relative, transparent_black,
+    AnyElement, App, ClickEvent, Context, Div, Empty, IntoElement, ParentElement, Pixels, Role,
+    SharedString, Styled, TestSupportExt, div, list, prelude::*, px, relative, transparent_black,
 };
 use obelus_protocol::Annotation;
 
@@ -90,7 +90,7 @@ fn excerpt_of(anchor: &DocAnchor, shown: &ShownDoc, cx: &App) -> Excerpt {
     })
 }
 
-fn outlined_in(draft: &DecisionDraft) -> OutlinedRegions<'_> {
+fn outlined_in(draft: &DecisionDraft) -> OutlinedRegions {
     OutlinedRegions::of(draft.annotations().iter().filter_map(|annotation| {
         let anchor = annotation.anchor.on_doc()?;
         Some((anchor.block(), anchor.image_region()?))
@@ -158,40 +158,30 @@ pub fn annotate_view(
         cx,
     );
     shown.comments_list().forget_all_but(&commented);
-    let blocks = (0..doc.blocks().len()).map(|index| {
-        let state = ref_state(commentable, &commenting, DocRef::block(index));
-        let previous = index
-            .checked_sub(1)
-            .map(|previous| doc.blocks()[previous].kind);
-        let block = BlockView {
-            index,
-            state,
-            commented: commented.contains(&index),
-            commentable,
-            pointed_out: shown.pointed_out_block() == Some(index),
-            scale_factor,
-        };
-        doc_row(markdown_block(shown, block, &commenting, &outlined, cx)).map(|row| {
-            match space_before(previous, doc.blocks()[index].kind) {
-                Spacing::None => row,
-                Spacing::WithinList => row.mt_1(),
-                Spacing::BetweenBlocks => row.mt_3(),
-                Spacing::AfterFrontMatter => row.mt_8(),
-            }
-        })
-    });
+    let inputs = BlockViewInputs {
+        commentable,
+        commenting,
+        outlined,
+        commented,
+        scale_factor,
+    };
+    let rows = list(
+        shown.block_list().clone(),
+        cx.processor(
+            move |queue_window, index, _, cx| match queue_window.shown_doc() {
+                Some(shown) => block_row(shown, &inputs, index, cx),
+                None => Empty.into_any_element(),
+            },
+        ),
+    )
+    .size_full()
+    .px(MARK_GUTTER);
     let document = div()
         .id("markdown-doc")
         .role(Role::Document)
         .test_support()
         .size_full()
-        .overflow_y_scroll()
-        .track_scroll(shown.scroll())
-        .flex()
-        .flex_col()
-        .py_6()
-        .px(MARK_GUTTER)
-        .children(blocks);
+        .child(rows);
     let empty_hint = if commentable {
         EmptyHint::ClickToComment
     } else {
@@ -217,6 +207,48 @@ pub fn annotate_view(
             empty_hint,
             cx,
         ))
+        .into_any_element()
+}
+
+struct BlockViewInputs {
+    commentable: bool,
+    commenting: Vec<DocRef>,
+    outlined: OutlinedRegions,
+    commented: Vec<usize>,
+    scale_factor: f32,
+}
+
+fn block_row(
+    shown: &ShownDoc,
+    inputs: &BlockViewInputs,
+    index: usize,
+    cx: &Context<QueueWindow>,
+) -> AnyElement {
+    let blocks = shown.annotated().doc.blocks();
+    let state = ref_state(inputs.commentable, &inputs.commenting, DocRef::block(index));
+    let next = blocks.get(index + 1).map(|next| next.kind);
+    let block = BlockView {
+        index,
+        state,
+        commented: inputs.commented.contains(&index),
+        commentable: inputs.commentable,
+        pointed_out: shown.pointed_out_block() == Some(index),
+        scale_factor: inputs.scale_factor,
+    };
+    let row = doc_row(markdown_block(
+        shown,
+        block,
+        &inputs.commenting,
+        &inputs.outlined,
+        cx,
+    ));
+    let row = match space_after(blocks[index].kind, next) {
+        Spacing::WithinList => row.pb_1(),
+        Spacing::BetweenBlocks => row.pb_3(),
+        Spacing::AfterFrontMatter => row.pb_8(),
+        Spacing::EndOfDoc => row.pb_6(),
+    };
+    row.when(index == 0, |first| first.pt_6())
         .into_any_element()
 }
 
@@ -623,18 +655,18 @@ fn ref_frame(outset: Pixels) -> Div {
 }
 
 enum Spacing {
-    None,
     WithinList,
     BetweenBlocks,
     AfterFrontMatter,
+    EndOfDoc,
 }
 
-fn space_before(previous: Option<BlockKind>, kind: BlockKind) -> Spacing {
-    match (previous, kind) {
-        (None, _) => Spacing::None,
-        (Some(BlockKind::ListItem), BlockKind::ListItem) => Spacing::WithinList,
-        (Some(BlockKind::FrontMatter), _) => Spacing::AfterFrontMatter,
-        (Some(_), _) => Spacing::BetweenBlocks,
+fn space_after(kind: BlockKind, next: Option<BlockKind>) -> Spacing {
+    match (kind, next) {
+        (_, None) => Spacing::EndOfDoc,
+        (BlockKind::ListItem, Some(BlockKind::ListItem)) => Spacing::WithinList,
+        (BlockKind::FrontMatter, Some(_)) => Spacing::AfterFrontMatter,
+        (_, Some(_)) => Spacing::BetweenBlocks,
     }
 }
 
@@ -666,12 +698,7 @@ fn content_ref(
     scale_factor: f32,
     cx: &Context<QueueWindow>,
 ) -> Option<AnyElement> {
-    let text_view = |text| {
-        let rows = shown.rows();
-        TextView::new(text)
-            .on_reveal(move |line, window, _| rows.bring_into_view(line, window))
-            .into_any_element()
-    };
+    let text_view = |text| TextView::new(text).into_any_element();
     let image_row = |images| {
         drawn_image_row(doc_ref, images, outlined, scale_factor, cx).map(|row| match alignment {
             CellAlignment::Start => row,

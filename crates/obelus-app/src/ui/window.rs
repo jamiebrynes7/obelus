@@ -17,6 +17,7 @@ use crate::daemon::{Connection, Link};
 use crate::queue::{DecidedIds, PendingOrder, READ_AFTER, ReadCountdown, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
+use crate::ui::block_scroller::Fit;
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
 use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision, reviewed_files_of};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
@@ -67,12 +68,9 @@ pub struct QueueWindow {
     find_bar: Option<FindBar>,
     window_is_key: bool,
     read_countdown: ReadCountdown<Task<()>>,
-    _rerender_on_link_change: Subscription,
-    _rerender_on_queue_change: Subscription,
+    drawn_at_scale: f32,
     _rerender_as_time_passes: Task<()>,
-    _keeps_focus_within_the_window: Subscription,
-    _recolors_found_matches: Subscription,
-    _runs_read_countdown_while_key: Subscription,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl QueueWindow {
@@ -126,6 +124,9 @@ impl QueueWindow {
                     this.read_countdown.rewind();
                 }
             });
+        let remeasures_docs_at_a_new_scale = cx.observe_window_bounds(window, |this, window, _| {
+            this.follow_scale_factor(window.scale_factor())
+        });
         let last_seen_pending_order = PendingOrder::of(queue.read(cx));
         let last_seen_decided_ids = DecidedIds::of(queue.read(cx));
         Self {
@@ -148,12 +149,26 @@ impl QueueWindow {
             find_bar: None,
             window_is_key: window.is_window_active(),
             read_countdown: ReadCountdown::default(),
-            _rerender_on_link_change: rerender_on_link_change,
-            _rerender_on_queue_change: rerender_on_queue_change,
+            drawn_at_scale: window.scale_factor(),
             _rerender_as_time_passes: rerender_as_time_passes,
-            _keeps_focus_within_the_window: keeps_focus_within_the_window,
-            _recolors_found_matches: recolors_found_matches,
-            _runs_read_countdown_while_key: runs_read_countdown_while_key,
+            _subscriptions: vec![
+                rerender_on_link_change,
+                rerender_on_queue_change,
+                keeps_focus_within_the_window,
+                recolors_found_matches,
+                runs_read_countdown_while_key,
+                remeasures_docs_at_a_new_scale,
+            ],
+        }
+    }
+
+    fn follow_scale_factor(&mut self, scale_factor: f32) {
+        if self.drawn_at_scale == scale_factor {
+            return;
+        }
+        self.drawn_at_scale = scale_factor;
+        if let Some(doc) = self.shown_doc() {
+            doc.remeasure_every_block();
         }
     }
 
@@ -560,7 +575,9 @@ impl QueueWindow {
         let Some(shown) = self.shown_doc_of_mut(&id) else {
             return;
         };
-        shown.rows().bring_block_into_view(block);
+        shown
+            .block_scroller()
+            .bring_block_into_view(block, Fit::Whole);
         let pointed_out = shown.point_out(block, pointing);
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -607,7 +624,7 @@ impl QueueWindow {
         Some(annotated)
     }
 
-    fn shown_doc(&self) -> Option<&ShownDoc> {
+    pub(crate) fn shown_doc(&self) -> Option<&ShownDoc> {
         match &self.open_session {
             OpenSession::Showing { content, .. } => content.shown_doc(),
             _ => None,
@@ -811,6 +828,9 @@ impl QueueWindow {
         if let Some(doc) = self.shown_doc_mut() {
             doc.follow_texts_once(|doc_ref, text| {
                 cx.observe(text, move |this, _, cx| {
+                    if let Some(doc) = this.shown_doc_mut() {
+                        doc.remeasure_if_text_changed(doc_ref, cx);
+                    }
                     this.find_again_once_a_text_changed(doc_ref, cx)
                 })
             });

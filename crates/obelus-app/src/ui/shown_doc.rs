@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::text::{RangeHighlight, RenderedText, TextViewState};
-use gpui_kit::{App, AppContext, Entity, ScrollHandle, Subscription};
+use gpui_kit::{App, AppContext, Entity, ListAlignment, ListState, Subscription, px};
 
 use crate::content::{AnnotatedDoc, DocImage, DocRef, ImagesRef};
+use crate::ui::block_scroller::{BlockScroller, Fit};
 use crate::ui::comments_column::CommentsList;
-use crate::ui::doc_rows::DocRows;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::excerpt::first_non_blank_line;
 use crate::ui::find_query::FindQuery;
@@ -22,9 +22,11 @@ pub enum ContentRef<'a> {
     TextAndImages(&'a Entity<TextViewState>, Vec<DrawnImage<'a>>),
 }
 
+const LAID_OUT_BEYOND_THE_VIEWPORT_PX: f32 = 400.;
+
 pub struct ShownDoc {
     annotated: AnnotatedDoc,
-    scroll: ScrollHandle,
+    block_list: ListState,
     comments_list: CommentsList,
     texts: Vec<(DocRef, Entity<TextViewState>)>,
     text_index: HashMap<DocRef, usize>,
@@ -33,7 +35,8 @@ pub struct ShownDoc {
     lightbox: Option<Lightbox>,
     matches: Matches<DocMatch>,
     searched: HashMap<DocRef, RenderedText>,
-    refind_on_text_change: Option<Vec<Subscription>>,
+    measured: HashMap<DocRef, RenderedText>,
+    text_followers: Option<Vec<Subscription>>,
     pointed_out: Option<PointedOut>,
 }
 
@@ -66,9 +69,19 @@ impl ShownDoc {
             .enumerate()
             .map(|(index, (doc_ref, _))| (*doc_ref, index))
             .collect();
+        let measured = texts
+            .iter()
+            .map(|(doc_ref, text)| (*doc_ref, text.read(cx).rendered_text()))
+            .collect();
+        let block_list = ListState::new(
+            annotated.doc.blocks().len(),
+            ListAlignment::Top,
+            px(LAID_OUT_BEYOND_THE_VIEWPORT_PX),
+        )
+        .measure_all();
         Self {
             annotated,
-            scroll: ScrollHandle::new(),
+            block_list,
             comments_list: CommentsList::default(),
             texts,
             text_index,
@@ -77,7 +90,8 @@ impl ShownDoc {
             lightbox: None,
             matches: Matches::default(),
             searched: HashMap::new(),
-            refind_on_text_change: None,
+            measured,
+            text_followers: None,
             pointed_out: None,
         }
     }
@@ -91,9 +105,32 @@ impl ShownDoc {
     }
 
     pub fn image_loaded(&mut self, name: &str, load: ImageLoad) {
-        if let Some(loading) = self.image_loads.get_mut(name) {
-            *loading = load;
+        let Some(loading) = self.image_loads.get_mut(name) else {
+            return;
+        };
+        *loading = load;
+        let drawing: BTreeSet<_> = self
+            .annotated
+            .doc
+            .images_in_order()
+            .filter(|(_, image)| &*image.name == name)
+            .map(|(block, _)| block)
+            .collect();
+        for block in drawing {
+            self.block_list.remeasure_items(block..block + 1);
         }
+    }
+
+    pub(crate) fn remeasure_if_text_changed(&mut self, doc_ref: DocRef, cx: &App) {
+        let Some(rendered) = self.rendered_now(doc_ref, cx) else {
+            return;
+        };
+        if self.measured.get(&doc_ref) == Some(&rendered) {
+            return;
+        }
+        self.measured.insert(doc_ref, rendered);
+        self.block_list
+            .remeasure_items(doc_ref.block..doc_ref.block + 1);
     }
 
     pub fn open_lightbox(&mut self, in_doc_order: usize) -> Option<&mut Lightbox> {
@@ -231,12 +268,16 @@ impl ShownDoc {
         &self.annotated
     }
 
-    pub fn scroll(&self) -> &ScrollHandle {
-        &self.scroll
+    pub(crate) fn remeasure_every_block(&self) {
+        self.block_list.remeasure();
     }
 
-    pub fn rows(&self) -> DocRows {
-        DocRows::leading_blocks_of(&self.scroll)
+    pub(crate) fn block_list(&self) -> &ListState {
+        &self.block_list
+    }
+
+    pub(crate) fn block_scroller(&self) -> BlockScroller {
+        BlockScroller::of(&self.block_list)
     }
 
     pub fn comments_list(&self) -> &CommentsList {
@@ -247,13 +288,13 @@ impl ShownDoc {
         &mut self,
         mut follow: impl FnMut(DocRef, &Entity<TextViewState>) -> Subscription,
     ) {
-        if self.refind_on_text_change.is_none() {
+        if self.text_followers.is_none() {
             let followers = self
                 .texts
                 .iter()
                 .map(|(doc_ref, text)| follow(*doc_ref, text))
                 .collect();
-            self.refind_on_text_change = Some(followers);
+            self.text_followers = Some(followers);
         }
     }
 
@@ -261,14 +302,13 @@ impl ShownDoc {
         let Some(searched) = self.searched.get(&doc_ref) else {
             return false;
         };
-        let Some((_, text)) = self
-            .text_index
-            .get(&doc_ref)
-            .and_then(|&index| self.texts.get(index))
-        else {
-            return false;
-        };
-        *searched != text.read(cx).rendered_text()
+        self.rendered_now(doc_ref, cx)
+            .is_some_and(|rendered| *searched != rendered)
+    }
+
+    fn rendered_now(&self, doc_ref: DocRef, cx: &App) -> Option<RenderedText> {
+        let (_, text) = self.texts.get(*self.text_index.get(&doc_ref)?)?;
+        Some(text.read(cx).rendered_text())
     }
 
     pub fn find_in_place(&mut self, query: &FindQuery, cx: &mut App) {
@@ -343,6 +383,8 @@ impl ShownDoc {
         let Some((doc_ref, text)) = self.texts.get(current.text) else {
             return;
         };
+        self.block_scroller()
+            .bring_block_into_view(doc_ref.block, Fit::Partly);
         let range = current.range.clone();
         text.update(cx, |text, cx| {
             if let Err(error) = text.reveal_range(range, cx) {
@@ -402,11 +444,136 @@ mod tests {
     use std::path::PathBuf;
     use std::rc::Rc;
 
-    use gpui_kit::TestAppContext;
+    use std::cell::RefCell;
+
+    use gpui_kit::{
+        AnyWindowHandle, Context, IntoElement, ParentElement, Pixels, Render, Styled,
+        TestAppContext, Window, div, list,
+    };
 
     use super::*;
     use crate::content::MarkdownDoc;
+    use crate::test_support::settle;
     use crate::ui::find_query::MatchCase;
+
+    const BLOCK_HEIGHT: Pixels = px(100.);
+    const FAR_BLOCK: usize = 55;
+    const FAR_IMAGE: &str = "far.png";
+
+    struct BlocksOfHeights {
+        blocks: ListState,
+        heights: Rc<RefCell<Vec<Pixels>>>,
+    }
+
+    impl Render for BlocksOfHeights {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let heights = Rc::clone(&self.heights);
+            div().size_full().child(
+                list(self.blocks.clone(), move |index, _, _| {
+                    div().h(heights.borrow()[index]).into_any_element()
+                })
+                .size_full(),
+            )
+        }
+    }
+
+    struct Drawn {
+        doc: ShownDoc,
+        heights: Rc<RefCell<Vec<Pixels>>>,
+        window: AnyWindowHandle,
+    }
+
+    impl Drawn {
+        fn scrollable_height(&self) -> Pixels {
+            self.doc.block_list().max_offset_for_scrollbar().y
+        }
+
+        fn grow_far_block(&self) {
+            self.heights.borrow_mut()[FAR_BLOCK] = BLOCK_HEIGHT * 3.;
+        }
+    }
+
+    fn drawn_with_a_far_image(cx: &mut TestAppContext) -> Drawn {
+        cx.update(gpui_kit::init);
+        cx.update(obelus_diff::init);
+        let filler: String = (0..FAR_BLOCK)
+            .map(|n| format!("Paragraph {n}.\n\n"))
+            .collect();
+        let source = format!("{filler}See ![far]({FAR_IMAGE}) here.\n\nThe end.\n");
+        let doc = cx.update(|cx| shown(&source, cx));
+        let heights = Rc::new(RefCell::new(vec![
+            BLOCK_HEIGHT;
+            doc.annotated().doc.blocks().len()
+        ]));
+        let view = BlocksOfHeights {
+            blocks: doc.block_list().clone(),
+            heights: Rc::clone(&heights),
+        };
+        let window = cx.add_window(|_, _| view).into();
+        settle(cx, window);
+        Drawn {
+            doc,
+            heights,
+            window,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn remeasuring_every_block_picks_up_an_off_screen_change(cx: &mut TestAppContext) {
+        let drawn = drawn_with_a_far_image(cx);
+        let before = drawn.scrollable_height();
+
+        drawn.grow_far_block();
+        drawn.doc.remeasure_every_block();
+        settle(cx, drawn.window);
+
+        assert_eq!(drawn.scrollable_height(), before + BLOCK_HEIGHT * 2.);
+    }
+
+    #[gpui_kit::test]
+    fn an_image_loading_off_screen_remeasures_the_block_drawing_it(cx: &mut TestAppContext) {
+        let mut drawn = drawn_with_a_far_image(cx);
+        let before = drawn.scrollable_height();
+
+        drawn.grow_far_block();
+        drawn
+            .doc
+            .image_loaded(FAR_IMAGE, ImageLoad::Unavailable("gone".into()));
+        settle(cx, drawn.window);
+
+        assert_eq!(drawn.scrollable_height(), before + BLOCK_HEIGHT * 2.);
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_text_off_screen_remeasures_its_block(cx: &mut TestAppContext) {
+        let mut drawn = drawn_with_a_far_image(cx);
+        let before = drawn.scrollable_height();
+        let far = DocRef::block(FAR_BLOCK);
+        let (_, text) = drawn.doc.texts[drawn.doc.text_index[&far]].clone();
+
+        drawn.grow_far_block();
+        text.update(cx, |text, cx| text.set_text("Rewritten.", cx));
+        cx.update(|cx| drawn.doc.remeasure_if_text_changed(far, cx));
+        settle(cx, drawn.window);
+
+        assert_eq!(drawn.scrollable_height(), before + BLOCK_HEIGHT * 2.);
+    }
+
+    #[gpui_kit::test]
+    fn a_text_notifying_without_changing_keeps_its_measured_block(cx: &mut TestAppContext) {
+        let mut drawn = drawn_with_a_far_image(cx);
+        let before = drawn.scrollable_height();
+
+        drawn.grow_far_block();
+        cx.update(|cx| {
+            drawn
+                .doc
+                .remeasure_if_text_changed(DocRef::block(FAR_BLOCK), cx)
+        });
+        settle(cx, drawn.window);
+
+        assert_eq!(drawn.scrollable_height(), before);
+    }
 
     fn shown(source: &str, cx: &mut App) -> ShownDoc {
         ShownDoc::new(
