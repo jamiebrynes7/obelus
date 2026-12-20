@@ -1,0 +1,12 @@
+id: no-sibling-test-module
+language: rust
+severity: error
+message: tests belong to the module they test, not a sibling *_tests module
+note: 'Write unit tests in the module''s own #[cfg(test)] mod tests, inline or in foo/tests.rs. Feature tests of a crate go under one tests module (src/tests/ or tests/). See docs/code-style.md.'
+rule:
+  kind: mod_item
+  has:
+    field: name
+    regex: _tests$
+ignores:
+  - crates/obelus-diff/src/lib.rs

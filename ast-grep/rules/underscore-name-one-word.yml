@@ -1,0 +1,43 @@
+id: underscore-name-one-word
+language: rust
+severity: error
+message: an underscore-prefixed name must be a single word
+note: 'A long _name is a comment in disguise. Ignore a Result with .ok(), keep a guard as _guard, hold subscriptions in one _subscriptions field, or drop the binding. See docs/code-style.md.'
+rule:
+  any:
+    - kind: identifier
+      regex: ^_[a-z0-9]+_[a-z0-9_]+$
+      inside:
+        kind: let_declaration
+        field: pattern
+        stopBy: end
+    - kind: identifier
+      regex: ^_[a-z0-9]+_[a-z0-9_]+$
+      inside:
+        kind: parameter
+        field: pattern
+    - kind: field_identifier
+      regex: ^_[a-z0-9]+_[a-z0-9_]+$
+      inside:
+        kind: field_declaration
+        field: name
+ignores:
+  - crates/obelus-app/src/daemon/link.rs
+  - crates/obelus-app/src/json_file.rs
+  - crates/obelus-app/src/main.rs
+  - crates/obelus-app/src/ui/diff.rs
+  - crates/obelus-app/src/ui/file_filter.rs
+  - crates/obelus-app/src/ui/find_bar.rs
+  - crates/obelus-app/src/ui/line_selection_gestures.rs
+  - crates/obelus-app/src/ui/review_panes.rs
+  - crates/obelus-app/src/ui/window.rs
+  - crates/obelus-app/tests/queue_window.rs
+  - crates/obelus-client/tests/subscribe.rs
+  - crates/obelus-diff/src/header_tests.rs
+  - crates/obelus-diff/src/painted_row_tests.rs
+  - crates/obelus-diff/src/state.rs
+  - crates/obelusd/src/daemon.rs
+  - crates/obelusd/src/notification_center.rs
+  - crates/obelusd/src/notifier.rs
+  - crates/obelusd/src/queue.rs
+  - crates/obelusd/src/test_support/scripted_daemon.rs

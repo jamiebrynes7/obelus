@@ -1,0 +1,17 @@
+id: underscore-name-one-word
+valid:
+  - 'fn f() { let _guard = lock(); }'
+  - 'fn f() { let _ = sender.send(event); }'
+  - 'fn f() { sender.send(event).ok(); }'
+  - 'fn f() { let (_root, home) = temp_home(); }'
+  - 'fn f() { let undelivered_without_subscribers = 1; }'
+  - 'struct S { _subscriptions: Vec<Subscription> }'
+  - 'fn f(_cx: &mut App) {}'
+  - 'fn f() { _wake_the_loop(); }'
+invalid:
+  - 'fn f() { let _undelivered_without_subscribers = events.send(event); }'
+  - 'fn f() { let (_kept_alive_root, home) = temp_home(); }'
+  - 'fn f() { let mut _ignored_once_gone = 1; }'
+  - 'struct S { _keeps_focus_within_the_window: Subscription }'
+  - 'struct S { pub _router_held_weakly: Router }'
+  - 'fn f(_unused_by_this_impl: u8) {}'

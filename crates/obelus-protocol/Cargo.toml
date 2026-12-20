@@ -18,3 +18,6 @@ thiserror.workspace = true
 obelus-protocol = { path = ".", features = ["test-support"] }
 serde_json.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

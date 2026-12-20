@@ -5,7 +5,8 @@ status: todo
 type: task
 priority: low
 created_at: 2026-12-16T14:19:47Z
-updated_at: 2026-12-16T14:19:47Z
+updated_at: 2026-12-20T10:20:32Z
+parent: obelus-04d3
 ---
 
 Found by the ontological review of obelus-eiq8 (pre-existing, not caused by it).
@@ -15,3 +16,8 @@ About 14 integration test files each define their own `start_app` that builds a 
 ## Todo
 - [ ] One test_support helper starts the app against a TestDaemon home (with optional user_home / reconnect interval)
 - [ ] The integration tests use it instead of their own start_app copies
+
+
+## Update (2026-12-20)
+
+This is covered by obelus-ai8q (one obelus-app integration test support module) under epic obelus-04d3.

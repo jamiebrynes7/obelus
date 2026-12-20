@@ -20,3 +20,6 @@ obelus-app = { workspace = true, features = ["test-support"] }
 obelus-protocol = { workspace = true, features = ["test-support"] }
 obelusd = { workspace = true, features = ["test-support"] }
 tokio.workspace = true
+
+[lints]
+workspace = true

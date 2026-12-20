@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: low
 created_at: 2026-12-02T15:43:25Z
-updated_at: 2026-12-02T15:43:25Z
+updated_at: 2026-12-20T10:20:32Z
 parent: obelus-255b
 ---
 
@@ -15,3 +15,8 @@ QueueWindow holds the sidebar's presentation state as three loose fields (sideba
 
 - [ ] One sidebar state value in ui/sidebar.rs holds view, hidden and width
 - [ ] The reset-on-close rule is a method on it; behaviour and tests unchanged
+
+
+## Update (2026-12-20)
+
+The code-organization epic obelus-04d3 groups the window's layout fields into a `WindowLayout` when `ui/window.rs` splits into `ui/window/` (obelus-zxxn). Fold this in there.

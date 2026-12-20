@@ -12,3 +12,6 @@ thiserror.workspace = true
 [dev-dependencies]
 obelus-protocol = { workspace = true, features = ["test-support"] }
 obelusd = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

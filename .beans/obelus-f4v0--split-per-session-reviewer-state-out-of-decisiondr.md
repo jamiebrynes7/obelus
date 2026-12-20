@@ -5,7 +5,8 @@ status: todo
 type: task
 priority: low
 created_at: 2026-12-05T11:24:32Z
-updated_at: 2026-12-05T11:24:32Z
+updated_at: 2026-12-20T10:20:32Z
+parent: obelus-04d3
 ---
 
 Spawned by obelus-ukbu's ontological review.
@@ -15,3 +16,8 @@ DecisionDraft is named as the draft of the decision, but it now holds two fields
 ## Todo
 - [ ] Decide whether the third concern has arrived before doing this
 - [ ] Extract a per-pending-session holder that owns the DecisionDraft and the non-sent state
+
+
+## Update (2026-12-20)
+
+The code-organization epic obelus-04d3 moves the draft model into the new gpui-free obelus-core crate (obelus-wbsz), with draft text as a plain `String`. `DecisionDraft` becomes **RulingDraft** (obelus-0gep). obelus-wbsz is the natural place for the per-case holder this bean proposes; do it there or record why not.

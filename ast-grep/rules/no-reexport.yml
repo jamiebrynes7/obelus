@@ -1,0 +1,25 @@
+id: no-reexport
+language: rust
+severity: error
+message: re-exports are not allowed
+note: 'Use the item at the path of the module that defines it. Make that module pub if other crates use it, pub(crate) if only this crate does. See docs/code-style.md.'
+rule:
+  kind: use_declaration
+  has:
+    kind: visibility_modifier
+ignores:
+  - crates/obelus-app/src/content/mod.rs
+  - crates/obelus-app/src/daemon/mod.rs
+  - crates/obelus-app/src/dock/mod.rs
+  - crates/obelus-app/src/lib.rs
+  - crates/obelus-app/src/queue/mod.rs
+  - crates/obelus-app/src/test_support/mod.rs
+  - crates/obelus-app/src/theme/mod.rs
+  - crates/obelus-app/src/ui/mod.rs
+  - crates/obelus-app/src/ui/test_support/listed_sessions.rs
+  - crates/obelus-diff/src/lib.rs
+  - crates/obelus-diff/src/test_support.rs
+  - crates/obelus-protocol/src/lib.rs
+  - crates/obelus/tests/cli/support.rs
+  - crates/obelusd/src/lib.rs
+  - crates/obelusd/src/test_support/mod.rs

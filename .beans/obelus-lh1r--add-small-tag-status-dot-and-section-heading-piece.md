@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-11T16:27:34Z
-updated_at: 2026-12-11T16:28:44Z
+updated_at: 2026-12-20T10:20:32Z
 parent: obelus-g0or
 blocked_by:
     - obelus-vfsy
@@ -34,3 +34,8 @@ Only extract what is repeated or clearly reusable now. Anything the inventory fi
 - [ ] Components take colours only from palette roles and sizes only from the type scale; no hex literal or raw pixel text size sits in a component.
 - [ ] The inventory's leftover candidates are filed as follow-up beans.
 - [ ] Before/after renders of the queue, a review and a document session in light and dark show no unintended visual change beyond the new pieces.
+
+
+## Update (2026-12-20)
+
+obelus-mpsl (epic obelus-04d3) extracts `icon_button`, alert and placeholder widgets and one side-column shape into `ui/widgets.rs`. obelus-hcql regroups `ui/` and folds `column.rs` / `notice.rs` / `change_colors.rs`. Whichever lands first sets the module; the other adapts.

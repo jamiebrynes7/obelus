@@ -6,6 +6,11 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+self_named_module_files = "warn"
+
 [workspace.dependencies]
 anyhow = "1.0.105"
 base64 = "0.23.1"
