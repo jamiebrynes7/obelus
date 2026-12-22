@@ -5,7 +5,7 @@ status: todo
 type: task
 priority: normal
 created_at: 2026-12-15T16:12:20Z
-updated_at: 2026-12-16T22:35:49Z
+updated_at: 2026-12-22T19:01:49Z
 blocked_by:
     - obelus-1425
 ---
@@ -23,3 +23,7 @@ Needs gpui-kit to accept a prebuilt or shared (Rc) highlight index, so obelus ca
 obelus is taking its own copy of the Diff component (docs/specs/2026-12-16-own-the-diff.md), so this change is made there, not upstream. This replaces any step here about waiting for, bumping or raising it in gpui-kit.
 
 `obelus-diff` can accept a prebuilt highlight index, so this no longer waits on gpui-kit.
+
+## Measured (2026-12-22)
+
+Headless diff scroll, 109KB patch: rebuilding the find-highlight index costs +0.13ms a frame at 1,000 matches and +0.31ms at 3,000, all in request_layout, only while find is active.
