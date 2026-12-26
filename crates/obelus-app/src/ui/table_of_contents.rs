@@ -10,10 +10,11 @@ use gpui_kit::{
 
 use crate::content::{BlockKind, MarkdownDoc};
 use crate::ui::QueueWindow;
+use crate::ui::block_scroller::BlockScroller;
 use crate::ui::navigator::{Navigator, NavigatorColumn, NavigatorToggle};
 use crate::ui::shown_doc::ShownDoc;
 
-const TABLE_OF_CONTENTS: Navigator = Navigator {
+const CONTENTS_NAVIGATOR: Navigator = Navigator {
     id: "table-of-contents",
     title: "Contents",
     icon: IconName::TableOfContents,
@@ -75,33 +76,42 @@ impl ContentsEntry {
     }
 }
 
-pub fn table_of_contents(
-    shown: &ShownDoc,
-    column: NavigatorColumn,
-    is_commented: impl Fn(usize) -> bool,
-    cx: &Context<QueueWindow>,
-) -> AnyElement {
-    let entries = ContentsEntry::all_in(&shown.annotated().doc, is_commented);
-    let listed = if entries.is_empty() {
-        no_headings(cx)
-    } else {
-        div()
-            .id("contents-entries")
-            .role(Role::List)
-            .test_support()
-            .aria_label(TABLE_OF_CONTENTS.title)
-            .flex_1()
-            .min_h_0()
-            .py_1()
-            .overflow_y_scroll()
-            .children(
-                entries
-                    .into_iter()
-                    .map(|entry| contents_entry(entry, shown, cx)),
-            )
-            .into_any_element()
-    };
-    TABLE_OF_CONTENTS.render(column, None, [listed], cx)
+pub struct TableOfContents {
+    entries: Vec<ContentsEntry>,
+    scroller: BlockScroller,
+}
+
+impl TableOfContents {
+    pub fn of(shown: &ShownDoc, is_commented: impl Fn(usize) -> bool) -> Self {
+        Self {
+            entries: ContentsEntry::all_in(&shown.annotated().doc, is_commented),
+            scroller: shown.block_scroller(),
+        }
+    }
+
+    pub fn render(self, column: NavigatorColumn, cx: &Context<QueueWindow>) -> AnyElement {
+        let Self { entries, scroller } = self;
+        let listed = if entries.is_empty() {
+            no_headings(cx)
+        } else {
+            div()
+                .id("contents-entries")
+                .role(Role::List)
+                .test_support()
+                .aria_label(CONTENTS_NAVIGATOR.title)
+                .flex_1()
+                .min_h_0()
+                .py_1()
+                .overflow_y_scroll()
+                .children(
+                    entries
+                        .into_iter()
+                        .map(|entry| contents_entry(entry, scroller.clone(), cx)),
+                )
+                .into_any_element()
+        };
+        CONTENTS_NAVIGATOR.render(column, None, [listed], cx)
+    }
 }
 
 fn no_headings(cx: &App) -> AnyElement {
@@ -116,8 +126,7 @@ fn no_headings(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn contents_entry(entry: ContentsEntry, shown: &ShownDoc, cx: &App) -> AnyElement {
-    let scroller = shown.block_scroller();
+fn contents_entry(entry: ContentsEntry, scroller: BlockScroller, cx: &App) -> AnyElement {
     let block = entry.block;
     let title = SharedString::from(entry.title.clone());
     ListItem::new(("contents-entry", block))

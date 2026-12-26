@@ -14,10 +14,8 @@ use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::file_tree;
 use crate::ui::image_regions::RecordedRegion;
-use crate::ui::lightbox::lightbox;
 use crate::ui::navigator::NavigatorColumn;
 use crate::ui::nothing_to_review::nothing_to_review;
-use crate::ui::review_description::review_description;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_content::{ShownContent, ShownPatch};
 use crate::ui::sidebar::SidebarView;
@@ -159,7 +157,7 @@ pub fn content_pane(
                 ))
                 .children(
                     doc.lightboxed()
-                        .map(|lightboxed| lightbox(lightboxed, decision, doc.annotated(), cx)),
+                        .map(|lightboxed| lightboxed.render(decision, doc.annotated(), cx)),
                 ),
         ),
         OpenSession::Showing {
@@ -171,7 +169,7 @@ pub fn content_pane(
                 .children(
                     description
                         .as_ref()
-                        .map(|description| review_description(description, cx)),
+                        .map(|description| description.render(cx)),
                 )
                 .children(find_bar)
                 .child(div().flex_1().min_h_0().w_full().child(shown_patch(

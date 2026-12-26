@@ -25,9 +25,7 @@ use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
 use crate::ui::file_tree::file_tree;
-use crate::ui::find_bar::{
-    CloseFind, Find, FindBar, FindNext, FindPrevious, find_bar, query_from_selection,
-};
+use crate::ui::find_bar::{CloseFind, Find, FindBar, FindNext, FindPrevious, query_from_selection};
 use crate::ui::lightbox::{
     CloseLightbox, Lightbox, LightboxMode, LightboxTool, NextImage, Press, PreviousImage, Release,
 };
@@ -1244,7 +1242,7 @@ impl Render for QueueWindow {
                 let count = self
                     .shown_findable()
                     .and_then(|findable| findable.match_count());
-                find_bar(bar, count, cx).into_any_element()
+                bar.render(count, cx).into_any_element()
             });
         let content = content::content_pane(
             ContentSessions {
