@@ -20,7 +20,7 @@ use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::block_scroller::Fit;
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
-use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision, reviewed_files_of};
+use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::drawn_image::ImageLoad;
@@ -30,7 +30,6 @@ use crate::ui::find_bar::{
 };
 use crate::ui::lightbox::{
     CloseLightbox, Lightbox, LightboxMode, LightboxTool, NextImage, Press, PreviousImage, Release,
-    recorded_in,
 };
 use crate::ui::line_selection_gestures::{LineSelectionFinished, LineSelectionGestureFollowers};
 use crate::ui::matches::Findable;
@@ -217,7 +216,10 @@ impl QueueWindow {
         let reconnected_during_fetch =
             self.link.read(cx).times_connected() != connected_before_fetch;
         let diff_mode = self.diff_mode;
-        let reviewed_files = reviewed_files_of(self.decision_of(id, cx).as_ref())
+        let reviewed_files = self
+            .decision_of(id, cx)
+            .as_ref()
+            .and_then(OpenDecision::reviewed_files)
             .cloned()
             .unwrap_or_default();
         let resolved = self
@@ -380,7 +382,10 @@ impl QueueWindow {
         let doc = self.shown_doc()?;
         let lightbox = doc.lightboxed()?;
         let decision = self.open_decision(cx);
-        lightbox.recorded_under_pointer(&recorded_in(decision.as_ref(), doc.annotated()))
+        let recorded = decision.map_or_else(Vec::new, |decision| {
+            decision.recorded_regions(doc.annotated())
+        });
+        lightbox.recorded_under_pointer(&recorded)
     }
 
     pub fn release_in_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -641,7 +646,10 @@ impl QueueWindow {
 
     pub fn shown_file_tree(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let review = self.shown_diff()?;
-        let reviewed_files = reviewed_files_of(self.open_decision(cx).as_ref());
+        let reviewed_files = self
+            .open_decision(cx)
+            .as_ref()
+            .and_then(OpenDecision::reviewed_files);
         Some(file_tree(review, reviewed_files, self.navigator_column, cx))
     }
 
@@ -1037,7 +1045,10 @@ impl QueueWindow {
         };
         let nothing_reviewed = ReviewedFiles::default();
         let open_decision = self.open_decision(cx);
-        let reviewed_files = reviewed_files_of(open_decision.as_ref()).unwrap_or(&nothing_reviewed);
+        let reviewed_files = open_decision
+            .as_ref()
+            .and_then(OpenDecision::reviewed_files)
+            .unwrap_or(&nothing_reviewed);
         if source.labels_reviewed(reviewed_files) {
             return;
         }
@@ -2342,7 +2353,13 @@ mod tests {
         window
             .update(cx, |queue_window, _, cx| {
                 assert!(queue_window.decision_drafts.contains_key(&id));
-                assert!(reviewed_files_of(queue_window.open_decision(cx).as_ref()).is_none());
+                assert!(
+                    queue_window
+                        .open_decision(cx)
+                        .as_ref()
+                        .and_then(OpenDecision::reviewed_files)
+                        .is_none()
+                );
                 assert!(!shown_file_collapsed(queue_window, "a.txt", cx));
             })
             .unwrap();

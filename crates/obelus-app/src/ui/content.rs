@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 use obelus_protocol::{Anchor, Decision};
 
-use crate::content::{LoadFailure, OpenSession};
+use crate::content::{AnnotatedDoc, LoadFailure, OpenSession};
 use crate::daemon::Connection;
 use crate::queue::SessionQueue;
 use crate::ui::QueueWindow;
@@ -13,6 +13,7 @@ use crate::ui::comments_column::CommentsColumn;
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::diff::ReviewDiff;
 use crate::ui::file_tree::file_tree;
+use crate::ui::image_regions::RecordedRegion;
 use crate::ui::lightbox::lightbox;
 use crate::ui::navigator::NavigatorColumn;
 use crate::ui::nothing_to_review::nothing_to_review;
@@ -27,7 +28,23 @@ pub enum OpenDecision<'a> {
     Decided(&'a Decision),
 }
 
-impl OpenDecision<'_> {
+impl<'a> OpenDecision<'a> {
+    pub fn reviewed_files(&self) -> Option<&'a ReviewedFiles> {
+        match self {
+            Self::Drafting(draft) => Some(draft.reviewed_files()),
+            Self::Decided(_) => None,
+        }
+    }
+
+    pub fn recorded_regions(&self, annotated: &AnnotatedDoc) -> Vec<RecordedRegion<'a>> {
+        match self {
+            Self::Decided(decision) => {
+                RecordedRegion::all_in(annotated, &decision.ruling.annotations)
+            }
+            Self::Drafting(_) => Vec::new(),
+        }
+    }
+
     pub fn has_doc_annotations(&self) -> bool {
         match self {
             Self::Drafting(draft) => draft
@@ -177,7 +194,12 @@ fn shown_patch(
         ShownPatch::Diff(review) => {
             let tree = match review.panes().filter(|_| !navigator_column.hidden) {
                 Some(panes) => panes.file_tree(navigator_column),
-                None => file_tree(review, reviewed_files_of(decision), navigator_column, cx),
+                None => file_tree(
+                    review,
+                    decision.and_then(OpenDecision::reviewed_files),
+                    navigator_column,
+                    cx,
+                ),
             };
             let body = match review.panes() {
                 Some(panes) => panes.diff(),
@@ -198,13 +220,6 @@ fn shown_patch(
         ShownPatch::Unparsed { source, error } => {
             scrolling_patch(diff::unparsed_patch(source, error, cx))
         }
-    }
-}
-
-pub fn reviewed_files_of<'a>(decision: Option<&OpenDecision<'a>>) -> Option<&'a ReviewedFiles> {
-    match decision {
-        Some(OpenDecision::Drafting(draft)) => Some(draft.reviewed_files()),
-        Some(OpenDecision::Decided(_)) | None => None,
     }
 }
 
