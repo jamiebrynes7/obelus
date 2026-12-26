@@ -11,8 +11,8 @@ pub struct LineCounts {
     deletions: usize,
 }
 
-impl LineCounts {
-    pub fn of_stat(stat: DiffStat) -> Self {
+impl From<DiffStat> for LineCounts {
+    fn from(stat: DiffStat) -> Self {
         let count = |lines: u32| usize::try_from(lines).expect("a u32 line count fits a usize");
         Self {
             additions: count(stat.additions),

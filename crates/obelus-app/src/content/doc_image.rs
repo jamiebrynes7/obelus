@@ -27,37 +27,37 @@ impl ImagesRef {
             Self::Standalone(images) | Self::InText(images) => images,
         }
     }
-}
 
-pub(super) fn images_ref<'a>(
-    container: &'a Node,
-    source: &str,
-    definitions: &ImageDefinitions<'a>,
-    is_attached: &dyn Fn(&str) -> bool,
-) -> ImagesRef {
-    let mut images = Vec::new();
-    let mut only_images = true;
-    for child in container.children().into_iter().flatten() {
-        match child {
-            Node::Text(text) if text.value.trim().is_empty() => {}
-            Node::Break(_) => {}
-            Node::Image(_) | Node::ImageReference(_) => match definitions.destination_of(child) {
-                Some(name) if !is_remote_image_reference(name) && is_attached(name) => {
-                    images.push(DocImage {
-                        name: Arc::from(name),
-                        alt: Arc::from(alt_of(child)),
-                        source: Arc::from(written(child, source)),
-                    })
-                }
+    pub(super) fn of<'a>(
+        container: &'a Node,
+        source: &str,
+        definitions: &ImageDefinitions<'a>,
+        is_attached: &dyn Fn(&str) -> bool,
+    ) -> ImagesRef {
+        let mut images = Vec::new();
+        let mut only_images = true;
+        for child in container.children().into_iter().flatten() {
+            match child {
+                Node::Text(text) if text.value.trim().is_empty() => {}
+                Node::Break(_) => {}
+                Node::Image(_) | Node::ImageReference(_) => match definitions.destination_of(child)
+                {
+                    Some(name) if !is_remote_image_reference(name) && is_attached(name) => images
+                        .push(DocImage {
+                            name: Arc::from(name),
+                            alt: Arc::from(alt_of(child)),
+                            source: Arc::from(written(child, source)),
+                        }),
+                    _ => only_images = false,
+                },
                 _ => only_images = false,
-            },
-            _ => only_images = false,
+            }
         }
-    }
-    match (images.is_empty(), only_images) {
-        (true, _) => ImagesRef::None,
-        (false, true) => ImagesRef::Standalone(images),
-        (false, false) => ImagesRef::InText(images),
+        match (images.is_empty(), only_images) {
+            (true, _) => Self::None,
+            (false, true) => Self::Standalone(images),
+            (false, false) => Self::InText(images),
+        }
     }
 }
 
@@ -125,7 +125,7 @@ mod tests {
         let root = parsed(markdown);
         let definitions = ImageDefinitions::of(&root);
         let paragraph = &root.children().unwrap()[0];
-        images_ref(paragraph, markdown, &definitions, &|_| true)
+        ImagesRef::of(paragraph, markdown, &definitions, &|_| true)
     }
 
     fn named(images: &ImagesRef) -> Vec<(String, String, String)> {

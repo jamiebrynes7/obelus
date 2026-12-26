@@ -46,8 +46,8 @@ pub enum LoadFailure {
     Failed { reason: String },
 }
 
-impl LoadFailure {
-    pub fn of(error: &anyhow::Error) -> Self {
+impl From<&anyhow::Error> for LoadFailure {
+    fn from(error: &anyhow::Error) -> Self {
         match error.downcast_ref::<ClientError>() {
             Some(gone) if gone.is_daemon_gone() => Self::DaemonGone {
                 reason: error.to_string(),
@@ -60,6 +60,12 @@ impl LoadFailure {
                 reason: error.to_string(),
             },
         }
+    }
+}
+
+impl From<ClientError> for LoadFailure {
+    fn from(error: ClientError) -> Self {
+        Self::from(&anyhow::Error::from(error))
     }
 }
 
@@ -293,10 +299,6 @@ mod tests {
         }
     }
 
-    fn failure_of(error: ClientError) -> LoadFailure {
-        LoadFailure::of(&anyhow::Error::from(error))
-    }
-
     fn daemon_gone() -> LoadFailure {
         LoadFailure::DaemonGone {
             reason: "obelusd closed the connection".to_owned(),
@@ -305,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_daemon_that_went_away_says_why() {
-        assert_eq!(failure_of(ClientError::Disconnected), daemon_gone());
+        assert_eq!(LoadFailure::from(ClientError::Disconnected), daemon_gone());
     }
 
     #[test]
@@ -315,7 +317,7 @@ mod tests {
             message: "unknown session ob-aaaaa1".to_owned(),
         };
 
-        assert_eq!(failure_of(rejection), unknown_session());
+        assert_eq!(LoadFailure::from(rejection), unknown_session());
     }
 
     #[test]
@@ -326,7 +328,7 @@ mod tests {
         };
 
         assert_eq!(
-            failure_of(rejection),
+            LoadFailure::from(rejection),
             LoadFailure::Failed {
                 reason: "obelusd rejected the handshake: store unavailable".to_owned()
             }
@@ -340,13 +342,13 @@ mod tests {
         };
 
         assert_eq!(
-            failure_of(timed_out),
+            LoadFailure::from(timed_out),
             LoadFailure::Failed {
                 reason: "obelusd did not reply within 5s".to_owned()
             }
         );
         assert_eq!(
-            LoadFailure::of(&anyhow::anyhow!("the fetch call stopped before it replied")),
+            LoadFailure::from(&anyhow::anyhow!("the fetch call stopped before it replied")),
             LoadFailure::Failed {
                 reason: "the fetch call stopped before it replied".to_owned()
             }
