@@ -38,6 +38,12 @@ type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type EnterHandler = Rc<dyn Fn(&Enter, &mut Window, &mut App)>;
 type LeaveHandler = Rc<dyn Fn(&LeaveAnnotationComment, &mut Window, &mut App)>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardAccess {
+    Editable,
+    ReadOnly,
+}
+
 pub struct AnnotationCard {
     location: Option<SharedString>,
     comment: Entity<TextareaState>,
@@ -91,15 +97,15 @@ impl AnnotationCard {
         }
     }
 
-    pub fn render(&self, editable: bool, frame: Frame, cx: &App) -> AnyElement {
+    pub fn render(&self, access: CardAccess, frame: Frame, cx: &App) -> AnyElement {
         if self.is_saved {
-            self.saved(editable, frame, cx)
+            self.saved(access, frame, cx)
         } else {
-            self.unsaved(editable, cx)
+            self.unsaved(access, cx)
         }
     }
 
-    fn unsaved(&self, editable: bool, cx: &App) -> AnyElement {
+    fn unsaved(&self, access: CardAccess, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let (save, cancel) = (self.save.clone(), self.cancel.clone());
         let save_on_secondary_enter = self.save_on_secondary_enter.clone();
@@ -149,7 +155,7 @@ impl AnnotationCard {
                     .child(
                         Textarea::new(&self.comment)
                             .aria_label(self.location.clone().unwrap_or(COMMENT_LABEL.into()))
-                            .disabled(!editable),
+                            .disabled(access == CardAccess::ReadOnly),
                     ),
             )
             .child(
@@ -162,7 +168,7 @@ impl AnnotationCard {
                             .label("Cancel")
                             .ghost()
                             .small()
-                            .disabled(!editable)
+                            .disabled(access == CardAccess::ReadOnly)
                             .on_click(move |event, window, cx| cancel(event, window, cx)),
                     )
                     .child(
@@ -170,14 +176,14 @@ impl AnnotationCard {
                             .label("Save")
                             .primary()
                             .small()
-                            .disabled(!editable || !self.can_save)
+                            .disabled(access == CardAccess::ReadOnly || !self.can_save)
                             .on_click(move |event, window, cx| save(event, window, cx)),
                     ),
             )
             .into_any_element()
     }
 
-    fn saved(&self, editable: bool, frame: Frame, cx: &App) -> AnyElement {
+    fn saved(&self, access: CardAccess, frame: Frame, cx: &App) -> AnyElement {
         let (edit, remove) = (self.edit.clone(), self.remove.clone());
         let actions = div()
             .flex()
@@ -187,14 +193,14 @@ impl AnnotationCard {
                 "edit-annotation",
                 IconName::Pencil,
                 "Edit",
-                editable,
+                access,
                 edit,
             ))
             .child(card_action(
                 "remove-annotation",
                 IconName::Trash,
                 "Remove",
-                editable,
+                access,
                 remove,
             ));
         finished_annotation(
@@ -212,7 +218,7 @@ fn card_action(
     id: &'static str,
     icon: IconName,
     action: &'static str,
-    editable: bool,
+    access: CardAccess,
     act: ClickHandler,
 ) -> Button {
     Button::new(id)
@@ -221,7 +227,7 @@ fn card_action(
         .accessibility_label(action)
         .ghost()
         .xsmall()
-        .disabled(!editable)
+        .disabled(access == CardAccess::ReadOnly)
         .on_click(move |event, window, cx| act(event, window, cx))
 }
 

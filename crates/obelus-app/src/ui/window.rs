@@ -6,8 +6,8 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::{ActiveTheme, Theme};
 use gpui_kit::{
     AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, SharedString, Styled, Subscription, Task,
-    Window, div, px,
+    IntoElement, Modifiers, ParentElement, Pixels, Point, Render, SharedString, Styled,
+    Subscription, Task, Window, div, px,
 };
 use obelus_diff::DiffMode;
 use obelus_protocol::{PixelRegion, SessionId, Verdict};
@@ -334,7 +334,7 @@ impl QueueWindow {
     pub fn press_in_lightbox(
         &mut self,
         position: Point<Pixels>,
-        zooming_out: bool,
+        modifiers: Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -342,7 +342,7 @@ impl QueueWindow {
         let Some(lightbox) = self.shown_lightbox_mut() else {
             return;
         };
-        match lightbox.press(position, zooming_out, mode) {
+        match lightbox.press(position, modifiers, mode) {
             Press::OnImage => cx.notify(),
             Press::OutsideImage => {
                 self.dismiss_lightbox(window, cx);
@@ -2828,7 +2828,7 @@ mod tests {
         let image = rendered(cx, window, |window| window.find("lightbox-zoomed").bounds());
         window
             .update(cx, |queue_window, window, cx| {
-                queue_window.press_in_lightbox(image.center(), false, window, cx);
+                queue_window.press_in_lightbox(image.center(), Modifiers::default(), window, cx);
                 queue_window.drag_in_lightbox(image.bottom_right(), cx);
             })
             .unwrap();
@@ -2867,7 +2867,7 @@ mod tests {
         let image = rendered(cx, window, |window| window.find("lightbox-zoomed").bounds());
         window
             .update(cx, |queue_window, window, cx| {
-                queue_window.press_in_lightbox(image.center(), false, window, cx);
+                queue_window.press_in_lightbox(image.center(), Modifiers::default(), window, cx);
                 queue_window.drag_in_lightbox(image.bottom_right(), cx);
                 queue_window.step_lightbox(StepDirection::Next, cx);
             })
