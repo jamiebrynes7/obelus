@@ -22,7 +22,7 @@ use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
 use crate::ui::finished_annotation::{Frame, recorded_annotation};
 use crate::ui::image_regions::{
-    RecordedRegion, fractions_of, pixel_region_of, recorded_regions, region_on, region_outline,
+    RecordedRegion, fractions_of, pixel_region_of, region_on, region_outline,
 };
 use crate::ui::image_zoom::ZoomedView;
 use crate::ui::redraw::redraw_after_this_draw;
@@ -400,7 +400,8 @@ fn shown_regions<'a>(
                 })
             })
             .collect(),
-        Some(OpenDecision::Decided(_)) | None => recorded_in(decision, annotated)
+        Some(decided @ OpenDecision::Decided(_)) => decided
+            .recorded_regions(annotated)
             .into_iter()
             .filter_map(|recorded| {
                 Some(ShownRegion {
@@ -409,18 +410,7 @@ fn shown_regions<'a>(
                 })
             })
             .collect(),
-    }
-}
-
-pub fn recorded_in<'a>(
-    decision: Option<&OpenDecision<'a>>,
-    annotated: &AnnotatedDoc,
-) -> Vec<RecordedRegion<'a>> {
-    match decision {
-        Some(OpenDecision::Decided(decision)) => {
-            recorded_regions(annotated, &decision.ruling.annotations)
-        }
-        Some(OpenDecision::Drafting(_)) | None => Vec::new(),
+        None => Vec::new(),
     }
 }
 

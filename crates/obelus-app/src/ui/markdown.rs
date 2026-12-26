@@ -17,9 +17,9 @@ use crate::ui::comments_column::{EmptyHint, ListedCard, comments_column};
 use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::drawn_image::drawn_image_row;
-use crate::ui::excerpt::{Excerpt, excerpt};
+use crate::ui::excerpt::Excerpt;
 use crate::ui::finished_annotation::{Frame, recorded_annotation};
-use crate::ui::image_regions::{OutlinedRegions, RecordedRegion, recorded_regions};
+use crate::ui::image_regions::{OutlinedRegions, RecordedRegion};
 use crate::ui::shown_doc::{ContentRef, ShownDoc};
 use crate::ui::table_of_contents::table_of_contents;
 
@@ -85,7 +85,7 @@ fn drafted_cards<'a>(
 }
 
 fn excerpt_of(anchor: &DocAnchor, shown: &ShownDoc, cx: &App) -> Excerpt {
-    excerpt(anchor, &shown.annotated().doc, |doc_ref| {
+    Excerpt::of(anchor, &shown.annotated().doc, |doc_ref| {
         shown.first_rendered_line(doc_ref, cx)
     })
 }
@@ -105,12 +105,9 @@ pub fn annotate_view(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let doc = &shown.annotated().doc;
-    let recorded = match decision {
-        Some(OpenDecision::Decided(decision)) => {
-            recorded_regions(shown.annotated(), &decision.ruling.annotations)
-        }
-        Some(OpenDecision::Drafting(_)) | None => Vec::new(),
-    };
+    let recorded = decision.map_or_else(Vec::new, |decision| {
+        decision.recorded_regions(shown.annotated())
+    });
     let (comments, commentable, commenting, outlined) = match decision {
         Some(OpenDecision::Drafting(draft)) => {
             let editable = draft.is_editable();

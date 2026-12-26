@@ -38,6 +38,34 @@ struct ContentsEntry {
 }
 
 impl ContentsEntry {
+    fn all_in(doc: &MarkdownDoc, is_commented: impl Fn(usize) -> bool) -> Vec<Self> {
+        let blocks = doc.blocks();
+        let headings: Vec<(usize, u8)> = blocks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, block)| match block.kind {
+                BlockKind::Heading { depth } => Some((index, depth)),
+                _ => None,
+            })
+            .collect();
+        let shallowest = headings.iter().map(|&(_, depth)| depth).min().unwrap_or(1);
+        let section_ends = headings
+            .iter()
+            .skip(1)
+            .map(|&(index, _)| index)
+            .chain([blocks.len()]);
+        headings
+            .iter()
+            .zip(section_ends)
+            .map(|(&(block, depth), end)| Self {
+                block,
+                level: depth - shallowest,
+                title: blocks[block].accessible_name.clone(),
+                commented: (block..end).any(&is_commented),
+            })
+            .collect()
+    }
+
     fn accessible_name(&self) -> SharedString {
         if self.commented {
             format!("{}, commented", self.title).into()
@@ -47,41 +75,13 @@ impl ContentsEntry {
     }
 }
 
-fn contents_of(doc: &MarkdownDoc, is_commented: impl Fn(usize) -> bool) -> Vec<ContentsEntry> {
-    let blocks = doc.blocks();
-    let headings: Vec<(usize, u8)> = blocks
-        .iter()
-        .enumerate()
-        .filter_map(|(index, block)| match block.kind {
-            BlockKind::Heading { depth } => Some((index, depth)),
-            _ => None,
-        })
-        .collect();
-    let shallowest = headings.iter().map(|&(_, depth)| depth).min().unwrap_or(1);
-    let section_ends = headings
-        .iter()
-        .skip(1)
-        .map(|&(index, _)| index)
-        .chain([blocks.len()]);
-    headings
-        .iter()
-        .zip(section_ends)
-        .map(|(&(block, depth), end)| ContentsEntry {
-            block,
-            level: depth - shallowest,
-            title: blocks[block].accessible_name.clone(),
-            commented: (block..end).any(&is_commented),
-        })
-        .collect()
-}
-
 pub fn table_of_contents(
     shown: &ShownDoc,
     column: NavigatorColumn,
     is_commented: impl Fn(usize) -> bool,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    let entries = contents_of(&shown.annotated().doc, is_commented);
+    let entries = ContentsEntry::all_in(&shown.annotated().doc, is_commented);
     let listed = if entries.is_empty() {
         no_headings(cx)
     } else {
@@ -172,7 +172,7 @@ mod tests {
         let doc = MarkdownDoc::parse("## Plan\n\nIntro.\n\n### Steps\n\n- one\n\n## Risks\n");
 
         assert_eq!(
-            outline(&contents_of(&doc, |_| false)),
+            outline(&ContentsEntry::all_in(&doc, |_| false)),
             [
                 (0, 0, "Plan", false),
                 (2, 1, "Steps", false),
@@ -189,7 +189,7 @@ mod tests {
         let commented = [1, 5];
 
         assert_eq!(
-            outline(&contents_of(&doc, |block| commented.contains(&block))),
+            outline(&ContentsEntry::all_in(&doc, |block| commented.contains(&block))),
             [
                 (0, 0, "Plan", true),
                 (2, 1, "Steps", false),
@@ -215,6 +215,6 @@ mod tests {
     fn a_doc_without_headings_has_no_contents() {
         let doc = MarkdownDoc::parse("Just a paragraph.\n");
 
-        assert!(contents_of(&doc, |_| true).is_empty());
+        assert!(ContentsEntry::all_in(&doc, |_| true).is_empty());
     }
 }

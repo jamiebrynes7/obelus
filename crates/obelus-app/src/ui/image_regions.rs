@@ -40,7 +40,23 @@ pub struct RecordedRegion<'a> {
     pub comment: &'a str,
 }
 
-impl RecordedRegion<'_> {
+impl<'a> RecordedRegion<'a> {
+    pub fn all_in(annotated: &AnnotatedDoc, recorded: &'a [Annotation]) -> Vec<Self> {
+        recorded
+            .iter()
+            .enumerate()
+            .filter_map(|(index, annotation)| {
+                let anchor = DocAnchor::of_recorded(annotation, &annotated.doc, &annotated.path)?;
+                anchor.image_region()?;
+                Some(Self {
+                    index,
+                    anchor,
+                    comment: &annotation.comment,
+                })
+            })
+            .collect()
+    }
+
     pub fn outlined(&self) -> (usize, &ImageRegion) {
         (
             self.anchor.block(),
@@ -49,25 +65,6 @@ impl RecordedRegion<'_> {
                 .expect("a recorded region is anchored on an image region"),
         )
     }
-}
-
-pub fn recorded_regions<'a>(
-    annotated: &AnnotatedDoc,
-    recorded: &'a [Annotation],
-) -> Vec<RecordedRegion<'a>> {
-    recorded
-        .iter()
-        .enumerate()
-        .filter_map(|(index, annotation)| {
-            let anchor = DocAnchor::of_recorded(annotation, &annotated.doc, &annotated.path)?;
-            anchor.image_region()?;
-            Some(RecordedRegion {
-                index,
-                anchor,
-                comment: &annotation.comment,
-            })
-        })
-        .collect()
 }
 
 pub fn region_on(
@@ -166,7 +163,7 @@ mod tests {
             recorded(on_region((4, 4), &sidebar), "matches no block"),
         ];
 
-        let found = recorded_regions(&annotated, &decision);
+        let found = RecordedRegion::all_in(&annotated, &decision);
 
         assert_eq!(
             found
