@@ -147,7 +147,8 @@ mod tests {
 
     use super::*;
     use crate::instance::Instance;
-    use crate::store::{AttachmentError, PreparedAttachment, sessions_dir};
+    use crate::store::session_dir::SessionDir;
+    use crate::store::{AttachmentError, PreparedAttachment};
     use crate::test_support::TestClock;
 
     const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -304,7 +305,7 @@ mod tests {
     }
 
     fn sessions_dir_entries(root: &Path) -> Vec<String> {
-        let mut entries: Vec<String> = fs::read_dir(sessions_dir(root))
+        let mut entries: Vec<String> = fs::read_dir(SessionDir::sessions_dir(root))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
@@ -424,7 +425,7 @@ mod tests {
         let queue = queue_on(root.path(), Arc::new(TestClock::new()));
         let id = staged_with_a_declared_image(&queue);
         let data = AttachmentData::new(png_header(4, 3));
-        let attachments_dir = sessions_dir(root.path())
+        let attachments_dir = SessionDir::sessions_dir(root.path())
             .join(format!(".staging-{id}"))
             .join("attachments");
         let writable = fs::metadata(&attachments_dir).unwrap().permissions();

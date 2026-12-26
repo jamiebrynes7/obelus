@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use obelus_protocol::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
-    Response, VersionMismatch,
+    RequestTooLarge, Response, VersionMismatch,
 };
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
@@ -72,15 +72,12 @@ async fn converse(
                     &mut writer,
                     &Response::Error {
                         code: ErrorCode::RequestTooLarge,
-                        message: too_large(),
+                        message: RequestTooLarge.to_string(),
                     },
                 )
                 .await;
             }
-            Incoming::NotUtf8 => Response::Error {
-                code: ErrorCode::MalformedRequest,
-                message: format!("malformed request: {NOT_UTF8}"),
-            },
+            Incoming::NotUtf8 => Response::malformed(NOT_UTF8),
             Incoming::Message(line) => match serde_json::from_str::<Request>(&line) {
                 Ok(request) => match handle(request, queue, staged)
                     .await
@@ -92,10 +89,7 @@ async fn converse(
                         return stream_events(reader, writer, events).await;
                     }
                 },
-                Err(error) => Response::Error {
-                    code: ErrorCode::MalformedRequest,
-                    message: format!("malformed request: {error}"),
-                },
+                Err(error) => Response::malformed(error),
             },
         };
         send(&mut writer, &response).await?;
@@ -116,10 +110,6 @@ fn reply_to_hello(hello: &str) -> DaemonHello {
             message: format!("expected hello: {error}"),
         },
     }
-}
-
-fn too_large() -> String {
-    format!("request exceeds the {MAX_REQUEST_BYTES} byte limit")
 }
 
 async fn stream_events(

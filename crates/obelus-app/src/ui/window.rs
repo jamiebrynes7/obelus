@@ -2528,7 +2528,7 @@ mod tests {
             Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
                 .unwrap()
                 .create(NewSession {
-                    description: Some("Start with `queue.rs`.\n".to_owned()),
+                    description: Some("Start with `queue.rs`.\n".parse().unwrap()),
                     ..review_session("Described", "/repo")
                 })
                 .unwrap();

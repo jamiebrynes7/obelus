@@ -38,11 +38,8 @@ impl dyn Notifier {
         let Some(notification) = Notification::of(event) else {
             return;
         };
-        let (id, kind) = match &notification {
-            Notification::Created(session) => (session.metadata.id.clone(), "a created session"),
-            Notification::Decided(session) => (session.metadata.id.clone(), "a decided session"),
-            Notification::Pruned(id) => (id.clone(), "a pruned session"),
-        };
+        let id = notification.session_id().clone();
+        let kind = notification.kind();
         let notified = tokio::task::spawn_blocking(move || match &notification {
             Notification::Created(session) => self.session_created(session),
             Notification::Decided(session) => self.session_decided(session),
@@ -68,6 +65,21 @@ impl Notification {
             Event::Decided { session } => Some(Self::Decided(session)),
             Event::Pruned { id } => Some(Self::Pruned(id)),
             Event::Marked { .. } => None,
+        }
+    }
+
+    fn session_id(&self) -> &SessionId {
+        match self {
+            Self::Created(session) | Self::Decided(session) => &session.metadata.id,
+            Self::Pruned(id) => id,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Created(_) => "a created session",
+            Self::Decided(_) => "a decided session",
+            Self::Pruned(_) => "a pruned session",
         }
     }
 }

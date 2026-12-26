@@ -1,36 +1,39 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use obelus_protocol::{
     AttachmentData, AttachmentKind, ClientHello, DaemonHello, Decision, ErrorCode, Event, Home,
-    HomeError, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, Response, Ruling, Session,
-    SessionId, SessionSummary, VersionMismatch,
+    HomeError, MAX_REQUEST_BYTES, NewSession, PROTOCOL_VERSION, Request, RequestTooLarge, Response,
+    Ruling, Session, SessionId, SessionSummary, VersionMismatch,
 };
 use serde::de::DeserializeOwned;
 
 const DEFAULT_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReplyTimeout {
-    After(Duration),
-    Never,
-}
-
 pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     default_reply_timeout: Duration,
-    reply_timeout: ReplyTimeout,
+    reply_timeout: Option<Duration>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
     #[error(transparent)]
     NoHome(#[from] HomeError),
-    #[error("{}", describe_unreachable(.socket, .source))]
-    Unreachable {
+    #[error("obelusd is not running (socket {}): {source}", .socket.display())]
+    NotRunning {
+        socket: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error(
+        "cannot connect to obelusd (socket {}): {source}; a sandbox may be denying access to the socket",
+        .socket.display()
+    )]
+    CannotConnect {
         socket: PathBuf,
         #[source]
         source: io::Error,
@@ -47,10 +50,7 @@ pub enum ClientError {
     TimedOut { after: Duration },
     #[error("obelusd closed the connection")]
     Disconnected,
-    #[error(
-        "request of {bytes} bytes exceeds the {limit} byte limit",
-        limit = MAX_REQUEST_BYTES
-    )]
+    #[error("{RequestTooLarge}: the request is {bytes} bytes")]
     RequestTooLarge { bytes: usize },
     #[error("failed to encode request: {0}")]
     UnencodableRequest(#[source] serde_json::Error),
@@ -61,16 +61,25 @@ pub enum ClientError {
 }
 
 impl ClientError {
-    pub fn is_not_running(&self) -> bool {
-        let Self::Unreachable { source, .. } = self else {
-            return false;
-        };
-        means_not_listening(source)
+    fn connect_failed(socket: PathBuf, source: io::Error) -> Self {
+        match source.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                Self::NotRunning { socket, source }
+            }
+            _ => Self::CannotConnect { socket, source },
+        }
     }
 
-    pub fn means_daemon_gone(&self) -> bool {
+    fn unexpected(response: Response) -> Self {
+        Self::UnexpectedResponse(Box::new(response))
+    }
+
+    pub fn is_daemon_gone(&self) -> bool {
         match self {
-            Self::Unreachable { .. } | Self::Connection(_) | Self::Disconnected => true,
+            Self::NotRunning { .. }
+            | Self::CannotConnect { .. }
+            | Self::Connection(_)
+            | Self::Disconnected => true,
             Self::NoHome(_)
             | Self::VersionMismatch(_)
             | Self::HandshakeRejected { .. }
@@ -81,25 +90,6 @@ impl ClientError {
             | Self::MalformedResponse(_)
             | Self::UnexpectedResponse(_) => false,
         }
-    }
-}
-
-fn means_not_listening(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-    )
-}
-
-fn describe_unreachable(socket: &Path, source: &io::Error) -> String {
-    let socket = socket.display();
-    if means_not_listening(source) {
-        format!("obelusd is not running (socket {socket}): {source}")
-    } else {
-        format!(
-            "cannot connect to obelusd (socket {socket}): {source}; \
-             a sandbox may be denying access to the socket"
-        )
     }
 }
 
@@ -140,7 +130,7 @@ impl Client {
             None => Home::from_env()?.socket(),
         };
         let stream = UnixStream::connect(&socket)
-            .map_err(|source| ClientError::Unreachable { socket, source })?;
+            .map_err(|source| ClientError::connect_failed(socket, source))?;
         Self::handshake(stream, options.default_reply_timeout)
     }
 
@@ -150,7 +140,7 @@ impl Client {
             reader,
             writer: stream,
             default_reply_timeout,
-            reply_timeout: ReplyTimeout::Never,
+            reply_timeout: None,
         };
         let hello = ClientHello::Hello {
             version: PROTOCOL_VERSION,
@@ -171,7 +161,7 @@ impl Client {
     pub fn create(&mut self, new_session: NewSession) -> Result<SessionId, ClientError> {
         match self.request(&Request::Create(new_session))? {
             Response::Created { id } => Ok(id),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
@@ -183,14 +173,14 @@ impl Client {
     ) -> Result<(), ClientError> {
         match self.request(&Request::Attach { id, name, data })? {
             Response::Attached => Ok(()),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
     pub fn commit(&mut self, id: SessionId) -> Result<(), ClientError> {
         match self.request(&Request::Commit { id })? {
             Response::Committed => Ok(()),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
@@ -201,28 +191,28 @@ impl Client {
     ) -> Result<(AttachmentKind, AttachmentData), ClientError> {
         match self.request(&Request::Attachment { id, name })? {
             Response::Attachment { kind, data } => Ok((kind, data)),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
     pub fn get(&mut self, id: SessionId) -> Result<Session, ClientError> {
         match self.request(&Request::Get { id })? {
             Response::Session { session } => Ok(*session),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
     pub fn list(&mut self) -> Result<Vec<SessionSummary>, ClientError> {
         match self.request(&Request::List)? {
             Response::Sessions { sessions } => Ok(sessions),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
     pub fn decide(&mut self, id: SessionId, ruling: Ruling) -> Result<Decision, ClientError> {
         match self.request(&Request::Decide { id, ruling })? {
             Response::Decided { decision } => Ok(decision),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
@@ -230,24 +220,24 @@ impl Client {
         match self.request(&Request::Decision { id })? {
             Response::Decided { decision } => Ok(Some(decision)),
             Response::Pending => Ok(None),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
     pub fn mark(&mut self, id: SessionId, read: bool) -> Result<(), ClientError> {
         match self.request(&Request::Mark { id, read })? {
             Response::Marked => Ok(()),
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
     pub fn subscribe(mut self) -> Result<(Vec<SessionSummary>, Events), ClientError> {
         match self.request(&Request::Subscribe)? {
             Response::Subscribed { sessions } => {
-                self.apply_read_timeout(ReplyTimeout::Never)?;
+                self.apply_read_timeout(None)?;
                 Ok((sessions, Events { client: self }))
             }
-            other => Err(unexpected(other)),
+            other => Err(ClientError::unexpected(other)),
         }
     }
 
@@ -263,27 +253,23 @@ impl Client {
     fn exchange<T: DeserializeOwned>(
         &mut self,
         message: &impl serde::Serialize,
-        timeout: ReplyTimeout,
+        timeout: Option<Duration>,
     ) -> Result<T, ClientError> {
         self.apply_read_timeout(timeout)?;
         self.send(message)?;
         self.receive_line()
     }
 
-    fn apply_read_timeout(&mut self, timeout: ReplyTimeout) -> Result<(), ClientError> {
-        let read_timeout = match timeout {
-            ReplyTimeout::After(after) => Some(after),
-            ReplyTimeout::Never => None,
-        };
+    fn apply_read_timeout(&mut self, timeout: Option<Duration>) -> Result<(), ClientError> {
         self.writer
-            .set_read_timeout(read_timeout)
+            .set_read_timeout(timeout)
             .map_err(ClientError::Connection)?;
         self.reply_timeout = timeout;
         Ok(())
     }
 
-    fn default_timeout(&self) -> ReplyTimeout {
-        ReplyTimeout::After(self.default_reply_timeout)
+    fn default_timeout(&self) -> Option<Duration> {
+        Some(self.default_reply_timeout)
     }
 
     fn send(&mut self, message: &impl serde::Serialize) -> Result<(), ClientError> {
@@ -301,10 +287,8 @@ impl Client {
         let timeout = self.reply_timeout;
         let mut line = String::new();
         let read = self.reader.read_line(&mut line).map_err(|error| {
-            if let (
-                ReplyTimeout::After(after),
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut,
-            ) = (timeout, error.kind())
+            if let (Some(after), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) =
+                (timeout, error.kind())
             {
                 ClientError::TimedOut { after }
             } else {
@@ -328,10 +312,6 @@ impl Events {
     }
 }
 
-fn unexpected(response: Response) -> ClientError {
-    ClientError::UnexpectedResponse(Box::new(response))
-}
-
 #[cfg(test)]
 mod tests {
     use std::thread;
@@ -346,11 +326,8 @@ mod tests {
     const SHORT_DEFAULT: Duration = Duration::from_millis(50);
     const SLOW_REPLY_DELAY: Duration = Duration::from_millis(500);
 
-    fn unreachable(source: std::io::Error) -> ClientError {
-        ClientError::Unreachable {
-            socket: "/tmp/obelusd.sock".into(),
-            source,
-        }
+    fn connect_failed(source: std::io::Error) -> ClientError {
+        ClientError::connect_failed("/tmp/obelusd.sock".into(), source)
     }
 
     #[test]
@@ -359,9 +336,9 @@ mod tests {
             std::io::ErrorKind::NotFound,
             std::io::ErrorKind::ConnectionRefused,
         ] {
-            let error = unreachable(kind.into());
+            let error = connect_failed(kind.into());
 
-            assert!(error.is_not_running(), "{kind:?}");
+            assert!(matches!(error, ClientError::NotRunning { .. }), "{kind:?}");
             let message = error.to_string();
             assert!(
                 message.starts_with("obelusd is not running (socket /tmp/obelusd.sock): "),
@@ -374,9 +351,9 @@ mod tests {
     #[test]
     fn a_denied_connect_names_the_error_and_suggests_a_sandbox() {
         let denied = || std::io::Error::from_raw_os_error(EPERM);
-        let error = unreachable(denied());
+        let error = connect_failed(denied());
 
-        assert!(!error.is_not_running());
+        assert!(matches!(error, ClientError::CannotConnect { .. }));
         let message = error.to_string();
         assert!(
             message.starts_with("cannot connect to obelusd (socket /tmp/obelusd.sock): "),
@@ -388,23 +365,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_after_connecting_does_not_mean_obelusd_is_not_running() {
-        assert!(!ClientError::Disconnected.is_not_running());
-        assert!(
-            !ClientError::TimedOut {
-                after: SHORT_DEFAULT
-            }
-            .is_not_running()
-        );
-    }
-
-    #[test]
     fn a_daemon_that_cannot_be_reached_or_dropped_the_connection_is_gone() {
         let reset = || std::io::Error::from(std::io::ErrorKind::ConnectionReset);
 
-        assert!(unreachable(std::io::Error::from_raw_os_error(EPERM)).means_daemon_gone());
-        assert!(ClientError::Connection(reset()).means_daemon_gone());
-        assert!(ClientError::Disconnected.means_daemon_gone());
+        assert!(connect_failed(std::io::Error::from_raw_os_error(EPERM)).is_daemon_gone());
+        assert!(ClientError::Connection(reset()).is_daemon_gone());
+        assert!(ClientError::Disconnected.is_daemon_gone());
     }
 
     #[test]
@@ -414,12 +380,12 @@ mod tests {
             message: "unknown session".to_owned(),
         };
 
-        assert!(!rejection.means_daemon_gone());
+        assert!(!rejection.is_daemon_gone());
         assert!(
             !ClientError::TimedOut {
                 after: SHORT_DEFAULT
             }
-            .means_daemon_gone()
+            .is_daemon_gone()
         );
     }
 

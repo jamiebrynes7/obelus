@@ -1,5 +1,5 @@
-pub mod annotate;
+pub(crate) mod annotate;
 mod arguments;
-pub mod review;
+pub(crate) mod review;
 mod submit;
-pub mod wait;
+pub(crate) mod wait;

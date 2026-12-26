@@ -1,74 +1,35 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use obelus_protocol::{
     Attachment, AttachmentData, AttachmentDeclaration, AttachmentDetails, AttachmentKind, Decision,
-    DiffStat, MisfittingAnchor, NewSession, Ruling, Session, SessionId, SessionMetadata,
-    SessionSummary, Subject, UnusableAttachment,
+    Description, DiffStat, ErrorCode, MisfittingAnchor, NewSession, Response, Ruling, Session,
+    SessionId, SessionMetadata, SessionSummary, UnfileableSession, UnusableAttachment,
 };
 
 mod attachment_manifest;
 mod decision_record;
-mod loading;
 mod records;
+pub(crate) mod session_dir;
 mod staging;
+mod versioned_record;
 
 use crate::instance::Instance;
-use attachment_manifest::{
-    ATTACHMENTS_DIR_NAME, AttachmentManifest, StoredAttachment, attachment_file,
-};
+use attachment_manifest::{AttachmentManifest, StoredAttachment};
 use decision_record::DecisionRecord;
-use loading::{
-    CorruptSession, ensure_snapshot_present, read_attachments, read_decision, read_diff_stat,
-    read_recorded_session,
-};
 use obelus_protocol::create_owner_only_dir;
 use records::{RecordedSession, SessionRecord};
+use session_dir::{CorruptSession, SessionDir};
 use staging::{
     StagedDirectory, StrayStaging, discard_stray_staging_in, remove_directory_atomically,
     replace_file_atomically, write_new_file_atomically, write_staged_file,
 };
-
-const SESSIONS_DIR_NAME: &str = "sessions";
-const RECORD_FILE_NAME: &str = "session.json";
-const DECISION_FILE_NAME: &str = "decision.json";
-const DESCRIPTION_FILE_NAME: &str = "description.md";
-const ATTACHMENT_MANIFEST_FILE_NAME: &str = "attachments.json";
-
-fn snapshot_file_name(subject: &Subject) -> &'static str {
-    match subject {
-        Subject::Annotate { .. } => "content.md",
-        Subject::Review => "snapshot.patch",
-    }
-}
-
-pub fn sessions_dir(root: &Path) -> PathBuf {
-    root.join(SESSIONS_DIR_NAME)
-}
-
-pub fn session_dir(root: &Path, id: &SessionId) -> PathBuf {
-    sessions_dir(root).join(id.as_str())
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn read_stored_session_metadata(root: &Path, id: &SessionId) -> io::Result<SessionMetadata> {
-    read_recorded_session(&session_dir(root, id), id)
-        .map(|recorded| recorded.metadata)
-        .map_err(io::Error::other)
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn read_stored_decision(root: &Path, id: &SessionId) -> io::Result<Decision> {
-    read_decision(&session_dir(root, id))
-        .map_err(io::Error::other)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{id} is not decided")))
-}
+use versioned_record::VersionedRecord;
 
 pub struct Store {
     instance: Arc<Instance>,
@@ -124,7 +85,7 @@ pub struct AttachmentWrite {
 pub struct CommittedAttachment {
     id: SessionId,
     kind: AttachmentKind,
-    session_dir: PathBuf,
+    session_dir: SessionDir,
     path: PathBuf,
 }
 
@@ -134,7 +95,7 @@ impl CommittedAttachment {
             Ok(bytes) => Ok((self.kind, AttachmentData::new(bytes))),
             Err(error)
                 if error.kind() == io::ErrorKind::NotFound
-                    && !self.session_dir.try_exists().unwrap_or(true) =>
+                    && !self.session_dir.path().try_exists().unwrap_or(true) =>
             {
                 Err(StoreError::UnknownSession(self.id))
             }
@@ -143,7 +104,7 @@ impl CommittedAttachment {
     }
 
     #[cfg(test)]
-    pub fn path(&self) -> &Path {
+    pub fn path(&self) -> &std::path::Path {
         &self.path
     }
 }
@@ -206,12 +167,49 @@ pub enum StoreError {
     #[error("attachment {0:?} is declared twice")]
     DeclaredTwice(String),
     #[error(transparent)]
+    Unfileable(UnfileableSession),
+    #[error(transparent)]
     Storage(#[from] io::Error),
+}
+
+impl StoreError {
+    pub fn into_response(self, context: &str) -> Response {
+        let code = match &self {
+            Self::UnknownSession(_) => ErrorCode::UnknownSession,
+            Self::AlreadyDecided(_) => ErrorCode::AlreadyDecided,
+            Self::Attachment(_, AttachmentError::Unusable { .. }) => ErrorCode::UnusableContent,
+            Self::Attachment(
+                _,
+                AttachmentError::Undeclared(_)
+                | AttachmentError::AlreadyAttached(_)
+                | AttachmentError::BeingAttached(_)
+                | AttachmentError::NotAllAttached(_)
+                | AttachmentError::Unknown(_),
+            )
+            | Self::Unfileable(_)
+            | Self::MisfittingAnchor(..)
+            | Self::DeclaredTwice(_) => ErrorCode::MalformedRequest,
+            Self::Storage(source) => {
+                tracing::error!(context, error = %source, "storage failure");
+                return Response::Error {
+                    code: ErrorCode::Storage,
+                    message: format!("{context}: {source}"),
+                };
+            }
+        };
+        match code {
+            ErrorCode::MalformedRequest => Response::malformed(self),
+            code => Response::Error {
+                code,
+                message: self.to_string(),
+            },
+        }
+    }
 }
 
 impl Store {
     pub fn open(instance: Arc<Instance>) -> io::Result<Self> {
-        let sessions_dir = sessions_dir(instance.home().root());
+        let sessions_dir = SessionDir::sessions_dir(instance.home().root());
         create_owner_only_dir(&sessions_dir)?;
         let mut index = BTreeMap::new();
         for entry in fs::read_dir(&sessions_dir)? {
@@ -226,23 +224,25 @@ impl Store {
                     continue;
                 }
             };
-            let entry = match StrayStaging::recognise(entry) {
-                Ok(stray) => {
-                    stray.discard();
-                    continue;
-                }
-                Err(entry) => entry,
-            };
-            let Some(id) = stored_session_id(&entry.file_name()) else {
+            if let Some(stray) = StrayStaging::recognise(&entry) {
+                stray.discard();
+                continue;
+            }
+            let id = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| SessionId::try_from(name.to_owned()).ok());
+            let Some(id) = id else {
                 tracing::warn!(
                     entry = %entry.path().display(),
                     "skipping an entry in the sessions directory that is not a session"
                 );
                 continue;
             };
-            match load_indexed_session(&entry.path(), &id) {
+            let session_dir = SessionDir::at(entry.path());
+            match IndexedSession::load(&session_dir, &id) {
                 Ok(indexed) => {
-                    discard_stray_staging_in(&entry.path());
+                    discard_stray_staging_in(session_dir.path());
                     index.insert(id, indexed);
                 }
                 Err(error) => tracing::warn!(
@@ -264,6 +264,7 @@ impl Store {
         new_session: NewSession,
         created_at: Timestamp,
     ) -> Result<Created, StoreError> {
+        new_session.validate().map_err(StoreError::Unfileable)?;
         let NewSession {
             filing,
             snapshot,
@@ -282,7 +283,7 @@ impl Store {
         let directory = self.begin_session_directory(
             &recorded,
             &snapshot,
-            description.as_deref(),
+            description.as_ref(),
             !declared.is_empty(),
         )?;
         let diff_stat = DiffStat::of_snapshot(&recorded.metadata.filing.subject, &snapshot);
@@ -318,27 +319,30 @@ impl Store {
         &self,
         recorded: &RecordedSession,
         snapshot: &str,
-        description: Option<&str>,
+        description: Option<&Description>,
         holds_attachments: bool,
     ) -> io::Result<StagedDirectory> {
         let metadata = &recorded.metadata;
         let record_json = SessionRecord::from(recorded)
             .to_json()
             .map_err(io::Error::other)?;
-        let mut directory = StagedDirectory::begin(&self.session_dir(&metadata.id))?;
+        let mut directory = StagedDirectory::begin(self.session_dir(&metadata.id).path())?;
+        let staged = SessionDir::at(directory.path());
         let written = [
             (
-                snapshot_file_name(&metadata.filing.subject),
+                staged.snapshot(&metadata.filing.subject),
                 snapshot.as_bytes(),
             ),
-            (RECORD_FILE_NAME, record_json.as_slice()),
+            (staged.record(), record_json.as_slice()),
         ]
         .into_iter()
-        .chain(description.map(|description| (DESCRIPTION_FILE_NAME, description.as_bytes())))
-        .try_for_each(|(name, contents)| directory.write_file(Path::new(name), contents))
+        .chain(
+            description.map(|description| (staged.description(), description.as_str().as_bytes())),
+        )
+        .try_for_each(|(path, contents)| write_staged_file(&path, contents))
         .and_then(|()| {
             if holds_attachments {
-                directory.create_subdirectory(Path::new(ATTACHMENTS_DIR_NAME))
+                directory.create_subdirectory(&staged.attachments())
             } else {
                 Ok(())
             }
@@ -369,17 +373,18 @@ impl Store {
         if staged.attaching.contains(&name) {
             return Err(refuse(AttachmentError::BeingAttached(name)));
         }
-        let details = match AttachmentDetails::inspect(kind, data.as_bytes()) {
-            Ok(details) => details,
-            Err(source) => {
-                return Err(refuse(AttachmentError::Unusable { kind, name, source }));
-            }
-        };
+        let details = AttachmentDetails::inspect(kind, data.as_bytes()).map_err(|source| {
+            refuse(AttachmentError::Unusable {
+                kind,
+                name: name.clone(),
+                source,
+            })
+        })?;
         staged.attaching.insert(name.clone());
         Ok(PreparedAttachment {
             id: id.clone(),
             name,
-            path: staged.directory.path_of(&attachment_file(file)),
+            path: SessionDir::at(staged.directory.path()).attachment(file),
             stored: StoredAttachment { details, file },
             data,
         })
@@ -423,17 +428,12 @@ impl Store {
             .staged
             .remove(id)
             .expect("a staged session found a moment ago is still staged");
-        let manifest_json = match AttachmentManifest::from_iter(&staged.attached).to_json() {
-            Ok(json) => json,
-            Err(error) => {
-                staged.directory.discard();
-                return Err(io::Error::other(error).into());
-            }
-        };
-        if let Err(error) = staged
-            .directory
-            .write_file(Path::new(ATTACHMENT_MANIFEST_FILE_NAME), &manifest_json)
-        {
+        let manifest = SessionDir::at(staged.directory.path()).attachment_manifest();
+        let written = AttachmentManifest::from_iter(&staged.attached)
+            .to_json()
+            .map_err(io::Error::other)
+            .and_then(|json| write_staged_file(&manifest, &json));
+        if let Err(error) = written {
             staged.directory.discard();
             return Err(error.into());
         }
@@ -479,7 +479,7 @@ impl Store {
         Ok(CommittedAttachment {
             id: id.clone(),
             kind: stored.details.kind(),
-            path: session_dir.join(stored.relative_path()),
+            path: session_dir.attachment(stored.file),
             session_dir,
         })
     }
@@ -487,10 +487,9 @@ impl Store {
     pub fn get(&self, id: &SessionId) -> Result<Session, StoreError> {
         let indexed = self.indexed(id)?;
         let session_dir = self.session_dir(id);
-        let snapshot = fs::read_to_string(session_dir.join(snapshot_file_name(
-            &indexed.recorded.metadata.filing.subject,
-        )))?;
-        let description = read_description(&session_dir, id);
+        let snapshot =
+            fs::read_to_string(session_dir.snapshot(&indexed.recorded.metadata.filing.subject))?;
+        let description = session_dir.read_description(id);
         Ok(Session {
             summary: indexed.summary(),
             snapshot,
@@ -532,7 +531,7 @@ impl Store {
         let record_json = DecisionRecord::from(&decision)
             .to_json()
             .map_err(io::Error::other)?;
-        write_new_file_atomically(&session_dir.join(DECISION_FILE_NAME), &record_json)?;
+        write_new_file_atomically(&session_dir.decision(), &record_json)?;
         indexed.decision = Some(decision.clone());
         Ok((decision, indexed.summary()))
     }
@@ -543,7 +542,7 @@ impl Store {
         read: bool,
         now: Timestamp,
     ) -> Result<Option<SessionSummary>, StoreError> {
-        let record_path = self.session_dir(id).join(RECORD_FILE_NAME);
+        let record_path = self.session_dir(id).record();
         let indexed = self.indexed_mut(id)?;
         if indexed.decision.is_some() {
             return Err(StoreError::AlreadyDecided(id.clone()));
@@ -576,7 +575,7 @@ impl Store {
             .collect();
         let mut pruned = Vec::new();
         for id in expired {
-            match remove_directory_atomically(&self.session_dir(&id)) {
+            match remove_directory_atomically(self.session_dir(&id).path()) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     tracing::warn!(session = %id, "pruning a decided session whose directory is already gone");
@@ -629,8 +628,8 @@ impl Store {
         summaries
     }
 
-    fn session_dir(&self, id: &SessionId) -> PathBuf {
-        session_dir(self.instance.home().root(), id)
+    fn session_dir(&self, id: &SessionId) -> SessionDir {
+        SessionDir::of(self.instance.home().root(), id)
     }
 
     fn unused_id(&self) -> io::Result<SessionId> {
@@ -639,45 +638,26 @@ impl Store {
             getrandom::fill(&mut bytes).map_err(io::Error::other)?;
             let id = SessionId::from_random_bytes(bytes);
             let in_use = self.index.contains_key(&id) || self.staged.contains_key(&id);
-            if !in_use && !self.session_dir(&id).exists() {
+            if !in_use && !self.session_dir(&id).path().exists() {
                 return Ok(id);
             }
         }
     }
 }
 
-fn read_description(session_dir: &Path, id: &SessionId) -> Option<String> {
-    match fs::read_to_string(session_dir.join(DESCRIPTION_FILE_NAME)) {
-        Ok(description) => Some(description),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => {
-            tracing::warn!(session = %id, %error, "showing a review without its unreadable description");
-            None
-        }
-    }
-}
-
-fn stored_session_id(dir_name: &OsStr) -> Option<SessionId> {
-    let dir_name = dir_name.to_str()?;
-    SessionId::try_from(dir_name.to_owned()).ok()
-}
-
-fn load_indexed_session(
-    session_dir: &Path,
-    id: &SessionId,
-) -> Result<IndexedSession, CorruptSession> {
-    let recorded = read_recorded_session(session_dir, id)?;
-    let subject = &recorded.metadata.filing.subject;
-    ensure_snapshot_present(session_dir, subject)?;
-    Ok(IndexedSession {
-        diff_stat: read_diff_stat(session_dir, subject),
-        recorded,
-        decision: read_decision(session_dir)?,
-        attachments: read_attachments(session_dir)?,
-    })
-}
-
 impl IndexedSession {
+    fn load(session_dir: &SessionDir, id: &SessionId) -> Result<Self, CorruptSession> {
+        let recorded = session_dir.read_recorded_session(id)?;
+        let subject = &recorded.metadata.filing.subject;
+        session_dir.ensure_snapshot_present(subject)?;
+        Ok(Self {
+            diff_stat: session_dir.read_diff_stat(subject),
+            recorded,
+            decision: session_dir.read_decision()?,
+            attachments: session_dir.read_attachments()?,
+        })
+    }
+
     fn was_decided_before(&self, cutoff: Timestamp) -> bool {
         self.decision
             .as_ref()
@@ -696,6 +676,8 @@ impl IndexedSession {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use obelus_protocol::test_support::{
         MARKDOWN_SNAPSHOT, PATCH_SNAPSHOT, annotate_decision, annotate_session, review_decision,
         review_session, session_id,
@@ -718,6 +700,10 @@ mod tests {
                 Created::Staged(id) => panic!("{id} was staged rather than published"),
             }
         }
+    }
+
+    fn session_dir(root: &Path, id: &SessionId) -> PathBuf {
+        SessionDir::of(root, id).path().to_path_buf()
     }
 
     fn open_store(root: &Path) -> Store {
@@ -756,8 +742,7 @@ mod tests {
 
         let dir = root.path().join("sessions").join(metadata.id.as_str());
         let record =
-            SessionRecord::try_from(fs::read(dir.join("session.json")).unwrap().as_slice())
-                .unwrap();
+            SessionRecord::from_json(&fs::read(dir.join("session.json")).unwrap()).unwrap();
         let on_disk = RecordedSession::try_from(record).unwrap();
         assert_eq!(on_disk.metadata, metadata);
         assert_eq!(on_disk.read_at, None);
@@ -793,7 +778,7 @@ mod tests {
         let id = store
             .create_published(
                 NewSession {
-                    description: Some("Start with `a.txt`.\n".to_owned()),
+                    description: Some("Start with `a.txt`.\n".parse().unwrap()),
                     ..review_session("Diff", "/repo")
                 },
                 at("2026-11-29T10:00:00Z"),
@@ -809,8 +794,8 @@ mod tests {
         drop(store);
         let reopened = open_store(root.path());
         assert_eq!(
-            reopened.get(&id).unwrap().description.as_deref(),
-            Some("Start with `a.txt`.\n")
+            reopened.get(&id).unwrap().description,
+            Some("Start with `a.txt`.\n".parse().unwrap())
         );
     }
 
@@ -841,7 +826,7 @@ mod tests {
         let id = store
             .create_published(
                 NewSession {
-                    description: Some("Start with `a.txt`.\n".to_owned()),
+                    description: Some("Start with `a.txt`.\n".parse().unwrap()),
                     ..review_session("Diff", "/repo")
                 },
                 at("2026-11-29T10:00:00Z"),
@@ -924,7 +909,13 @@ mod tests {
 
         assert_eq!(decision, expected);
         assert_eq!(store.decision(&id).unwrap(), Some(&expected));
-        assert_eq!(read_stored_decision(root.path(), &id).unwrap(), expected);
+        assert_eq!(
+            SessionDir::of(root.path(), &id)
+                .read_decision()
+                .unwrap()
+                .unwrap(),
+            expected
+        );
     }
 
     #[test]
@@ -967,7 +958,13 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(store.decision(&id).unwrap(), Some(&first));
-        assert_eq!(read_stored_decision(root.path(), &id).unwrap(), first);
+        assert_eq!(
+            SessionDir::of(root.path(), &id)
+                .read_decision()
+                .unwrap()
+                .unwrap(),
+            first
+        );
     }
 
     #[test]
@@ -1007,11 +1004,7 @@ mod tests {
         );
         for id in [&annotate, &review] {
             assert_eq!(store.decision(id).unwrap(), None);
-            assert!(
-                !session_dir(root.path(), id)
-                    .join(DECISION_FILE_NAME)
-                    .exists()
-            );
+            assert!(!session_dir(root.path(), id).join("decision.json").exists());
         }
     }
 
@@ -1162,7 +1155,7 @@ mod tests {
         let mut store = open_store(root.path());
         let interrupted = filed(&mut store);
         drop(store);
-        let stray_session = sessions_dir(root.path()).join(".staging-ob-yyyyyy");
+        let stray_session = SessionDir::sessions_dir(root.path()).join(".staging-ob-yyyyyy");
         fs::create_dir(&stray_session).unwrap();
         fs::write(stray_session.join("session.json"), b"{").unwrap();
         let stray_decision = session_dir(root.path(), &interrupted).join(".staging-decision.json");
@@ -1289,7 +1282,13 @@ mod tests {
         let mut expected = vec![pending, at_cutoff];
         expected.sort();
         assert_eq!(kept, expected);
-        assert_eq!(sessions_dir(root.path()).read_dir().unwrap().count(), 2);
+        assert_eq!(
+            SessionDir::sessions_dir(root.path())
+                .read_dir()
+                .unwrap()
+                .count(),
+            2
+        );
     }
 
     #[test]
@@ -1320,7 +1319,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut store = open_store(root.path());
         let decided = decided_session(&mut store);
-        let sessions = sessions_dir(root.path());
+        let sessions = SessionDir::sessions_dir(root.path());
         let writable = fs::metadata(&sessions).unwrap().permissions();
         fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
 
@@ -1486,5 +1485,19 @@ mod tests {
 
         assert!(matches!(marked, Err(StoreError::Storage(_))), "{marked:?}");
         assert_eq!(store.list()[0].read_at, None);
+    }
+
+    #[test]
+    fn a_storage_failure_is_coded_storage_and_keeps_its_context() {
+        let response = StoreError::Storage(io::Error::other("disk full"))
+            .into_response("failed to store session");
+
+        assert_eq!(
+            response,
+            Response::Error {
+                code: ErrorCode::Storage,
+                message: "failed to store session: disk full".to_owned(),
+            }
+        );
     }
 }

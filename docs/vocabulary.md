@@ -44,6 +44,13 @@ the code still uses, until the rename lands; epic obelus-04d3 tracks each one.
 | **line selection** | The diff lines the reviewer has selected to annotate. | |
 | **reviewed** | Only the per-file tickbox in a code review, which collapses a file the reviewer has finished. Part of the ruling draft; it is not sent. | `ReviewedFiles` |
 
+## Failures
+
+| Word | Meaning | Today |
+|---|---|---|
+| **local error** | A CLI failure on the caller's side: bad arguments, an unreadable or blank file, `git` failing, nothing to review, an oversized request or unusable content, no obelus home. The agent fixes its call. Exit `1`. | |
+| **daemon error** | A CLI failure on obelusd's side: not running or unreachable, an unknown case, a protocol error. Exit `2`. | |
+
 ## Words not to use
 
 - **queue**: say docket. macOS's "main dispatch queue" is unrelated.
@@ -51,6 +58,7 @@ the code still uses, until the rename lands; epic obelus-04d3 tracks each one.
 - **decision** as a noun: say ruling, or verdict for the outcome alone. "Decide" and "decided"
   stay.
 - **done**: say decided.
+- **usage error** for exit `1`: say local error.
 - **comment** for an anchored remark: say annotation. Comment is its text, or the ruling's
   overall comment.
 - **reviewed** for a case: say read.

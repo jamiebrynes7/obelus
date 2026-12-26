@@ -42,7 +42,7 @@ fn described_review(harness: &Harness, description: String) -> anyhow::Result<Se
     harness.file(NewSession {
         filing: review_filing("Tighten socket error handling", "/repos/beta"),
         snapshot: SOCKET_PATCH.to_owned(),
-        description: Some(description),
+        description: Some(description.try_into()?),
         attachments: Vec::new(),
     })
 }

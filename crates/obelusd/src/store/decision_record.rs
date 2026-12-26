@@ -7,16 +7,9 @@ use obelus_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-const DECISION_RECORD_FORMAT_VERSION: u32 = 3;
-const READABLE_DECISION_RECORD_FORMAT_VERSIONS: [u32; 2] = [2, DECISION_RECORD_FORMAT_VERSION];
+use super::versioned_record::VersionedRecord;
 
-#[derive(Debug, thiserror::Error)]
-pub enum UnreadableDecisionRecord {
-    #[error("malformed decision record: {0}")]
-    Malformed(#[from] serde_json::Error),
-    #[error("unknown decision record format version {0}")]
-    UnknownFormatVersion(u32),
-}
+const DECISION_RECORD_FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 #[error("decision record has an invalid annotation: {0}")]
@@ -32,11 +25,6 @@ pub enum InvalidAnchorRecord {
     Region(#[from] InvalidPixelRegion),
     #[error("an annotation narrows its lines to both columns and an image region")]
     ColumnsAndImageRegion,
-}
-
-#[derive(Deserialize)]
-struct FormatVersion {
-    format_version: u32,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -101,24 +89,9 @@ struct FileLinesRecord {
     last_line: u32,
 }
 
-impl DecisionRecord {
-    pub fn to_json(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec_pretty(self)
-    }
-}
-
-impl TryFrom<&[u8]> for DecisionRecord {
-    type Error = UnreadableDecisionRecord;
-
-    fn try_from(json: &[u8]) -> Result<Self, Self::Error> {
-        let FormatVersion { format_version } = serde_json::from_slice(json)?;
-        if !READABLE_DECISION_RECORD_FORMAT_VERSIONS.contains(&format_version) {
-            return Err(UnreadableDecisionRecord::UnknownFormatVersion(
-                format_version,
-            ));
-        }
-        Ok(serde_json::from_slice(json)?)
-    }
+impl VersionedRecord for DecisionRecord {
+    const NAME: &'static str = "decision record";
+    const READABLE_FORMAT_VERSIONS: &'static [u32] = &[2, DECISION_RECORD_FORMAT_VERSION];
 }
 
 impl From<&Decision> for DecisionRecord {
@@ -298,6 +271,7 @@ mod tests {
     use obelus_protocol::test_support::{annotate_decision, file_lines, review_decision};
 
     use super::*;
+    use crate::store::versioned_record::UnreadableRecord;
 
     const GOLDEN_RECORD: &str = r#"{
   "format_version": 3,
@@ -330,8 +304,8 @@ mod tests {
         review_decision("2026-11-29T12:00:00Z")
     }
 
-    fn decode(json: &str) -> Result<DecisionRecord, UnreadableDecisionRecord> {
-        DecisionRecord::try_from(json.as_bytes())
+    fn decode(json: &str) -> Result<DecisionRecord, UnreadableRecord> {
+        DecisionRecord::from_json(json.as_bytes())
     }
 
     #[test]
@@ -353,7 +327,7 @@ mod tests {
         let annotate = annotate_decision("2026-11-29T12:00:00Z");
         let encoded = DecisionRecord::from(&annotate).to_json().unwrap();
 
-        let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+        let decoded = DecisionRecord::from_json(&encoded).unwrap();
 
         assert_eq!(Decision::try_from(decoded).unwrap(), annotate);
     }
@@ -373,7 +347,7 @@ mod tests {
                 "file": {"file": "/repo/doc.md", "first_line": 9, "last_line": 9, "columns": [10, 14]}
             })
         );
-        let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+        let decoded = DecisionRecord::from_json(&encoded).unwrap();
         assert_eq!(Decision::try_from(decoded).unwrap(), narrowed);
     }
 
@@ -399,7 +373,7 @@ mod tests {
                 }
             })
         );
-        let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+        let decoded = DecisionRecord::from_json(&encoded).unwrap();
         assert_eq!(Decision::try_from(decoded).unwrap(), on_image);
     }
 
@@ -473,7 +447,7 @@ mod tests {
             one_side.ruling.annotations[0].anchor = Anchor::Diff(lines);
             let encoded = DecisionRecord::from(&one_side).to_json().unwrap();
 
-            let decoded = DecisionRecord::try_from(encoded.as_slice()).unwrap();
+            let decoded = DecisionRecord::from_json(&encoded).unwrap();
 
             assert_eq!(Decision::try_from(decoded).unwrap(), one_side);
         }
@@ -484,7 +458,10 @@ mod tests {
         let error = decode(r#"{"format_version": 4, "shape": "entirely different"}"#).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableDecisionRecord::UnknownFormatVersion(4)),
+            matches!(
+                error,
+                UnreadableRecord::UnknownFormatVersion { version: 4, .. }
+            ),
             "{error:?}"
         );
     }

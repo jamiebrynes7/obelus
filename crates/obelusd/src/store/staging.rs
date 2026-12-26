@@ -29,18 +29,24 @@ impl StagedDirectory {
         })
     }
 
-    pub fn create_subdirectory(&mut self, name: &Path) -> io::Result<()> {
-        fs::create_dir(self.staging.join(name))?;
-        self.subdirectories.push(name.to_path_buf());
+    pub fn path(&self) -> &Path {
+        &self.staging
+    }
+
+    pub fn create_subdirectory(&mut self, path: &Path) -> io::Result<()> {
+        if path.parent() != Some(self.staging.as_path()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{} is not directly inside {}",
+                    path.display(),
+                    self.staging.display()
+                ),
+            ));
+        }
+        fs::create_dir(path)?;
+        self.subdirectories.push(path.to_path_buf());
         Ok(())
-    }
-
-    pub fn write_file(&self, name: &Path, contents: &[u8]) -> io::Result<()> {
-        write_staged_file(&self.path_of(name), contents)
-    }
-
-    pub fn path_of(&self, name: &Path) -> PathBuf {
-        self.staging.join(name)
     }
 
     pub fn commit(self) -> io::Result<()> {
@@ -57,7 +63,7 @@ impl StagedDirectory {
 
     fn sync_and_rename(&self) -> io::Result<()> {
         for subdirectory in &self.subdirectories {
-            File::open(self.staging.join(subdirectory))?.sync_all()?;
+            File::open(subdirectory)?.sync_all()?;
         }
         File::open(&self.staging)?.sync_all()?;
         if self.target.exists() {
@@ -118,22 +124,19 @@ fn is_staging_entry(name: &OsStr) -> bool {
         .starts_with(STAGING_PREFIX.as_bytes())
 }
 
-pub struct StrayStaging(DirEntry);
+pub struct StrayStaging(PathBuf);
 
 impl StrayStaging {
-    pub fn recognise(entry: DirEntry) -> Result<Self, DirEntry> {
-        if is_staging_entry(&entry.file_name()) {
-            Ok(Self(entry))
-        } else {
-            Err(entry)
-        }
+    pub fn recognise(entry: &DirEntry) -> Option<Self> {
+        is_staging_entry(&entry.file_name()).then(|| Self(entry.path()))
     }
 
     pub fn discard(self) {
-        let path = self.0.path();
-        match self.0.file_type() {
-            Ok(file_type) if file_type.is_dir() => discard_staging(&path),
+        let path = self.0;
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_dir() => discard_staging(&path),
             Ok(_) => discard_staged_file(&path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => tracing::warn!(
                 staging = %path.display(),
                 %error,
@@ -156,9 +159,9 @@ pub fn discard_stray_staging_in(dir: &Path) {
         }
     };
     for entry in entries {
-        match entry.map(StrayStaging::recognise) {
-            Ok(Ok(stray)) => stray.discard(),
-            Ok(Err(_)) => {}
+        match entry.as_ref().map(StrayStaging::recognise) {
+            Ok(Some(stray)) => stray.discard(),
+            Ok(None) => {}
             Err(error) => tracing::warn!(
                 dir = %dir.display(),
                 %error,
@@ -182,9 +185,7 @@ fn staging_path(target: &Path) -> io::Result<PathBuf> {
 
 fn stage_file_and_link(staging: &Path, target: &Path, contents: &[u8]) -> io::Result<()> {
     discard_staged_file(staging);
-    let mut handle = File::create_new(staging)?;
-    handle.write_all(contents)?;
-    handle.sync_all()?;
+    write_staged_file(staging, contents)?;
     fs::hard_link(staging, target)?;
     sync_parent_after_commit(target);
     Ok(())
@@ -239,8 +240,8 @@ mod tests {
         let target = parent.path().join("ob-abc123");
 
         let staged = StagedDirectory::begin(&target).unwrap();
-        staged.write_file(Path::new("a.json"), b"{}").unwrap();
-        staged.write_file(Path::new("b.md"), b"# b").unwrap();
+        write_staged_file(&staged.path().join("a.json"), b"{}").unwrap();
+        write_staged_file(&staged.path().join("b.md"), b"# b").unwrap();
         staged.commit().unwrap();
 
         assert_eq!(fs::read(target.join("a.json")).unwrap(), b"{}");
@@ -261,7 +262,7 @@ mod tests {
         fs::write(stray.join("half-written"), b"x").unwrap();
 
         let staged = StagedDirectory::begin(&target).unwrap();
-        staged.write_file(Path::new("a.json"), b"{}").unwrap();
+        write_staged_file(&staged.path().join("a.json"), b"{}").unwrap();
         staged.commit().unwrap();
 
         assert!(!stray.exists());
@@ -288,7 +289,7 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let target = parent.path().join("ob-abc123");
         let staged = StagedDirectory::begin(&target).unwrap();
-        staged.write_file(Path::new("a.json"), b"{}").unwrap();
+        write_staged_file(&staged.path().join("a.json"), b"{}").unwrap();
         fs::create_dir(&target).unwrap();
 
         let result = staged.commit();
@@ -303,12 +304,9 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let target = parent.path().join("ob-abc123");
         let mut staged = StagedDirectory::begin(&target).unwrap();
-        staged
-            .create_subdirectory(Path::new("attachments"))
-            .unwrap();
-        staged
-            .write_file(Path::new("attachments/0"), b"bytes")
-            .unwrap();
+        let attachments = staged.path().join("attachments");
+        staged.create_subdirectory(&attachments).unwrap();
+        write_staged_file(&attachments.join("0"), b"bytes").unwrap();
 
         assert!(!target.exists());
         staged.commit().unwrap();
@@ -322,10 +320,22 @@ mod tests {
     }
 
     #[test]
+    fn a_subdirectory_outside_the_staging_directory_is_refused() {
+        let parent = tempfile::tempdir().unwrap();
+        let mut staged = StagedDirectory::begin(&parent.path().join("ob-abc123")).unwrap();
+
+        let outside = parent.path().join("elsewhere");
+        let result = staged.create_subdirectory(&outside);
+
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(!outside.exists());
+    }
+
+    #[test]
     fn a_discarded_staged_directory_leaves_nothing_behind() {
         let parent = tempfile::tempdir().unwrap();
         let staged = StagedDirectory::begin(&parent.path().join("ob-abc123")).unwrap();
-        staged.write_file(Path::new("a.json"), b"{}").unwrap();
+        write_staged_file(&staged.path().join("a.json"), b"{}").unwrap();
 
         staged.discard();
 

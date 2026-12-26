@@ -1,26 +1,39 @@
 use std::fs;
 use std::path::Path;
 
-use obelus_protocol::{Filing, NewSession, Subject, local_image_references};
+use obelus_protocol::{Filing, NewSession, Subject, Title, local_image_references};
 
-use crate::commands::arguments::{parse_title, require_utf8};
+use crate::commands::arguments::require_utf8;
 use crate::commands::submit::{caller_group, submit};
-use crate::failure::Failure;
-use crate::local_images::{BadReference, LocalImage, read_local_images};
+use crate::failure::{Failure, LocalError};
+use crate::local_images::{BadReferences, LocalImage};
 use crate::output::Filed;
 
-pub fn annotate(title: String, file: &Path) -> Result<Filed, Failure> {
-    let title = parse_title(title)?;
-    let unreadable = |error: std::io::Error| {
-        Failure::Usage(format!("failed to read {}: {error}", file.display()))
+pub(crate) fn annotate(title: Title, file: &Path) -> Result<Filed, Failure> {
+    let unreadable = |source| LocalError::Unreadable {
+        path: file.to_path_buf(),
+        source,
     };
     let path = require_utf8(fs::canonicalize(file).map_err(unreadable)?)?;
     let snapshot = fs::read_to_string(&path).map_err(unreadable)?;
     let doc_dir = path
         .parent()
         .expect("a canonical path to a file has a parent directory");
-    let images = read_local_images(doc_dir, local_image_references(&snapshot))
-        .map_err(|bad| unusable_images(file, &bad))?;
+    let mut images = Vec::new();
+    let mut bad = Vec::new();
+    for reference in local_image_references(&snapshot) {
+        match LocalImage::read(doc_dir, reference) {
+            Ok(image) => images.push(image),
+            Err(reference) => bad.push(reference),
+        }
+    }
+    if let Some(bad) = BadReferences::new(bad) {
+        return Err(LocalError::UnusableImages {
+            file: file.to_path_buf(),
+            bad,
+        }
+        .into());
+    }
     let group = caller_group()?;
 
     submit(
@@ -36,13 +49,4 @@ pub fn annotate(title: String, file: &Path) -> Result<Filed, Failure> {
         },
         images,
     )
-}
-
-fn unusable_images(file: &Path, bad: &[BadReference]) -> Failure {
-    let listed: String = bad.iter().map(|bad| format!("\n  {bad}")).collect();
-    Failure::Usage(format!(
-        "cannot file {}: {} of its local images cannot be attached:{listed}",
-        file.display(),
-        bad.len()
-    ))
 }

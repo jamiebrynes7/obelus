@@ -195,11 +195,11 @@ fn only_a_review_is_filed_with_a_description() {
     connection.handshake();
 
     let (code, message) = expect_error(connection.request(&Request::Create(NewSession {
-        description: Some("Read the intro first.\n".to_owned()),
+        description: Some("Read the intro first.\n".parse().unwrap()),
         ..annotate_session("Spec", "/repo")
     })));
     let reviewed = connection.request(&Request::Create(NewSession {
-        description: Some("Start with `a.txt`.\n".to_owned()),
+        description: Some("Start with `a.txt`.\n".parse().unwrap()),
         ..review_session("Diff", "/repo")
     }));
 
@@ -220,13 +220,17 @@ fn a_blank_description_is_not_filed() {
     let mut connection = connect(&daemon);
     connection.handshake();
 
-    let (code, message) = expect_error(connection.request(&Request::Create(NewSession {
-        description: Some(" \n\n".to_owned()),
-        ..review_session("Diff", "/repo")
-    })));
+    let mut create =
+        serde_json::to_value(Request::Create(review_session("Diff", "/repo"))).unwrap();
+    create["description"] = " \n\n".into();
 
-    assert_eq!(code, ErrorCode::UnusableContent);
-    assert_eq!(message, "a description must not be blank");
+    let (code, message) = expect_error(connection.exchange(&create.to_string()));
+
+    assert_eq!(code, ErrorCode::MalformedRequest);
+    assert!(
+        message.starts_with("malformed request: a description must not be blank"),
+        "{message}"
+    );
     assert_eq!(listed_sessions(&mut connection), []);
 }
 

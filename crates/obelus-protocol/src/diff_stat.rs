@@ -9,34 +9,6 @@ pub struct DiffStat {
     pub deletions: u32,
 }
 
-#[derive(Default)]
-struct HunkRemaining {
-    old: u32,
-    new: u32,
-}
-
-impl HunkRemaining {
-    fn parse_header(line: &str) -> Option<Self> {
-        let ranges = line.strip_prefix("@@ -")?.split(" @@").next()?;
-        let (old, new) = ranges.split_once(" +")?;
-        Some(Self {
-            old: range_length(old)?,
-            new: range_length(new)?,
-        })
-    }
-
-    fn is_exhausted(&self) -> bool {
-        self.old == 0 && self.new == 0
-    }
-}
-
-fn range_length(range: &str) -> Option<u32> {
-    match range.split_once(',') {
-        Some((_, length)) => length.parse().ok(),
-        None => range.parse::<u32>().ok().map(|_| 1),
-    }
-}
-
 impl DiffStat {
     pub fn of_snapshot(subject: &Subject, snapshot: &str) -> Option<Self> {
         match subject {
@@ -93,6 +65,34 @@ impl DiffStat {
             }
         }
         Some(())
+    }
+}
+
+#[derive(Default)]
+struct HunkRemaining {
+    old: u32,
+    new: u32,
+}
+
+impl HunkRemaining {
+    fn parse_header(line: &str) -> Option<Self> {
+        let ranges = line.strip_prefix("@@ -")?.split(" @@").next()?;
+        let (old, new) = ranges.split_once(" +")?;
+        Some(Self {
+            old: range_length(old)?,
+            new: range_length(new)?,
+        })
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.old == 0 && self.new == 0
+    }
+}
+
+fn range_length(range: &str) -> Option<u32> {
+    match range.split_once(',') {
+        Some((_, length)) => length.parse().ok(),
+        None => range.parse::<u32>().ok().map(|_| 1),
     }
 }
 

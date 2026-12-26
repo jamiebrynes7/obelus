@@ -28,12 +28,12 @@ pub use image_references::{ImageDefinitions, is_remote_image_reference, local_im
 pub use image_region::{ImageRegion, InvalidPixelRegion, PixelRegion};
 pub use messages::{
     ClientHello, DaemonHello, ErrorCode, Event, MAX_REQUEST_BYTES, PROTOCOL_VERSION, Request,
-    Response, VersionMismatch,
+    RequestTooLarge, Response, VersionMismatch,
 };
 pub use owner_only_dir::create_owner_only_dir;
 pub use path_display::{display_path, group_name};
 pub use session::{
-    Filing, InvalidSessionId, InvalidTitle, NewSession, Session, SessionId, SessionMetadata,
-    SessionSummary, Subject, Title,
+    Description, Filing, InvalidDescription, InvalidSessionId, InvalidTitle, NewSession, Session,
+    SessionId, SessionMetadata, SessionSummary, Subject, Title, UnfileableSession,
 };
 pub use session_url::{InvalidSessionUrl, SessionUrl};
