@@ -12,7 +12,7 @@ use crate::ui::comments_column::CommentsList;
 use crate::ui::drawn_image::{DrawnImage, ImageLoad};
 use crate::ui::excerpt::first_non_blank_line;
 use crate::ui::find_query::FindQuery;
-use crate::ui::lightbox::{Lightbox, step_from};
+use crate::ui::lightbox::Lightbox;
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::step_direction::StepDirection;
 
@@ -157,10 +157,9 @@ impl ShownDoc {
         let Some(open) = &self.lightbox else {
             return false;
         };
-        let Some(stepped) = step_from(
+        let Some(stepped) = direction.find_from(
             open.in_doc_order(),
             self.annotated.doc.images_in_order().count(),
-            direction,
             |in_doc_order| self.lightbox_of(in_doc_order),
         ) else {
             return false;
@@ -260,7 +259,7 @@ impl ShownDoc {
     }
 
     pub fn first_rendered_line(&self, doc_ref: DocRef, cx: &App) -> Option<String> {
-        let (_, text) = self.texts.get(*self.text_index.get(&doc_ref)?)?;
+        let text = self.text_at(doc_ref)?;
         first_non_blank_line(text.read(cx).rendered_text().as_str()).map(str::to_owned)
     }
 
@@ -274,10 +273,6 @@ impl ShownDoc {
 
     pub(crate) fn block_list(&self) -> &ListState {
         &self.block_list
-    }
-
-    pub(crate) fn block_scroller(&self) -> BlockScroller {
-        BlockScroller::of(&self.block_list)
     }
 
     pub fn comments_list(&self) -> &CommentsList {
@@ -307,8 +302,12 @@ impl ShownDoc {
     }
 
     fn rendered_now(&self, doc_ref: DocRef, cx: &App) -> Option<RenderedText> {
+        Some(self.text_at(doc_ref)?.read(cx).rendered_text())
+    }
+
+    fn text_at(&self, doc_ref: DocRef) -> Option<&Entity<TextViewState>> {
         let (_, text) = self.texts.get(*self.text_index.get(&doc_ref)?)?;
-        Some(text.read(cx).rendered_text())
+        Some(text)
     }
 
     pub fn find_in_place(&mut self, query: &FindQuery, cx: &mut App) {
@@ -383,8 +382,7 @@ impl ShownDoc {
         let Some((doc_ref, text)) = self.texts.get(current.text) else {
             return;
         };
-        self.block_scroller()
-            .bring_block_into_view(doc_ref.block, Fit::Partly);
+        BlockScroller::of(&self.block_list).bring_block_into_view(doc_ref.block, Fit::Partly);
         let range = current.range.clone();
         text.update(cx, |text, cx| {
             if let Err(error) = text.reveal_range(range, cx) {

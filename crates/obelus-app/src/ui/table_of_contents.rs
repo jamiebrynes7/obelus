@@ -85,7 +85,7 @@ impl TableOfContents {
     pub fn of(shown: &ShownDoc, is_commented: impl Fn(usize) -> bool) -> Self {
         Self {
             entries: ContentsEntry::all_in(&shown.annotated().doc, is_commented),
-            scroller: shown.block_scroller(),
+            scroller: BlockScroller::of(shown.block_list()),
         }
     }
 

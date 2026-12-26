@@ -25,7 +25,6 @@ use crate::ui::image_regions::{
     RecordedRegion, fractions_of, pixel_region_of, region_on, region_outline,
 };
 use crate::ui::image_zoom::ZoomedView;
-use crate::ui::step_direction::StepDirection;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
 actions!(lightbox, [CloseLightbox, PreviousImage, NextImage]);
@@ -42,18 +41,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("left", PreviousImage, Some(QUEUE_WINDOW_CONTEXT)),
         KeyBinding::new("right", NextImage, Some(QUEUE_WINDOW_CONTEXT)),
     ]);
-}
-
-pub fn step_from<T>(
-    from: usize,
-    count: usize,
-    direction: StepDirection,
-    open: impl FnMut(usize) -> Option<T>,
-) -> Option<T> {
-    match direction {
-        StepDirection::Previous => (0..from).rev().find_map(open),
-        StepDirection::Next => (from + 1..count).find_map(open),
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -833,23 +820,6 @@ mod tests {
             )),
             image_details(width, height),
         )
-    }
-
-    fn stepped(from: usize, direction: StepDirection, unopenable: &[usize]) -> Option<usize> {
-        step_from(from, 4, direction, |position| {
-            (!unopenable.contains(&position)).then_some(position)
-        })
-    }
-
-    #[test]
-    fn a_step_opens_the_nearest_image_that_opens_and_stops_at_either_end() {
-        assert_eq!(stepped(1, StepDirection::Next, &[]), Some(2));
-        assert_eq!(stepped(1, StepDirection::Previous, &[]), Some(0));
-        assert_eq!(stepped(0, StepDirection::Next, &[1, 2]), Some(3));
-        assert_eq!(stepped(3, StepDirection::Previous, &[2, 1]), Some(0));
-        assert_eq!(stepped(3, StepDirection::Next, &[]), None);
-        assert_eq!(stepped(0, StepDirection::Previous, &[]), None);
-        assert_eq!(stepped(1, StepDirection::Next, &[2, 3]), None);
     }
 
     fn shown_in(stage: Bounds<Pixels>, width: u32, height: u32) -> Lightbox {
