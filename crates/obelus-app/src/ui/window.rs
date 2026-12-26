@@ -1991,7 +1991,7 @@ mod tests {
         let (_daemon, window) = open_long_review(cx);
 
         let renders = file_tree_renders_drawing_after(cx, window, |_, _, cx| {
-            crate::theme::change_mode(ThemeMode::Dark, cx)
+            Theme::change(ThemeMode::Dark, None, cx)
         });
 
         assert!(renders > 0);
@@ -2463,7 +2463,7 @@ mod tests {
         let (window, queue) = queue_window_and_its_queue(&daemon, cx);
         wait_until_listed(cx, &queue, 1);
         open_and_show(cx, window, &id);
-        cx.update(|cx| crate::theme::change_mode(ThemeMode::Light, cx));
+        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
         let found_in_light = window
             .update(cx, |queue_window, window, cx| {
                 queue_window.open_find(window, cx);
@@ -2479,7 +2479,7 @@ mod tests {
             .unwrap();
         assert!(!found_in_light.is_empty());
 
-        cx.update(|cx| crate::theme::change_mode(ThemeMode::Dark, cx));
+        cx.update(|cx| Theme::change(ThemeMode::Dark, None, cx));
         cx.run_until_parked();
 
         let found_in_dark = window

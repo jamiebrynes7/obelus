@@ -20,12 +20,11 @@ use crate::ui::annotation::{AnnotationDraft, DocAnchor};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
-use crate::ui::finished_annotation::{Frame, recorded_annotation};
+use crate::ui::finished_annotation::{Frame, finished_annotation};
 use crate::ui::image_regions::{
     RecordedRegion, fractions_of, pixel_region_of, region_on, region_outline,
 };
 use crate::ui::image_zoom::ZoomedView;
-use crate::ui::redraw::redraw_after_this_draw;
 use crate::ui::step_direction::StepDirection;
 use crate::ui::window::QUEUE_WINDOW_CONTEXT;
 
@@ -213,10 +212,11 @@ impl Lightbox {
                             RegionCard {
                                 id: AnnotationId::Recorded(recorded.index).child("region"),
                                 off_stage: OffStage::Hide,
-                                content: recorded_annotation(
+                                content: finished_annotation(
                                     AnnotationId::Recorded(recorded.index),
                                     None,
                                     recorded.comment,
+                                    None,
                                     Frame::Host,
                                     cx,
                                 ),
@@ -246,7 +246,7 @@ impl Lightbox {
                 canvas(
                     move |bounds, window, _| {
                         if stage_bounds.replace(Some(bounds)) != Some(bounds) {
-                            redraw_after_this_draw(window);
+                            window.on_next_frame(|window, _| window.refresh());
                         }
                     },
                     |_, _, _, _| {},
@@ -641,7 +641,7 @@ fn region_card(
                         if measured_card_heights.borrow_mut().insert(measured, height)
                             != Some(height)
                         {
-                            redraw_after_this_draw(window);
+                            window.on_next_frame(|window, _| window.refresh());
                         }
                     },
                     |_, _, _, _| {},

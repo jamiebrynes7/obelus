@@ -4,15 +4,9 @@ use gpui_kit::{Hsla, rgb};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u32);
 
-impl Rgb {
-    pub fn hsla(self) -> Hsla {
-        rgb(self.0).into()
-    }
-}
-
 impl From<Rgb> for Hsla {
     fn from(colour: Rgb) -> Self {
-        colour.hsla()
+        rgb(colour.0).into()
     }
 }
 

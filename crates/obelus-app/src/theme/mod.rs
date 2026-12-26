@@ -32,10 +32,6 @@ fn install_palette(palette: &'static Palette, cx: &mut App) {
         theme.light_theme = Rc::new(light);
     });
     let mode = Theme::global(cx).mode;
-    change_mode(mode, cx);
-}
-
-pub fn change_mode(mode: ThemeMode, cx: &mut App) {
     Theme::change(mode, None, cx);
 }
 
@@ -65,7 +61,7 @@ mod tests {
     }
 
     fn theme_in(mode: ThemeMode, cx: &mut TestAppContext) -> Theme {
-        cx.update(|cx| change_mode(mode, cx));
+        cx.update(|cx| Theme::change(mode, None, cx));
         cx.run_until_parked();
         cx.update(|cx| cx.theme().clone())
     }
@@ -135,11 +131,11 @@ mod tests {
                 ("blue", theme.blue, roles.blue),
             ];
             for (slot, colour, role) in slots_and_roles {
-                assert_eq!(colour, role.hsla(), "{slot} in {mode:?}");
+                assert_eq!(colour, Hsla::from(role), "{slot} in {mode:?}");
             }
             assert_eq!(
                 theme.highlight_theme.style.editor_background,
-                Some(roles.code_background.hsla()),
+                Some(Hsla::from(roles.code_background)),
                 "{mode:?}"
             );
         }
@@ -150,7 +146,7 @@ mod tests {
         start(cx);
         for mode in MODES {
             let theme = theme_in(mode, cx);
-            let accent = OBELUS.side(mode).accent.hsla();
+            let accent = Hsla::from(OBELUS.side(mode).accent);
             assert_eq!(
                 Hsla {
                     a: 1.,
@@ -204,21 +200,24 @@ mod tests {
     fn the_status_buttons_follow_each_sides_declared_style(cx: &mut TestAppContext) {
         start(cx);
         let light = theme_in(ThemeMode::Light, cx);
-        assert_eq!(light.button_success, OBELUS.light.success.hsla());
+        assert_eq!(light.button_success, Hsla::from(OBELUS.light.success));
         assert_eq!(
             light.button_success_foreground,
-            OBELUS.light.success_foreground.hsla()
+            Hsla::from(OBELUS.light.success_foreground)
         );
         let dark = theme_in(ThemeMode::Dark, cx);
         assert!(dark.button_success.a < 1.);
-        assert_eq!(dark.button_success_foreground, OBELUS.dark.success.hsla());
+        assert_eq!(
+            dark.button_success_foreground,
+            Hsla::from(OBELUS.dark.success)
+        );
     }
 
     #[test]
     fn dark_surfaces_lighten_from_sidebar_to_window_to_raised_to_cards() {
         let roles = &OBELUS.dark;
         let lightness =
-            [roles.sidebar, roles.background, roles.raised, roles.card].map(|c| c.hsla().l);
+            [roles.sidebar, roles.background, roles.raised, roles.card].map(|c| Hsla::from(c).l);
         assert!(
             lightness.is_sorted_by(|darker, lighter| darker < lighter),
             "{lightness:?}"
@@ -229,7 +228,7 @@ mod tests {
     fn light_surfaces_darken_from_window_to_raised_to_sidebar_and_cards() {
         let roles = &OBELUS.light;
         for sunken in [roles.sidebar, roles.card] {
-            let lightness = [roles.background, roles.raised, sunken].map(|c| c.hsla().l);
+            let lightness = [roles.background, roles.raised, sunken].map(|c| Hsla::from(c).l);
             assert!(
                 lightness.is_sorted_by(|lighter, darker| lighter > darker),
                 "{lightness:?}"
@@ -241,13 +240,13 @@ mod tests {
     fn installing_while_already_dark_applies_the_dark_surfaces_at_once(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            change_mode(ThemeMode::Dark, cx);
+            Theme::change(ThemeMode::Dark, None, cx);
             install_palette(&OBELUS, cx);
         });
         cx.run_until_parked();
         assert_eq!(
             cx.update(|cx| cx.theme().background),
-            OBELUS.dark.background.hsla()
+            Hsla::from(OBELUS.dark.background)
         );
     }
 
@@ -262,10 +261,10 @@ mod tests {
             cx.run_until_parked();
             let theme = cx.update(|cx| cx.theme().clone());
             let roles = OBELUS.side(mode);
-            assert_eq!(theme.background, roles.background.hsla(), "{mode:?}");
+            assert_eq!(theme.background, Hsla::from(roles.background), "{mode:?}");
             assert_eq!(
                 highlight_color(&theme, "keyword"),
-                roles.syntax.keyword.hsla(),
+                Hsla::from(roles.syntax.keyword),
                 "{mode:?}"
             );
         }
@@ -329,7 +328,7 @@ mod tests {
                 for (name, role) in HIGHLIGHT_NAME_ROLES {
                     assert_eq!(
                         highlight_color(&theme, name),
-                        role(syntax).hsla(),
+                        Hsla::from(role(syntax)),
                         "{name} in {} {mode:?}",
                         palette.name
                     );

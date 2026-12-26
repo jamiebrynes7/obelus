@@ -59,7 +59,7 @@ struct ButtonSlots {
 
 impl ButtonSlots {
     fn status(style: StatusButtons, colour: Rgb, foreground: Rgb) -> Self {
-        let colour = colour.hsla();
+        let colour = Hsla::from(colour);
         let [background, hover, active] =
             TINTED_BUTTON_OPACITIES.map(|amount| colour.mix_oklab(transparent_black(), amount));
         match style {
@@ -73,7 +73,7 @@ impl ButtonSlots {
                 background: colour,
                 hover: colour.darken(PRESS_DARKEN),
                 active: colour.darken(2. * PRESS_DARKEN),
-                foreground: foreground.hsla(),
+                foreground: Hsla::from(foreground),
             },
         }
     }
@@ -86,9 +86,9 @@ struct StateSlots {
 
 impl StateSlots {
     fn of(colour: Rgb, background: Rgb) -> Self {
-        let colour = colour.hsla();
+        let colour = Hsla::from(colour);
         Self {
-            hover: background.hsla().blend(colour.opacity(HOVER_OPACITY)),
+            hover: Hsla::from(background).blend(colour.opacity(HOVER_OPACITY)),
             active: colour.darken(PRESS_DARKEN),
         }
     }
@@ -96,10 +96,10 @@ impl StateSlots {
 
 fn colour_slots(roles: &ColourRoles) -> ThemeConfigColors {
     let r = roles;
-    let input = r.input.hsla();
+    let input = Hsla::from(r.input);
     let outline = |amount| slot(input.mix_oklab(transparent_black(), amount));
-    let row_hover = r.accent.hsla().opacity(ROW_HOVER_OPACITY);
-    let row_selected = r.foreground.hsla().opacity(ROW_SELECTED_OPACITY);
+    let row_hover = Hsla::from(r.accent).opacity(ROW_HOVER_OPACITY);
+    let row_selected = Hsla::from(r.foreground).opacity(ROW_SELECTED_OPACITY);
     let primary = StateSlots::of(r.primary, r.background);
     let error = StateSlots::of(r.error, r.background);
     let success = StateSlots::of(r.success, r.background);
@@ -109,7 +109,7 @@ fn colour_slots(roles: &ColourRoles) -> ThemeConfigColors {
     let success_button = ButtonSlots::status(r.status_buttons, r.success, r.success_foreground);
     let warning_button = ButtonSlots::status(r.status_buttons, r.warning, r.warning_foreground);
     let info_button = ButtonSlots::status(r.status_buttons, r.info, r.info_foreground);
-    let chart = r.info.hsla();
+    let chart = Hsla::from(r.info);
 
     let mut s = ThemeConfigColors::default();
     s.background = slot(r.background);
@@ -198,8 +198,8 @@ fn colour_slots(roles: &ColourRoles) -> ThemeConfigColors {
     s.link = slot(r.link);
     s.link_hover = slot(r.link);
     s.link_active = slot(r.link);
-    s.drag_border = slot(r.primary.hsla().opacity(DRAG_BORDER_OPACITY));
-    s.drop_target = slot(r.primary.hsla().opacity(DROP_TARGET_OPACITY));
+    s.drag_border = slot(Hsla::from(r.primary).opacity(DRAG_BORDER_OPACITY));
+    s.drop_target = slot(Hsla::from(r.primary).opacity(DROP_TARGET_OPACITY));
 
     s.list = slot(r.background);
     s.list_even = slot(r.background);
@@ -255,13 +255,13 @@ fn colour_slots(roles: &ColourRoles) -> ThemeConfigColors {
     s.chart_5 = slot(chart.darken(2. * CHART_STEP));
     s.chart_bullish = slot(r.success);
     s.chart_bearish = slot(r.error);
-    s.chart_grid = slot(r.border.hsla().opacity(CHART_GRID_OPACITY));
+    s.chart_grid = slot(Hsla::from(r.border).opacity(CHART_GRID_OPACITY));
 
     with_base_hues(s, roles)
 }
 
 fn with_base_hues(slots: ThemeConfigColors, roles: &ColourRoles) -> ThemeConfigColors {
-    let background = roles.background.hsla();
+    let background = Hsla::from(roles.background);
     let hues = [
         ("red", roles.error),
         ("green", roles.success),
@@ -273,7 +273,7 @@ fn with_base_hues(slots: ThemeConfigColors, roles: &ColourRoles) -> ThemeConfigC
     serde_json::to_value(&slots)
         .and_then(|mut value| {
             for (name, hue) in hues {
-                let hue = hue.hsla();
+                let hue = Hsla::from(hue);
                 let light = background.blend(hue.opacity(BASE_HUE_LIGHT_OPACITY));
                 value[format!("base.{name}")] = json!(hue.to_hex());
                 value[format!("base.{name}.light")] = json!(light.to_hex());
@@ -285,13 +285,13 @@ fn with_base_hues(slots: ThemeConfigColors, roles: &ColourRoles) -> ThemeConfigC
 }
 
 fn paint_editor(highlight: &mut HighlightThemeStyle, roles: &ColourRoles) {
-    highlight.editor_background = Some(roles.code_background.hsla());
-    highlight.editor_gutter_background = Some(roles.code_background.hsla());
-    highlight.editor_foreground = Some(roles.foreground.hsla());
-    highlight.editor_active_line = Some(roles.raised.hsla());
-    highlight.editor_line_number = Some(roles.muted_foreground.hsla());
-    highlight.editor_active_line_number = Some(roles.foreground.hsla());
-    highlight.editor_invisible = Some(roles.control.hsla());
+    highlight.editor_background = Some(Hsla::from(roles.code_background));
+    highlight.editor_gutter_background = Some(Hsla::from(roles.code_background));
+    highlight.editor_foreground = Some(Hsla::from(roles.foreground));
+    highlight.editor_active_line = Some(Hsla::from(roles.raised));
+    highlight.editor_line_number = Some(Hsla::from(roles.muted_foreground));
+    highlight.editor_active_line_number = Some(Hsla::from(roles.foreground));
+    highlight.editor_invisible = Some(Hsla::from(roles.control));
 }
 
 fn paint_syntax(highlight: &mut HighlightThemeStyle, palette: &SyntaxRoles) {
@@ -333,15 +333,15 @@ fn paint_syntax(highlight: &mut HighlightThemeStyle, palette: &SyntaxRoles) {
 }
 
 fn colored(color: Rgb) -> Option<ThemeStyle> {
-    syntax_style(json!({ "color": color.hsla().to_hex() }))
+    syntax_style(json!({ "color": Hsla::from(color).to_hex() }))
 }
 
 fn italic(color: Rgb) -> Option<ThemeStyle> {
-    syntax_style(json!({ "color": color.hsla().to_hex(), "font_style": "italic" }))
+    syntax_style(json!({ "color": Hsla::from(color).to_hex(), "font_style": "italic" }))
 }
 
 fn semibold(color: Rgb) -> Option<ThemeStyle> {
-    syntax_style(json!({ "color": color.hsla().to_hex(), "font_weight": 600 }))
+    syntax_style(json!({ "color": Hsla::from(color).to_hex(), "font_weight": 600 }))
 }
 
 fn syntax_style(style: serde_json::Value) -> Option<ThemeStyle> {

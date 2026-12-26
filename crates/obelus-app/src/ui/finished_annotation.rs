@@ -1,6 +1,6 @@
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::{
-    AnyElement, App, Div, ElementId, IntoElement, ParentElement, Role, SharedString, Styled,
+    AnyElement, App, Div, ElementId, Hsla, IntoElement, ParentElement, Role, SharedString, Styled,
     TestSupportExt, div, prelude::*,
 };
 
@@ -12,16 +12,6 @@ pub const LOCATION_ID: &str = "annotation-location";
 pub enum Frame {
     Card,
     Host,
-}
-
-pub fn recorded_annotation(
-    id: impl Into<ElementId>,
-    location: Option<SharedString>,
-    comment: &str,
-    frame: Frame,
-    cx: &App,
-) -> AnyElement {
-    finished_annotation(id, location, comment, None, frame, cx)
 }
 
 pub fn finished_annotation(
@@ -48,8 +38,8 @@ pub fn finished_annotation(
             card.rounded_md()
                 .border_1()
                 .border_color(theme.border)
-                .bg(roles.card.hsla())
-                .text_color(roles.card_foreground.hsla())
+                .bg(Hsla::from(roles.card))
+                .text_color(Hsla::from(roles.card_foreground))
         })
         .map(|card| match (location, actions) {
             (Some(location), actions) => card

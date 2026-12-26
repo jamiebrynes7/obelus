@@ -2,9 +2,13 @@ id: no-refresh-while-drawing
 language: rust
 severity: error
 message: window.refresh() does nothing while the window is drawing
-note: 'A canvas callback runs during the draw, where gpui drops a refresh. Call crate::ui::redraw::redraw_after_this_draw(window) to draw the next frame instead.'
+note: 'A canvas callback runs during the draw, where gpui drops a refresh. Draw the next frame instead with window.on_next_frame(|window, _| window.refresh()).'
 rule:
   pattern: $WINDOW.refresh()
   inside:
     stopBy: end
     pattern: canvas($$$)
+  not:
+    inside:
+      stopBy: end
+      pattern: $FRAMED.on_next_frame($$$)

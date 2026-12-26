@@ -83,7 +83,7 @@ mod tests {
     use gpui_kit::component::{Theme, ThemeMode};
 
     use super::*;
-    use crate::theme::{change_mode, install};
+    use crate::theme::install;
 
     const STATUS_VERDICTS: [Verdict; 2] = [Verdict::Approved, Verdict::ChangesRequested];
 
@@ -106,7 +106,7 @@ mod tests {
     }
 
     fn in_mode(mode: ThemeMode, cx: &mut TestAppContext) {
-        cx.update(|cx| change_mode(mode, cx));
+        cx.update(|cx| Theme::change(mode, None, cx));
         cx.run_until_parked();
     }
 
