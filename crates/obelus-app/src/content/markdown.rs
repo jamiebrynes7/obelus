@@ -7,9 +7,9 @@ use markdown::mdast::{FootnoteDefinition, Node};
 use markdown::{ParseOptions, to_mdast};
 use obelus_protocol::{ImageDefinitions, parsed_document};
 
-use crate::content::doc_image::{DocImage, ImagesRef, alt_of, images_ref, with_images_as_alt_text};
+use crate::content::doc_image::{DocImage, ImagesRef, alt_of, with_images_as_alt_text};
 use crate::content::doc_ref::{CellAt, DocRef, Referenced};
-use crate::content::front_matter::{fenced_yaml, front_matter_table};
+use crate::content::front_matter::{FrontMatter, fenced_yaml};
 use crate::content::markdown_table::Table;
 use crate::content::raw_html::text_of_raw_html;
 
@@ -107,21 +107,19 @@ impl MarkdownDoc {
 }
 
 impl Block {
-    pub fn leaf_refs(
-        &self,
-        index: usize,
-    ) -> Box<dyn Iterator<Item = (DocRef, Referenced<'_>)> + '_> {
-        let Some(table) = &self.table else {
-            return Box::new(std::iter::once((
-                DocRef::block(index),
-                Referenced::Block(self),
-            )));
-        };
-        Box::new(table.rows.iter().enumerate().flat_map(move |(row, cells)| {
-            cells.iter().enumerate().map(move |(position, cell)| {
-                (DocRef::cell(index, row, position), Referenced::Cell(cell))
+    pub fn leaf_refs(&self, index: usize) -> impl Iterator<Item = (DocRef, Referenced<'_>)> {
+        let whole_block = self
+            .table
+            .is_none()
+            .then_some((DocRef::block(index), Referenced::Block(self)));
+        let cells = self.table.iter().flat_map(move |table| {
+            table.rows.iter().enumerate().flat_map(move |(row, cells)| {
+                cells.iter().enumerate().map(move |(position, cell)| {
+                    (DocRef::cell(index, row, position), Referenced::Cell(cell))
+                })
             })
-        }))
+        });
+        whole_block.into_iter().chain(cells)
     }
 }
 
@@ -421,11 +419,12 @@ impl Block {
         let first_line = position_of(node).start.line;
         let images = match node {
             Node::Paragraph(_) => {
-                images_ref(node, source, &definitions.images, definitions.is_attached)
+                ImagesRef::of(node, source, &definitions.images, definitions.is_attached)
             }
             _ => ImagesRef::None,
         };
-        let table = Table::of(node, source, definitions).or_else(|| front_matter_table(node));
+        let table =
+            Table::of(node, source, definitions).or_else(|| FrontMatter::of(node).map(Table::from));
         Self {
             kind: BlockKind::of(node),
             lines: lines_spanned(first_line, verbatim),

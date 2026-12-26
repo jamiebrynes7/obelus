@@ -6,42 +6,44 @@ use saphyr::{LoadableYamlNode, MarkedYaml, Scalar, YamlData};
 
 use crate::content::doc_image::ImagesRef;
 use crate::content::markdown::{dedented, escaped, lines_of, position_of};
-use crate::content::markdown_table::{Cell, CellAlignment, Table, TableHead};
+use crate::content::markdown_table::Cell;
 
 const NON_BREAKING_SPACE: &str = "\u{a0}";
 const NON_BREAKING_TAB: &str = "\u{a0}\u{a0}\u{a0}\u{a0}";
 
-pub(super) fn front_matter_table(node: &Node) -> Option<Table> {
-    let Node::Yaml(yaml) = node else {
-        return None;
-    };
-    let documents = MarkedYaml::load_from_str(&yaml.value).ok()?;
-    let [document] = documents.as_slice() else {
-        return None;
-    };
-    let YamlData::Mapping(mapping) = &document.data else {
-        return None;
-    };
-    let written = Written::of(&yaml.value, position_of(node).start.line);
-    let rows = mapping
-        .iter()
-        .map(|(key, value)| {
-            let key_cell = written.cell(key, written.shown_scalar(key)?)?;
-            let value_cell = match &value.data {
-                YamlData::Value(Scalar::Null) => None,
-                _ => Some(written.cell(value, written.shown_value(value)?)?),
-            };
-            Some(std::iter::once(key_cell).chain(value_cell).collect())
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if rows.is_empty() {
-        return None;
+pub(super) struct FrontMatter {
+    pub(super) rows: Vec<Vec<Cell>>,
+}
+
+impl FrontMatter {
+    pub(super) fn of(node: &Node) -> Option<Self> {
+        let Node::Yaml(yaml) = node else {
+            return None;
+        };
+        let documents = MarkedYaml::load_from_str(&yaml.value).ok()?;
+        let [document] = documents.as_slice() else {
+            return None;
+        };
+        let YamlData::Mapping(mapping) = &document.data else {
+            return None;
+        };
+        let written = Written::of(&yaml.value, position_of(node).start.line);
+        let rows = mapping
+            .iter()
+            .map(|(key, value)| {
+                let key_cell = written.cell(key, written.shown_scalar(key)?)?;
+                let value_cell = match &value.data {
+                    YamlData::Value(Scalar::Null) => None,
+                    _ => Some(written.cell(value, written.shown_value(value)?)?),
+                };
+                Some(std::iter::once(key_cell).chain(value_cell).collect())
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if rows.is_empty() {
+            return None;
+        }
+        Some(Self { rows })
     }
-    Some(Table {
-        rows,
-        alignments: vec![CellAlignment::Start; 2],
-        head: TableHead::FirstColumn,
-    })
 }
 
 struct Written<'a> {
@@ -220,6 +222,7 @@ pub(super) fn fenced_yaml(yaml: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::markdown_table::{Table, TableHead};
     use crate::content::{Block, BlockKind, MarkdownDoc, RowPlace};
 
     fn front_matter_block(source: &str) -> Block {

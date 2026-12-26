@@ -40,7 +40,7 @@ pub fn kind_and_size(session: &SessionSummary) -> CountedLabel {
         Subject::Review => match session.diff_stat {
             Some(stat) => CountedLabel::ending_in(
                 format!("{kind} · {} · ", file_count(stat)),
-                LineCounts::of_stat(stat),
+                LineCounts::from(stat),
             ),
             None => CountedLabel::plain(kind.to_owned()),
         },

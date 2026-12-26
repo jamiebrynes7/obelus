@@ -196,7 +196,7 @@ impl QueueWindow {
                 }
                 Err(error) => {
                     tracing::warn!(%id, %error, "failed to load a session");
-                    Err(LoadFailure::of(&error))
+                    Err(LoadFailure::from(&error))
                 }
             };
             this.update(cx, |this, cx| {

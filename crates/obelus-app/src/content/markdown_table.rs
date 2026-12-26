@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use markdown::mdast::{AlignKind, Node};
 
-use crate::content::doc_image::{ImagesRef, images_ref};
+use crate::content::doc_image::ImagesRef;
+use crate::content::front_matter::FrontMatter;
 use crate::content::markdown::{
     Definitions, parsed, plain_text, position_of, rendered_for_display,
 };
@@ -45,6 +46,16 @@ pub struct Cell {
     pub accessible_name: Arc<str>,
     pub rendered: Arc<str>,
     pub images: ImagesRef,
+}
+
+impl From<FrontMatter> for Table {
+    fn from(front_matter: FrontMatter) -> Self {
+        Self {
+            rows: front_matter.rows,
+            alignments: vec![CellAlignment::Start; 2],
+            head: TableHead::FirstColumn,
+        }
+    }
 }
 
 impl Table {
@@ -138,7 +149,7 @@ impl Cell {
             }
         };
         let first_column = column_at(source, start.offset);
-        let images = images_ref(cell, source, &definitions.images, definitions.is_attached);
+        let images = ImagesRef::of(cell, source, &definitions.images, definitions.is_attached);
         Self {
             lines: start.line..=start.line,
             columns: first_column..=first_column + text.chars().count().saturating_sub(1),
