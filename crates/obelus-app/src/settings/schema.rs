@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use gpui_kit::component::ThemeMode;
 use serde::{Deserialize, Serialize};
 
 use super::Setting;
+use super::json_file::read_json_file;
 use crate::appearance::Appearance;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -9,6 +12,17 @@ use crate::appearance::Appearance;
 pub struct SettingsLayer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     appearance: Option<AppearanceName>,
+}
+
+impl SettingsLayer {
+    pub(super) fn read(path: &Path) -> Self {
+        read_json_file(path)
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "ignoring every setting in a file that fails validation");
+                None
+            })
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,7 +54,6 @@ impl From<Appearance> for AppearanceName {
 }
 
 impl Setting for Appearance {
-    type Value = Self;
     const KEY: &'static str = "appearance";
 
     fn default() -> Self {

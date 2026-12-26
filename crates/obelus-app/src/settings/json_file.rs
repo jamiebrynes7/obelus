@@ -44,7 +44,7 @@ pub fn write_json_file<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let staged = path.with_extension("json.tmp");
     let written = write_synced(&staged, &contents).and_then(|()| fs::rename(&staged, path));
     if written.is_err() {
-        let _ignored_as_the_write_error_says_more = fs::remove_file(&staged);
+        fs::remove_file(&staged).ok();
     }
     written
 }
