@@ -8,7 +8,7 @@ pub struct StartCommentDrag {
 impl StartCommentDrag {
     pub fn start(&mut self, line: &DiffLinePosition) -> DiffLineRange {
         self.selecting_from = Some(line.clone());
-        just(line)
+        DiffLineRange::single(line.clone())
     }
 
     pub fn extend_to(&mut self, line: &DiffLinePosition) -> Option<DiffLineRange> {
@@ -29,10 +29,6 @@ impl StartCommentDrag {
     pub fn abandon(&mut self) {
         self.selecting_from = None;
     }
-}
-
-fn just(line: &DiffLinePosition) -> DiffLineRange {
-    DiffLineRange::new(line.path().clone(), line.side(), line.line(), line.line())
 }
 
 #[cfg(test)]

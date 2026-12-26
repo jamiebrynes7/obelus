@@ -1,11 +1,4 @@
-#![expect(
-    clippy::single_range_in_vec_init,
-    clippy::type_complexity,
-    reason = "kept as copied from gpui-kit"
-)]
-
 mod assembled_text;
-mod change_color;
 mod code_layer;
 mod decoration;
 mod document;
@@ -27,18 +20,19 @@ mod syntax_names;
 pub mod test_support;
 mod text_selection;
 
-pub use change_color::change_color;
 pub use decoration::{DiffGutterMarker, DiffSpanHighlight};
 pub use document::{DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffSide};
-pub use line_counts::{LineCountRuns, append_line_counts};
+pub use line_counts::LineCountRuns;
 pub use parser::DiffParseError;
 pub use state::{DiffEvent, DiffState};
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use actions::*;
+use assembled_text::CodeFont;
 use code_layer::{CodeGeometry, CodeLayer, LineInput};
 use decoration::{GutterMarkers, SpanHighlights};
+use document::LineId;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
@@ -56,9 +50,10 @@ use gpui_kit::{
     list, point, prelude::FluentBuilder as _, px,
 };
 use line_columns::LineColumns;
-use painted_row::{LineCell, LineId, PaintedRow, RowCell};
+use painted_row::{LineCell, PaintedRow, RowCell};
 use presentation::FilePresentation;
 use state::{DisplayRow, EXPANSION_LINES, FoldExpansion, LayoutKey, ResolvedLineSelection};
+use text_selection::SourceSelection;
 
 mod actions {
     gpui_kit::actions!(
@@ -321,7 +316,13 @@ fn render_diff(
         rem,
     };
     let width_around = move |text| columns.width_around(text) * column_count as f32;
-    let layout = LayoutKey::new(rem, font_size, font_family.clone(), mode, marker_lane);
+    let layout = LayoutKey {
+        rem,
+        font_size,
+        font_family: font_family.clone(),
+        mode,
+        marker_lane,
+    };
     if state.update_layout(layout, row_height) {
         let width = measure_text_width(state.files(), font_size, &font_family, window, cx);
         state.set_content_width(width_around(width));
@@ -337,6 +338,7 @@ fn render_diff(
         files: state.files().to_vec(),
         presentations: state.presentations().to_vec(),
         mode,
+        strip_width,
         column_width,
         horizontal_offset: state.horizontal_offset(),
         font_size,
@@ -383,22 +385,11 @@ fn render_diff(
                 .background
                 .clone()
                 .unwrap_or_else(|| cx.theme().background.into());
-            let entity = cx.entity();
-            render_pinned_header(
-                file,
-                strip_width,
-                slide,
-                placement,
-                background,
-                entity,
-                &code,
-                window,
-                cx,
-            )
+            code.render_pinned_header(file, slide, placement, background, window, cx)
         });
     let label = match state.files() {
-        [file] => format!("Diff for {name}", name = file.path().as_str()).to_string(),
-        files => format!("Diff for {count} files", count = files.len()).to_string(),
+        [file] => format!("Diff for {name}", name = file.path().as_str()),
+        files => format!("Diff for {count} files", count = files.len()),
     };
     let body = div()
         .id("diff-body")
@@ -423,7 +414,7 @@ fn render_diff(
                             div()
                                 .id(element_ids::diff_file_id(row.file()))
                                 .w_full()
-                                .child(render_row(row, code.clone(), window, cx))
+                                .child(code.render_row(row, window, cx))
                                 .into_any_element()
                         })
                         .w(strip_width)
@@ -603,6 +594,7 @@ struct CodePresentation {
     files: Vec<DiffFile>,
     presentations: Vec<Option<Arc<FilePresentation>>>,
     mode: DiffMode,
+    strip_width: Pixels,
     column_width: Pixels,
     horizontal_offset: Pixels,
     font_size: Pixels,
@@ -625,10 +617,6 @@ struct CodePresentation {
 }
 
 impl CodePresentation {
-    fn position(&self, file: usize, side: DiffSide, ix: usize) -> DiffLinePosition {
-        LineId { file, side, ix }.position(&self.files)
-    }
-
     fn columns(&self, rem: Pixels) -> LineColumns {
         LineColumns {
             gutter_width: self.gutter_width,
@@ -637,43 +625,520 @@ impl CodePresentation {
         }
     }
 
+    fn font(&self, color: Hsla, cx: &App) -> CodeFont {
+        CodeFont {
+            font: gpui_kit::Font {
+                family: cx.theme().mono_font_family.clone(),
+                ..gpui_kit::Font::default()
+            },
+            size: self.font_size,
+            color,
+        }
+    }
+
     fn is_unified_row(&self, file: usize) -> bool {
         self.mode == DiffMode::Unified || self.files[file].is_single_column()
     }
 
-    fn counterpart_in_row(
-        &self,
-        file: usize,
-        side: DiffSide,
-        ix: usize,
-        changed: bool,
-    ) -> Option<usize> {
-        if !self.is_unified_row(file) || changed {
+    fn counterpart_in_row(&self, line: LineId, changed: bool) -> Option<LineId> {
+        if !self.is_unified_row(line.file) || changed {
             return None;
         }
-        self.files[file].lines(side)[ix].counterpart()
+        let ix = line.source_line(&self.files).counterpart()?;
+        Some(LineId {
+            side: line.side.other(),
+            ix,
+            ..line
+        })
     }
 
-    fn lines_in_row(
-        &self,
-        file: usize,
-        side: DiffSide,
-        ix: usize,
-        changed: bool,
-    ) -> impl Iterator<Item = (DiffSide, usize)> {
-        let counterpart = self.counterpart_in_row(file, side, ix, changed);
-        std::iter::once((side, ix)).chain(counterpart.map(|other_ix| (side.other(), other_ix)))
+    fn lines_in_row(&self, line: LineId, changed: bool) -> impl Iterator<Item = LineId> {
+        std::iter::once(line).chain(self.counterpart_in_row(line, changed))
     }
 
-    fn marker_at(&self, file: usize, side: DiffSide, ix: usize) -> Option<&DiffGutterMarker> {
+    fn marker_at(&self, line: LineId) -> Option<&DiffGutterMarker> {
         self.gutter_marker_content.as_ref()?;
-        self.gutter_markers.at(&self.position(file, side, ix))
+        self.gutter_markers.at(&line.position(&self.files))
     }
 
-    fn is_line_selected(&self, file: usize, side: DiffSide, ix: usize) -> bool {
+    fn is_line_selected(&self, line: LineId) -> bool {
         self.line_selection
             .as_ref()
-            .is_some_and(|span| span.contains(&self.files, file, side, ix))
+            .is_some_and(|span| span.contains(&self.files, line))
+    }
+
+    fn render_row(
+        self: &Rc<Self>,
+        row: &DisplayRow,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        match row {
+            DisplayRow::File(file) => self.render_file_header(*file, window, cx),
+            DisplayRow::Notice(file) => render_notice(&self.files[*file], cx),
+            DisplayRow::Hunk { file, hunk } => self.render_hunk_separator(*file, *hunk, cx),
+            DisplayRow::Fold { file, pairs } => self.render_fold(*file, pairs.clone(), cx),
+            DisplayRow::Code {
+                file,
+                original,
+                modified,
+                changed,
+            } => self.render_code_row(*file, [*original, *modified], *changed, window, cx),
+        }
+    }
+
+    fn render_code_row(
+        self: &Rc<Self>,
+        file: usize,
+        sides: [Option<usize>; 2],
+        changed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let [original, modified] = sides;
+        if !self.is_unified_row(file) {
+            let cells = [
+                (DiffSide::Original, original, modified),
+                (DiffSide::Modified, modified, original),
+            ]
+            .map(|(side, ix, other_ix)| match ix {
+                Some(ix) => {
+                    let line = LineId { file, side, ix };
+                    (
+                        self.line_cell(line, changed, window, cx),
+                        self.line_extras(line, other_ix, changed, window, cx),
+                    )
+                }
+                None => (RowCell::Empty, Vec::new()),
+            });
+            let [(old_cell, old_extras), (new_cell, new_extras)] = cells;
+            let has_extras = !old_extras.is_empty() || !new_extras.is_empty();
+            let below = has_extras.then(|| {
+                h_flex()
+                    .items_stretch()
+                    .w_full()
+                    .relative()
+                    .left(self.horizontal_offset)
+                    .child(
+                        self.side_below(DiffSide::Original, original, old_extras, cx)
+                            .border_r_1()
+                            .border_color(cx.theme().border),
+                    )
+                    .child(self.side_below(DiffSide::Modified, modified, new_extras, cx))
+            });
+            return v_flex()
+                .w_full()
+                .child(PaintedRow::new(self.clone(), file, [old_cell, new_cell]))
+                .children(below)
+                .into_any_element();
+        }
+        let line = LineId::representing(file, original, modified)
+            .expect("a code row shows at least one side");
+        let counterpart = line.source_line(&self.files).counterpart();
+        let extras = self.line_extras(line, counterpart, changed, window, cx);
+        let other_extras = self
+            .counterpart_in_row(line, changed)
+            .map(|other| (other, self.line_annotations(other, window, cx)));
+        let cell = self.line_cell(line, changed, window, cx);
+        v_flex()
+            .w_full()
+            .child(PaintedRow::new(self.clone(), file, [cell]))
+            .when(!extras.is_empty(), |this| {
+                this.child(below_line(line.side, line.ix, extras))
+            })
+            .children(
+                other_extras
+                    .filter(|(_, annotations)| !annotations.is_empty())
+                    .map(|(other, annotations)| below_line(other.side, other.ix, annotations)),
+            )
+            .into_any_element()
+    }
+
+    fn line_cell(&self, line: LineId, changed: bool, window: &mut Window, cx: &mut App) -> RowCell {
+        let marker = self
+            .lines_in_row(line, changed)
+            .find_map(|line| self.marker_at(line))
+            .zip(self.gutter_marker_content.as_ref())
+            .map(|(marker, render)| render(marker, window, cx));
+        RowCell::Line {
+            line: LineCell {
+                side: line.side,
+                ix: line.ix,
+                changed,
+            },
+            marker,
+        }
+    }
+
+    fn side_below(
+        &self,
+        side: DiffSide,
+        ix: Option<usize>,
+        extras: Vec<AnyElement>,
+        cx: &App,
+    ) -> Div {
+        v_flex()
+            .w(self.column_width)
+            .min_w_0()
+            .flex_shrink_0()
+            .map(|this| match ix {
+                Some(ix) => this.child(below_line(side, ix, extras)),
+                None => this.bg(empty_side_color(cx)),
+            })
+    }
+
+    fn render_hunk_separator(&self, file: usize, hunk: usize, cx: &App) -> AnyElement {
+        h_flex()
+            .w_full()
+            .h_6()
+            .px_3()
+            .bg(cx.theme().muted.opacity(tint::SEPARATOR))
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(self.files[file].hunks()[hunk].label().clone())
+            .into_any_element()
+    }
+
+    fn render_fold(&self, file: usize, pairs: std::ops::Range<usize>, cx: &App) -> AnyElement {
+        let document = &self.files[file];
+        let hunk = document
+            .hunks()
+            .iter()
+            .find(|hunk| hunk.pairs().contains(&pairs.start))
+            .map_or(0..document.pairs().len(), |hunk| hunk.pairs());
+        let lines = EXPANSION_LINES;
+        let partial = pairs.len() > lines;
+        let expand = |id: (&'static str, usize), expansion: FoldExpansion| {
+            let state = self.state.clone();
+            let pairs = pairs.clone();
+            Button::new(id)
+                .ghost()
+                .xsmall()
+                .w_auto()
+                .text_color(cx.theme().muted_foreground)
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |state, cx| {
+                        state.expand_fold(file, pairs.clone(), expansion, cx)
+                    })
+                })
+        };
+        h_flex()
+            .w_full()
+            .h_6()
+            .px_2()
+            .gap_1()
+            .bg(cx.theme().muted.opacity(tint::SEPARATOR))
+            .when(partial && pairs.start > hunk.start, |this| {
+                this.child(
+                    expand(("expand-down", pairs.start), FoldExpansion::Down)
+                        .icon(IconName::ArrowDown)
+                        .accessibility_label(format!("Show {count} lines below", count = lines)),
+                )
+            })
+            .when(partial && pairs.end < hunk.end, |this| {
+                this.child(
+                    expand(("expand-up", pairs.start), FoldExpansion::Up)
+                        .icon(IconName::ArrowUp)
+                        .accessibility_label(format!("Show {count} lines above", count = lines)),
+                )
+            })
+            .child(
+                expand(("expand", pairs.start), FoldExpansion::All)
+                    .icon(if partial {
+                        IconName::ChevronsUpDown
+                    } else {
+                        IconName::ChevronDown
+                    })
+                    .label(format!("{count} unchanged lines", count = pairs.len()))
+                    .accessibility_label(format!(
+                        "Expand {count} unchanged lines",
+                        count = pairs.len()
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_file_header(&self, file: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+        let placement = HeaderPlacement::resolve(self.state.read(cx), self.files[file].path());
+        self.file_header_bar(file, placement, window, cx)
+            .children(self.file_annotations(file, window, cx))
+            .test_support()
+            .into_any_element()
+    }
+
+    fn render_pinned_header(
+        &self,
+        file: usize,
+        slide: Pixels,
+        placement: HeaderPlacement,
+        background: gpui_kit::Fill,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let state = self.state.clone();
+        div()
+            .id(element_ids::pinned_header_id(file))
+            .block_mouse_except_scroll()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(self.strip_width)
+            .overflow_hidden()
+            .child(
+                self.file_header_bar(file, placement, window, cx)
+                    .mt(slide)
+                    .bg(background)
+                    .child(
+                        gpui_kit::canvas(
+                            move |bounds, _, cx| {
+                                state.update(cx, |state, _| {
+                                    state.record_pinned_bar(bounds.size.height);
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .test_support(),
+            )
+            .into_any_element()
+    }
+
+    fn file_header_bar(
+        &self,
+        file: usize,
+        placement: HeaderPlacement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        let document = &self.files[file];
+        let foreground = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let collapsed = placement.collapsed;
+        let name: SharedString = match (document.original_path(), document.modified_path()) {
+            (Some(old), Some(new)) if old != new => format!("{old} → {new}").into(),
+            _ => document.path().clone(),
+        };
+        let suffix = self
+            .header_suffix
+            .as_ref()
+            .map(|render| render(document, window, cx));
+        let status = document.status().label();
+        let statistics = !document.is_single_column();
+        let path = document.path().clone();
+        let toggle = toggle_file(self.state.clone(), file);
+        let toggle_from_row = toggle.clone();
+        v_flex()
+            .id("file-header")
+            .map(|this| pinned_to_viewport(this, placement.pin))
+            .when(file > 0, |this| this.border_t_1())
+            .border_b_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .id("file-header-toggle")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .pl_1()
+                    .pr_3()
+                    .py_1()
+                    .gap_1()
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| toggle_from_row(cx))
+                    .child(
+                        Button::new("collapse-file")
+                            .ghost()
+                            .xsmall()
+                            .icon(if collapsed {
+                                IconName::ChevronRight
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .accessibility_label(if collapsed {
+                                format!("Expand {path}")
+                            } else {
+                                format!("Collapse {path}")
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                toggle(cx)
+                            }),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .font_medium()
+                                    .child(name),
+                            )
+                            .when(statistics, |this| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(foreground)
+                                        .child(line_counts_label(document, cx)),
+                                )
+                            })
+                            .when_some(status, |this, status| {
+                                this.child(div().text_xs().text_color(foreground).child(status))
+                            })
+                            .when_some(suffix, |this, suffix| {
+                                this.child(
+                                    div()
+                                        .id("file-header-suffix")
+                                        .on_click(|_, _, cx| cx.stop_propagation())
+                                        .child(suffix),
+                                )
+                            }),
+                    ),
+            )
+    }
+
+    fn file_annotations(&self, file: usize, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let path = self.files[file].path();
+        let ixs = self
+            .annotations
+            .files
+            .get(path)
+            .cloned()
+            .unwrap_or_default();
+        self.annotation_elements(&ixs, None, window, cx)
+    }
+
+    fn line_highlights(
+        &self,
+        line: LineId,
+        changed: bool,
+        status: Hsla,
+        cx: &App,
+    ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+        let source = line.source_line(&self.files);
+        let presentation = self.presentations.get(line.file).and_then(Option::as_ref);
+        let mut highlights = match presentation {
+            Some(presentation) => presentation.syntax_highlights(
+                source,
+                line.side,
+                line.ix,
+                cx.theme().highlight_theme.as_ref(),
+            ),
+            None => Vec::new(),
+        };
+        if changed && let Some(presentation) = presentation {
+            highlights.extend(presentation.inline_changes(source, line.side, line.ix).map(
+                |range| {
+                    (
+                        range,
+                        HighlightStyle {
+                            background_color: Some(status.opacity(tint::INLINE_CHANGE)),
+                            ..Default::default()
+                        },
+                    )
+                },
+            ));
+        }
+        let spans = self
+            .lines_in_row(line, changed)
+            .filter_map(|line| self.span_highlights.at(&line.position(&self.files)))
+            .flatten();
+        for span in spans {
+            let range = source.display_range(span.span());
+            if range.is_empty() {
+                continue;
+            }
+            highlights.push((
+                range,
+                HighlightStyle {
+                    background_color: Some(
+                        span.background()
+                            .unwrap_or_else(|| cx.theme().warning.opacity(tint::SPAN_HIGHLIGHT)),
+                    ),
+                    ..Default::default()
+                },
+            ));
+        }
+        highlights
+    }
+
+    fn line_extras(
+        &self,
+        line: LineId,
+        other_ix: Option<usize>,
+        changed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let mut extras = Vec::new();
+        let document = &self.files[line.file];
+        let ending = document.line_ending(line.side, line.ix);
+        let ending_only = changed && document.has_line_ending_change(line.side, line.ix, other_ix);
+        if ending.is_empty() || ending_only {
+            let label = if ending.is_empty() {
+                "No newline at end of file".to_string()
+            } else {
+                format!("\\ {}", if ending == "\r\n" { "CRLF" } else { "LF" })
+            };
+            extras.push(
+                div()
+                    .h_6()
+                    .px_3()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label)
+                    .into_any_element(),
+            );
+        }
+        extras.extend(self.line_annotations(line, window, cx));
+        extras
+    }
+
+    fn line_annotations(&self, line: LineId, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+        let ixs = self
+            .annotations
+            .lines
+            .get(&line.position(&self.files))
+            .cloned()
+            .unwrap_or_default();
+        let pin = match self.mode {
+            DiffMode::Unified => ViewportPin::resolve(self.state.read(cx)),
+            DiffMode::Split => None,
+        };
+        self.annotation_elements(&ixs, pin, window, cx)
+    }
+
+    fn annotation_elements(
+        &self,
+        ixs: &[usize],
+        pin: Option<ViewportPin>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let Some(render) = &self.annotation_content else {
+            return Vec::new();
+        };
+        ixs.iter()
+            .map(|ix| {
+                let annotation = &self.annotations.items[*ix];
+                div()
+                    .id(annotation.id.clone())
+                    .map(|this| pinned_to_viewport(this, pin))
+                    .px_3()
+                    .py_3()
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().muted.opacity(tint::ANNOTATION))
+                    .child(render(annotation, window, cx))
+                    .into_any_element()
+            })
+            .collect()
     }
 }
 
@@ -730,119 +1195,6 @@ fn measure_text_width(
         .fold(px(0.), Pixels::max)
 }
 
-fn render_code_row(
-    file: usize,
-    sides: [Option<usize>; 2],
-    changed: bool,
-    code: Rc<CodePresentation>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let [original, modified] = sides;
-    if !code.is_unified_row(file) {
-        let cells = [
-            (DiffSide::Original, original, modified),
-            (DiffSide::Modified, modified, original),
-        ]
-        .map(|(side, ix, other_ix)| match ix {
-            Some(ix) => (
-                line_cell(file, side, ix, changed, &code, window, cx),
-                line_extras(file, side, ix, other_ix, changed, &code, window, cx),
-            ),
-            None => (RowCell::Empty, Vec::new()),
-        });
-        let [(old_cell, old_extras), (new_cell, new_extras)] = cells;
-        let has_extras = !old_extras.is_empty() || !new_extras.is_empty();
-        let below = has_extras.then(|| {
-            h_flex()
-                .items_stretch()
-                .w_full()
-                .relative()
-                .left(code.horizontal_offset)
-                .child(
-                    side_below(DiffSide::Original, original, old_extras, &code, cx)
-                        .border_r_1()
-                        .border_color(cx.theme().border),
-                )
-                .child(side_below(
-                    DiffSide::Modified,
-                    modified,
-                    new_extras,
-                    &code,
-                    cx,
-                ))
-        });
-        return v_flex()
-            .w_full()
-            .child(PaintedRow::new(code, file, [old_cell, new_cell]))
-            .children(below)
-            .into_any_element();
-    }
-    let (side, ix) = match (original, modified) {
-        (_, Some(modified)) => (DiffSide::Modified, modified),
-        (Some(original), None) => (DiffSide::Original, original),
-        (None, None) => unreachable!("a code row shows at least one side"),
-    };
-    let counterpart = code.files[file].lines(side)[ix].counterpart();
-    let extras = line_extras(file, side, ix, counterpart, changed, &code, window, cx);
-    let other_extras = code
-        .counterpart_in_row(file, side, ix, changed)
-        .map(|other_ix| {
-            let annotations = line_annotations(file, side.other(), other_ix, &code, window, cx);
-            (other_ix, annotations)
-        });
-    let cell = line_cell(file, side, ix, changed, &code, window, cx);
-    v_flex()
-        .w_full()
-        .child(PaintedRow::new(code, file, [cell]))
-        .when(!extras.is_empty(), |this| {
-            this.child(below_line(side, ix, extras))
-        })
-        .children(
-            other_extras
-                .filter(|(_, annotations)| !annotations.is_empty())
-                .map(|(other_ix, annotations)| below_line(side.other(), other_ix, annotations)),
-        )
-        .into_any_element()
-}
-
-fn line_cell(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    changed: bool,
-    code: &CodePresentation,
-    window: &mut Window,
-    cx: &mut App,
-) -> RowCell {
-    let marker = code
-        .lines_in_row(file, side, ix, changed)
-        .find_map(|(side, ix)| code.marker_at(file, side, ix))
-        .zip(code.gutter_marker_content.as_ref())
-        .map(|(marker, render)| render(marker, window, cx));
-    RowCell::Line {
-        line: LineCell { side, ix, changed },
-        marker,
-    }
-}
-
-fn side_below(
-    side: DiffSide,
-    ix: Option<usize>,
-    extras: Vec<AnyElement>,
-    code: &CodePresentation,
-    cx: &App,
-) -> Div {
-    v_flex()
-        .w(code.column_width)
-        .min_w_0()
-        .flex_shrink_0()
-        .map(|this| match ix {
-            Some(ix) => this.child(below_line(side, ix, extras)),
-            None => this.bg(empty_side_color(cx)),
-        })
-}
-
 fn below_line(side: DiffSide, ix: usize, extras: Vec<AnyElement>) -> Stateful<Div> {
     v_flex()
         .id(element_ids::below_line_id(side, ix))
@@ -851,124 +1203,7 @@ fn below_line(side: DiffSide, ix: usize, extras: Vec<AnyElement>) -> Stateful<Di
 }
 
 fn empty_side_color(cx: &App) -> Hsla {
-    cx.theme().muted.opacity(0.3)
-}
-
-fn render_row(
-    row: &DisplayRow,
-    code: Rc<CodePresentation>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    match row {
-        DisplayRow::File(file) => render_file_header(*file, &code, window, cx),
-        DisplayRow::Notice(file) => render_notice(&code.files[*file], cx),
-        DisplayRow::Hunk { file, hunk } => render_hunk_separator(*file, *hunk, &code, cx),
-        DisplayRow::Fold { file, pairs } => render_fold(*file, pairs.clone(), &code, cx),
-        DisplayRow::Code {
-            file,
-            original,
-            modified,
-            changed,
-        } => render_code_row(*file, [*original, *modified], *changed, code, window, cx),
-    }
-}
-
-fn render_hunk_separator(
-    file: usize,
-    hunk: usize,
-    code: &CodePresentation,
-    cx: &App,
-) -> AnyElement {
-    h_flex()
-        .w_full()
-        .h_6()
-        .px_3()
-        .bg(cx.theme().muted.opacity(0.35))
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(code.files[file].hunks()[hunk].label().clone())
-        .into_any_element()
-}
-
-fn render_fold(
-    file: usize,
-    pairs: std::ops::Range<usize>,
-    code: &CodePresentation,
-    cx: &App,
-) -> AnyElement {
-    let document = &code.files[file];
-    let hunk = document
-        .hunks()
-        .iter()
-        .find(|hunk| hunk.pairs().contains(&pairs.start))
-        .map_or(0..document.pairs().len(), |hunk| hunk.pairs());
-    let lines = EXPANSION_LINES;
-    let partial = pairs.len() > lines;
-    let expand = |id: (&'static str, usize), expansion: FoldExpansion| {
-        let state = code.state.clone();
-        let pairs = pairs.clone();
-        Button::new(id)
-            .ghost()
-            .xsmall()
-            .w_auto()
-            .text_color(cx.theme().muted_foreground)
-            .on_click(move |_, _, cx| {
-                state.update(cx, |state, cx| {
-                    state.expand_fold(file, pairs.clone(), expansion, cx)
-                })
-            })
-    };
-    h_flex()
-        .w_full()
-        .h_6()
-        .px_2()
-        .gap_1()
-        .bg(cx.theme().muted.opacity(0.35))
-        .when(partial && pairs.start > hunk.start, |this| {
-            this.child(
-                expand(("expand-down", pairs.start), FoldExpansion::Down)
-                    .icon(IconName::ArrowDown)
-                    .accessibility_label(
-                        format!("Show {count} lines below", count = lines).to_string(),
-                    ),
-            )
-        })
-        .when(partial && pairs.end < hunk.end, |this| {
-            this.child(
-                expand(("expand-up", pairs.start), FoldExpansion::Up)
-                    .icon(IconName::ArrowUp)
-                    .accessibility_label(
-                        format!("Show {count} lines above", count = lines).to_string(),
-                    ),
-            )
-        })
-        .child(
-            expand(("expand", pairs.start), FoldExpansion::All)
-                .icon(if partial {
-                    IconName::ChevronsUpDown
-                } else {
-                    IconName::ChevronDown
-                })
-                .label(format!("{count} unchanged lines", count = pairs.len()).to_string())
-                .accessibility_label(
-                    format!("Expand {count} unchanged lines", count = pairs.len()).to_string(),
-                ),
-        )
-        .into_any_element()
-}
-
-fn render_file_header(
-    file: usize,
-    code: &CodePresentation,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let placement = HeaderPlacement::resolve(code.state.read(cx), code.files[file].path());
-    file_header_bar(file, code, placement, window, cx)
-        .children(file_annotations(file, code, window, cx))
-        .test_support()
-        .into_any_element()
+    cx.theme().muted.opacity(tint::EMPTY_SIDE)
 }
 
 #[derive(Clone, Copy)]
@@ -1024,189 +1259,14 @@ fn pinned_slide(next_header: Option<usize>, bar: Option<Pixels>, list: &ListStat
     if gap < bar { gap - bar } else { px(0.) }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a free render fn over CodePresentation; becomes a method that drops the code argument"
-)]
-fn render_pinned_header(
-    file: usize,
-    strip_width: Pixels,
-    slide: Pixels,
-    placement: HeaderPlacement,
-    background: gpui_kit::Fill,
-    state: Entity<DiffState>,
-    code: &Rc<CodePresentation>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    div()
-        .id(element_ids::pinned_header_id(file))
-        .block_mouse_except_scroll()
-        .absolute()
-        .top_0()
-        .left_0()
-        .w(strip_width)
-        .overflow_hidden()
-        .child(
-            file_header_bar(file, code, placement, window, cx)
-                .mt(slide)
-                .bg(background)
-                .child(
-                    gpui_kit::canvas(
-                        move |bounds, _, cx| {
-                            state.update(cx, |state, _| {
-                                state.record_pinned_bar(bounds.size.height);
-                            });
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-                .test_support(),
-        )
-        .into_any_element()
-}
-
-fn file_header_bar(
-    file: usize,
-    code: &CodePresentation,
-    placement: HeaderPlacement,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let document = &code.files[file];
-    let foreground = cx.theme().muted_foreground;
-    let border = cx.theme().border;
-    let collapsed = placement.collapsed;
-    let name: SharedString = match (document.original_path(), document.modified_path()) {
-        (Some(old), Some(new)) if old != new => format!("{old} → {new}").into(),
-        _ => document.path().clone(),
-    };
-    let suffix = code
-        .header_suffix
-        .as_ref()
-        .map(|render| render(document, window, cx));
-    let status = status_label(document.status());
-    let statistics = !document.is_single_column();
-    let state = code.state.clone();
-    let path = document.path().clone();
-    let toggle = toggle_file(state, file);
-    let toggle_from_row = toggle.clone();
-    v_flex()
-        .id("file-header")
-        .map(|this| pinned_to_viewport(this, placement.pin))
-        .when(file > 0, |this| this.border_t_1())
-        .border_b_1()
-        .border_color(border)
-        .child(
-            h_flex()
-                .id("file-header-toggle")
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .pl_1()
-                .pr_3()
-                .py_1()
-                .gap_1()
-                .cursor_pointer()
-                .on_click(move |_, _, cx| toggle_from_row(cx))
-                .child(
-                    Button::new("collapse-file")
-                        .ghost()
-                        .xsmall()
-                        .icon(if collapsed {
-                            IconName::ChevronRight
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .accessibility_label(if collapsed {
-                            format!("Expand {path}")
-                        } else {
-                            format!("Collapse {path}")
-                        })
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            toggle(cx)
-                        }),
-                )
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .font_medium()
-                                .child(name),
-                        )
-                        .when(statistics, |this| {
-                            this.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(foreground)
-                                    .child(line_counts_label(document, cx)),
-                            )
-                        })
-                        .when_some(status, |this, status| {
-                            this.child(div().text_xs().text_color(foreground).child(status))
-                        })
-                        .when_some(suffix, |this, suffix| {
-                            this.child(
-                                div()
-                                    .id("file-header-suffix")
-                                    .on_click(|_, _, cx| cx.stop_propagation())
-                                    .child(suffix),
-                            )
-                        }),
-                ),
-        )
-}
-
 fn toggle_file(state: Entity<DiffState>, file: usize) -> impl Fn(&mut App) + Clone + 'static {
     move |cx| state.update(cx, |state, cx| state.toggle_file_collapsed(file, cx))
 }
 
-fn status_label(status: DiffFileStatus) -> Option<&'static str> {
-    match status {
-        DiffFileStatus::Added => Some("Added file"),
-        DiffFileStatus::Deleted => Some("Deleted file"),
-        DiffFileStatus::Renamed => Some("Renamed"),
-        DiffFileStatus::Copied => Some("Copied"),
-        _ => None,
-    }
-}
-
 fn line_counts_label(document: &DiffFile, cx: &App) -> StyledText {
     let mut text = String::new();
-    let runs = append_line_counts(&mut text, document.additions(), document.deletions());
-    let colored = |side: DiffSide| HighlightStyle {
-        color: Some(change_color(side, cx.theme())),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(text).with_highlights(vec![
-        (runs.additions, colored(DiffSide::Modified)),
-        (runs.deletions, colored(DiffSide::Original)),
-    ])
-}
-
-fn file_annotations(
-    file: usize,
-    code: &CodePresentation,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    let path = code.files[file].path();
-    let ixs = code
-        .annotations
-        .files
-        .get(path)
-        .cloned()
-        .unwrap_or_default();
-    annotation_elements(&ixs, code, None, window, cx)
+    let runs = LineCountRuns::append(&mut text, document.additions(), document.deletions());
+    StyledText::new(text).with_highlights(runs.highlights(cx.theme()))
 }
 
 fn render_notice(file: &DiffFile, cx: &App) -> AnyElement {
@@ -1236,112 +1296,46 @@ fn render_notice(file: &DiffFile, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn side_label(side: DiffSide) -> &'static str {
-    if side == DiffSide::Original {
-        "Original"
-    } else {
-        "Modified"
-    }
-}
-
-fn line_highlights(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    changed: bool,
-    status: Hsla,
-    code: &CodePresentation,
-    cx: &App,
-) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
-    let line = &code.files[file].lines(side)[ix];
-    let presentation = code.presentations.get(file).and_then(Option::as_ref);
-    let mut highlights = match presentation {
-        Some(presentation) => {
-            presentation.syntax_highlights(line, side, ix, cx.theme().highlight_theme.as_ref())
-        }
-        None => Vec::new(),
-    };
-    if changed && let Some(presentation) = presentation {
-        highlights.extend(presentation.inline_changes(line, side, ix).map(|range| {
-            (
-                range,
-                HighlightStyle {
-                    background_color: Some(status.opacity(0.3)),
-                    ..Default::default()
-                },
-            )
-        }));
-    }
-    let spans = code
-        .lines_in_row(file, side, ix, changed)
-        .filter_map(|(side, ix)| code.span_highlights.at(&code.position(file, side, ix)))
-        .flatten();
-    for span in spans {
-        let range = line.display_range(span.span());
-        if range.is_empty() {
-            continue;
-        }
-        highlights.push((
-            range,
-            HighlightStyle {
-                background_color: Some(
-                    span.background()
-                        .unwrap_or_else(|| cx.theme().warning.opacity(0.5)),
-                ),
-                ..Default::default()
-            },
-        ));
-    }
-    highlights
-}
-
 struct LineLook {
     status: Hsla,
     line_selected: bool,
     highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
-    text_side: DiffSide,
-    text_ix: usize,
+    text: LineId,
     description: String,
 }
 
 impl LineLook {
-    fn resolve(
-        file: usize,
-        side: DiffSide,
-        ix: usize,
-        changed: bool,
-        code: &CodePresentation,
-        cx: &App,
-    ) -> Self {
-        let document = &code.files[file];
-        let line = &document.lines(side)[ix];
-        let status = change_color(side, cx.theme());
+    fn resolve(line: LineId, changed: bool, code: &CodePresentation, cx: &App) -> Self {
+        let document = &code.files[line.file];
+        let status = line.side.change_color(cx.theme());
         let line_selected = code
-            .lines_in_row(file, side, ix, changed)
-            .any(|(side, ix)| code.is_line_selected(file, side, ix));
-        let (text_side, text_ix) = if code.is_unified_row(file)
+            .lines_in_row(line, changed)
+            .any(|line| code.is_line_selected(line));
+        let text = if code.is_unified_row(line.file)
             && !changed
-            && let Some((text_selection_file, text_selection_side, _)) =
-                text_selection::text_selection_source_range(&code.text_selection, cx)
-            && text_selection_file == file
-            && text_selection_side != side
-            && let Some(other_ix) = line.counterpart()
+            && let Some(selection) = SourceSelection::of(&code.text_selection, cx)
+            && selection.file == line.file
+            && selection.side != line.side
+            && let Some(other_ix) = line.source_line(&code.files).counterpart()
         {
-            (text_selection_side, other_ix)
+            LineId {
+                side: selection.side,
+                ix: other_ix,
+                ..line
+            }
         } else {
-            (side, ix)
+            line
         };
         Self {
             status,
             line_selected,
-            highlights: line_highlights(file, side, ix, changed, status, code, cx),
-            text_side,
-            text_ix,
+            highlights: code.line_highlights(line, changed, status, cx),
+            text,
             description: format!(
                 "{} line {}{}",
-                side_label(side),
-                document.line_number(side, ix),
-                match (changed, side) {
+                line.side.label(),
+                document.line_number(line.side, line.ix),
+                match (changed, line.side) {
                     (false, _) => "",
                     (true, DiffSide::Original) => ", removed",
                     (true, DiffSide::Modified) => ", added",
@@ -1351,109 +1345,13 @@ impl LineLook {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "threads a (file, side, line) triple that a LineId would carry"
-)]
-fn line_extras(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    other_ix: Option<usize>,
-    changed: bool,
-    code: &CodePresentation,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    let mut extras = Vec::new();
-    let document = &code.files[file];
-    let line = &document.lines(side)[ix];
-    let ending = &document.source(side)[line.content_end()..line.source().end];
-    let ending_only = changed && has_line_ending_change(document, side, ix, other_ix);
-    if ending.is_empty() || ending_only {
-        let label = if ending.is_empty() {
-            "No newline at end of file".to_string()
-        } else {
-            format!("\\ {}", if ending == "\r\n" { "CRLF" } else { "LF" })
-        };
-        extras.push(
-            div()
-                .h_6()
-                .px_3()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(label)
-                .into_any_element(),
-        );
-    }
-    extras.extend(line_annotations(file, side, ix, code, window, cx));
-    extras
-}
-
-fn line_annotations(
-    file: usize,
-    side: DiffSide,
-    ix: usize,
-    code: &CodePresentation,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    let position = code.position(file, side, ix);
-    let ixs = code
-        .annotations
-        .lines
-        .get(&position)
-        .cloned()
-        .unwrap_or_default();
-    let pin = match code.mode {
-        DiffMode::Unified => ViewportPin::resolve(code.state.read(cx)),
-        DiffMode::Split => None,
-    };
-    annotation_elements(&ixs, code, pin, window, cx)
-}
-
-fn annotation_elements(
-    ixs: &[usize],
-    code: &CodePresentation,
-    pin: Option<ViewportPin>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Vec<AnyElement> {
-    let Some(render) = &code.annotation_content else {
-        return Vec::new();
-    };
-    ixs.iter()
-        .map(|ix| {
-            let annotation = &code.annotations.items[*ix];
-            div()
-                .id(annotation.id.clone())
-                .map(|this| pinned_to_viewport(this, pin))
-                .px_3()
-                .py_3()
-                .border_t_1()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().muted.opacity(0.18))
-                .child(render(annotation, window, cx))
-                .into_any_element()
-        })
-        .collect()
-}
-
-fn has_line_ending_change(
-    file: &DiffFile,
-    side: DiffSide,
-    ix: usize,
-    counterpart: Option<usize>,
-) -> bool {
-    counterpart.is_some_and(|counterpart| {
-        let other_side = side.other();
-        let line = &file.lines(side)[ix];
-        let other = &file.lines(other_side)[counterpart];
-        line.text() == other.text()
-            && file.source(side)[line.content_end()..line.source().end]
-                != file.source(other_side)[other.content_end()..other.source().end]
-    })
+mod tint {
+    pub(crate) const EMPTY_SIDE: f32 = 0.3;
+    pub(crate) const SEPARATOR: f32 = 0.35;
+    pub(crate) const INLINE_CHANGE: f32 = 0.3;
+    pub(crate) const SPAN_HIGHLIGHT: f32 = 0.5;
+    pub(crate) const CHANGED_LINE: f32 = 0.12;
+    pub(crate) const ANNOTATION: f32 = 0.18;
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 use std::{ops::Range, sync::Arc};
 
-use gpui_kit::SharedString;
+use gpui_kit::component::ThemeColor;
+use gpui_kit::{Hsla, SharedString};
 
 use super::parser::DiffParseError;
 
@@ -16,6 +17,55 @@ impl DiffSide {
             Self::Original => Self::Modified,
             Self::Modified => Self::Original,
         }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::Modified => "Modified",
+        }
+    }
+
+    pub fn change_color(self, theme: &ThemeColor) -> Hsla {
+        match self {
+            Self::Original => theme.danger,
+            Self::Modified => theme.success,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LineId {
+    pub(crate) file: usize,
+    pub(crate) side: DiffSide,
+    pub(crate) ix: usize,
+}
+
+impl LineId {
+    pub(crate) fn representing(
+        file: usize,
+        original: Option<usize>,
+        modified: Option<usize>,
+    ) -> Option<Self> {
+        let (side, ix) = match (original, modified) {
+            (_, Some(ix)) => (DiffSide::Modified, ix),
+            (Some(ix), None) => (DiffSide::Original, ix),
+            (None, None) => return None,
+        };
+        Some(Self { file, side, ix })
+    }
+
+    pub(crate) fn position(self, files: &[DiffFile]) -> DiffLinePosition {
+        let file = &files[self.file];
+        DiffLinePosition::new(
+            file.path().clone(),
+            self.side,
+            file.line_number(self.side, self.ix),
+        )
+    }
+
+    pub(crate) fn source_line(self, files: &[DiffFile]) -> &SourceLine {
+        &files[self.file].lines(self.side)[self.ix]
     }
 }
 
@@ -64,6 +114,27 @@ impl DiffLineRange {
             end: end.max(1),
         }
     }
+    pub fn single(position: DiffLinePosition) -> Self {
+        Self::new(position.path, position.side, position.line, position.line)
+    }
+    pub(crate) fn between(anchor: &DiffLinePosition, cursor: &DiffLinePosition) -> Self {
+        if anchor.side() == cursor.side() {
+            Self::new(
+                cursor.path().clone(),
+                cursor.side(),
+                anchor.line().min(cursor.line()),
+                anchor.line().max(cursor.line()),
+            )
+        } else {
+            Self::new(
+                cursor.path().clone(),
+                anchor.side(),
+                anchor.line(),
+                cursor.line(),
+            )
+            .with_end_side(cursor.side())
+        }
+    }
     pub fn with_end_side(mut self, side: DiffSide) -> Self {
         self.end_side = side;
         self
@@ -83,10 +154,10 @@ impl DiffLineRange {
     pub fn end(&self) -> usize {
         self.end
     }
-    pub(crate) fn start_position(&self) -> DiffLinePosition {
+    pub fn start_position(&self) -> DiffLinePosition {
         DiffLinePosition::new(self.path.clone(), self.side, self.start)
     }
-    pub(crate) fn end_position(&self) -> DiffLinePosition {
+    pub fn end_position(&self) -> DiffLinePosition {
         DiffLinePosition::new(self.path.clone(), self.end_side, self.end)
     }
     pub(crate) fn is_single_side(&self) -> bool {
@@ -259,6 +330,18 @@ pub enum DiffFileStatus {
     Renamed,
     Copied,
     Unchanged,
+}
+
+impl DiffFileStatus {
+    pub(crate) fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Added => Some("Added file"),
+            Self::Deleted => Some("Deleted file"),
+            Self::Renamed => Some("Renamed"),
+            Self::Copied => Some("Copied"),
+            Self::Modified | Self::Unchanged => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,6 +545,22 @@ impl DiffFile {
     pub(crate) fn source(&self, side: DiffSide) -> &str {
         &self.side(side).source
     }
+    pub(crate) fn line_ending(&self, side: DiffSide, ix: usize) -> &str {
+        let line = &self.lines(side)[ix];
+        &self.source(side)[line.content_end()..line.source().end]
+    }
+    pub(crate) fn has_line_ending_change(
+        &self,
+        side: DiffSide,
+        ix: usize,
+        opposite: Option<usize>,
+    ) -> bool {
+        opposite.is_some_and(|opposite| {
+            let other_side = side.other();
+            self.lines(side)[ix].text() == self.lines(other_side)[opposite].text()
+                && self.line_ending(side, ix) != self.line_ending(other_side, opposite)
+        })
+    }
 }
 
 fn patch_order(
@@ -472,12 +571,8 @@ fn patch_order(
 ) -> (Vec<PatchLine>, [Vec<usize>; 2]) {
     let mut lines = Vec::with_capacity(pairs.len());
     let mut ixs = [vec![0; original.lines.len()], vec![0; modified.lines.len()]];
-    let ranges = if hunks.is_empty() {
-        vec![0..pairs.len()]
-    } else {
-        hunks.iter().map(Hunk::pairs).collect()
-    };
-    for range in ranges {
+    let whole_file = hunks.is_empty().then_some(0..pairs.len());
+    for range in whole_file.into_iter().chain(hunks.iter().map(Hunk::pairs)) {
         let mut ix = range.start;
         while ix < range.end {
             if !pairs[ix].changed {

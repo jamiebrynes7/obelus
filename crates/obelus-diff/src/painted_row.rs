@@ -3,20 +3,20 @@ use std::rc::Rc;
 use gpui_kit::accesskit::{self, Action, NodeId, Role};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, Font, GlobalElementId, Hsla, InspectorElementId,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
     InteractiveElement as _, IntoElement as _, LayoutId, ParentElement as _, Pixels, Point,
     SharedString, Style, Styled as _, Window, div, fill, point, px, relative, size,
 };
 use smallvec::SmallVec;
 
 use super::{
-    CodePresentation, DiffFile, DiffHoverHighlight, DiffLinePosition, DiffSide, LineLook,
-    assembled_text::{AssembledText, CodeFont},
-    document::SourceLine,
+    CodePresentation, DiffFile, DiffHoverHighlight, DiffSide, LineLook,
+    assembled_text::AssembledText,
+    document::{LineId, SourceLine},
     element_ids::diff_row_id,
     highlight_layers::merge_highlights,
-    side_label,
-    text_selection::text_selection_in_line,
+    text_selection::{ContentKey, SourceSelection},
+    tint,
 };
 
 #[derive(Clone, Copy)]
@@ -32,24 +32,6 @@ pub(crate) enum RowCell {
         marker: Option<AnyElement>,
     },
     Empty,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct LineId {
-    pub file: usize,
-    pub side: DiffSide,
-    pub ix: usize,
-}
-
-impl LineId {
-    pub(crate) fn position(self, files: &[DiffFile]) -> DiffLinePosition {
-        let file = &files[self.file];
-        DiffLinePosition::new(
-            file.path().clone(),
-            self.side,
-            file.line_number(self.side, self.ix),
-        )
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,6 +62,15 @@ pub(crate) struct PaintedLine {
 impl PaintedLine {
     pub(crate) fn source_line(&self) -> &SourceLine {
         &self.document.lines(self.id.side)[self.id.ix]
+    }
+
+    pub(crate) fn content_key(&self, display_offset: usize) -> ContentKey {
+        let source_line = self.source_line();
+        ContentKey {
+            file: self.id.file,
+            side: self.id.side,
+            offset: source_line.source().start + source_line.source_offset(display_offset),
+        }
     }
 
     pub(crate) fn nearest_index(&self, position: Point<Pixels>) -> usize {
@@ -166,7 +157,12 @@ impl PaintedRow {
         let code = &self.code;
         let file = self.file;
         let document = &code.files[file];
-        let look = LineLook::resolve(file, cell.side, cell.ix, cell.changed, code, cx);
+        let cell_line = LineId {
+            file,
+            side: cell.side,
+            ix: cell.ix,
+        };
+        let look = LineLook::resolve(cell_line, cell.changed, code, cx);
         let columns = code.columns(window.rem_size());
         let text_top = window.pixel_snap(bounds.top() + (bounds.size.height - line_height) / 2.);
 
@@ -176,17 +172,7 @@ impl PaintedRow {
         );
         let gutter = PlacedGutter {
             bounds: gutter_bounds,
-            number: self.place_number(
-                LineId {
-                    file,
-                    side: cell.side,
-                    ix: cell.ix,
-                },
-                gutter_bounds,
-                text_top,
-                window,
-                cx,
-            ),
+            number: self.place_number(cell_line, gutter_bounds, text_top, window, cx),
         };
         let marker_lane = code.gutter_marker_content.is_some().then(|| {
             Bounds::new(
@@ -195,25 +181,18 @@ impl PaintedRow {
             )
         });
 
-        let id = LineId {
-            file,
-            side: look.text_side,
-            ix: look.text_ix,
-        };
-        let line = &document.lines(id.side)[id.ix];
+        let id = look.text;
+        let line = id.source_line(&code.files);
         let mut layers = look.highlights;
-        layers.extend(text_selection_in_line(
-            &code.text_selection,
-            file,
-            id.side,
-            line,
-            cx,
-        ));
+        layers.extend(
+            SourceSelection::of(&code.text_selection, cx)
+                .and_then(|selection| selection.highlight_in(id, line, cx)),
+        );
         let text = code.pieces.borrow_mut().assemble_line(
             id,
             line.display(),
             merge_highlights(line.display().len(), layers),
-            code_font(code, cx.theme().foreground, cx),
+            code.font(cx.theme().foreground, cx),
             window,
         );
         let text_left = bounds.left() + columns.text_left();
@@ -251,7 +230,9 @@ impl PaintedRow {
             id,
             column: cell.side,
             bounds,
-            background: cell.changed.then(|| look.status.opacity(0.12)),
+            background: cell
+                .changed
+                .then(|| look.status.opacity(tint::CHANGED_LINE)),
             line_selection: look
                 .line_selected
                 .then(|| LineSelectionLook::of(bounds, window, cx)),
@@ -280,7 +261,7 @@ impl PaintedRow {
         let digits = self.code.pieces.borrow_mut().assemble(
             &number,
             &[(0..number.len(), Default::default())],
-            &code_font(&self.code, cx.theme().muted_foreground, cx),
+            &self.code.font(cx.theme().muted_foreground, cx),
             window,
         );
         let target = Bounds::new(
@@ -295,7 +276,7 @@ impl PaintedRow {
             digits,
             label: format!(
                 "Select {} line {}",
-                side_label(line.side),
+                line.side.label(),
                 self.code.files[line.file].line_number(line.side, line.ix)
             ),
         }
@@ -473,17 +454,6 @@ pub(crate) struct PlacedRow {
     line_height: Pixels,
     scale: f32,
     number_nodes: Vec<(NodeId, LineId)>,
-}
-
-fn code_font(code: &CodePresentation, color: Hsla, cx: &App) -> CodeFont {
-    CodeFont {
-        font: Font {
-            family: cx.theme().mono_font_family.clone(),
-            ..Font::default()
-        },
-        size: code.font_size,
-        color,
-    }
 }
 
 fn over(bounds: Bounds<Pixels>, origin: Point<Pixels>) -> gpui_kit::Div {

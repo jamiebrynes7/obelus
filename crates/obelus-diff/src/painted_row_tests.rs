@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::{
     Diff, DiffAnnotation, DiffEvent, DiffFile, DiffGutterMarker, DiffLinePosition, DiffMode,
     DiffSide, DiffState, assembled_text::AssembledText, document::fixture,
-    text_selection::text_selection_source_range,
+    text_selection::SourceSelection,
 };
 
 const ORIGINAL: &str = "fn first() {\n    alpha(beta);\n}\nlast line\n";
@@ -188,8 +188,8 @@ impl<'a> Shown<'a> {
     fn text_selection_source(&mut self) -> Option<String> {
         self.cx.update(|_, cx| {
             let state = self.state.read(cx);
-            let (file, side, range) = text_selection_source_range(state.text_selection(), cx)?;
-            Some(state.files()[file].source(side)[range].to_owned())
+            let selection = SourceSelection::of(state.text_selection(), cx)?;
+            Some(state.files()[selection.file].source(selection.side)[selection.range].to_owned())
         })
     }
 

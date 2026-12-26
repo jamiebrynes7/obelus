@@ -13,8 +13,8 @@ use gpui_kit::{
     prelude::*, px,
 };
 use obelus_diff::{
-    Diff, DiffAnnotation, DiffFile, DiffGutterMarker, DiffHoverHighlight, DiffLinePosition,
-    DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    Diff, DiffAnnotation, DiffFile, DiffGutterMarker, DiffHoverHighlight, DiffLineRange, DiffMode,
+    DiffSide, DiffSpanHighlight, DiffState,
 };
 
 use obelus_protocol::{Decision, SessionSummary};
@@ -243,24 +243,12 @@ impl ReviewDiff {
             line_selection_gestures
                 .keyboard_line_selection()
                 .map(|selected| {
-                    DiffGutterMarker::new(
-                        COMMENT_ON_LINE_SELECTION,
-                        DiffLinePosition::new(
-                            selected.path().clone(),
-                            selected.end_side(),
-                            selected.end(),
-                        ),
-                    )
-                    .with_label(comment_on_lines_label(selected))
+                    DiffGutterMarker::new(COMMENT_ON_LINE_SELECTION, selected.end_position())
+                        .with_label(comment_on_lines_label(selected))
                 });
         let hovered_line = line_selection_gestures.hovered_line();
         let hovered = DiffGutterMarker::new(START_COMMENT, hovered_line.clone()).with_label(
-            comment_on_lines_label(&DiffLineRange::new(
-                hovered_line.path().clone(),
-                hovered_line.side(),
-                hovered_line.line(),
-                hovered_line.line(),
-            )),
+            comment_on_lines_label(&DiffLineRange::single(hovered_line.clone())),
         );
         keyboard_line_selection
             .into_iter()

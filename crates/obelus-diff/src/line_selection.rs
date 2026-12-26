@@ -63,7 +63,7 @@ impl LineSelectionState {
         cursor: DiffLinePosition,
         cx: &mut App,
     ) -> (DiffLineRange, LineSelectionChange) {
-        let range = range_between(&anchor, &cursor);
+        let range = DiffLineRange::between(&anchor, &cursor);
         let change = if self.range.as_ref() == Some(&range) {
             LineSelectionChange::Unchanged
         } else {
@@ -122,24 +122,5 @@ impl TextSelectionActivity {
             TextSelectionEvent::Cleared => Self::Cleared,
             _ => Self::Other,
         }
-    }
-}
-
-pub(crate) fn range_between(anchor: &DiffLinePosition, cursor: &DiffLinePosition) -> DiffLineRange {
-    if anchor.side() == cursor.side() {
-        DiffLineRange::new(
-            cursor.path().clone(),
-            cursor.side(),
-            anchor.line().min(cursor.line()),
-            anchor.line().max(cursor.line()),
-        )
-    } else {
-        DiffLineRange::new(
-            cursor.path().clone(),
-            anchor.side(),
-            anchor.line(),
-            cursor.line(),
-        )
-        .with_end_side(cursor.side())
     }
 }

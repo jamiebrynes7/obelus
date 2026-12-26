@@ -1,9 +1,12 @@
 use std::ops::Range;
 
-use gpui_kit::base::TextSelectionHandle;
+use gpui_kit::base::{TextSelectionContentKey, TextSelectionEndpoint, TextSelectionHandle};
 use gpui_kit::{App, HighlightStyle};
 
-use super::{DiffSide, document::SourceLine, state::decode_key};
+use super::{
+    DiffSide,
+    document::{LineId, SourceLine},
+};
 
 pub(super) fn word_range(text: &str, mut offset: usize) -> Option<Range<usize>> {
     offset = offset.min(text.len());
@@ -42,46 +45,156 @@ pub(super) fn word_range(text: &str, mut offset: usize) -> Option<Range<usize>> 
     Some(start..end)
 }
 
-pub(crate) fn text_selection_source_range(
-    text_selection: &TextSelectionHandle,
-    cx: &App,
-) -> Option<(usize, DiffSide, Range<usize>)> {
-    let snapshot = text_selection.snapshot(cx)?;
-    let entity = Some(text_selection.entity_id());
-    if snapshot.anchor().entity_id() != entity || snapshot.cursor().entity_id() != entity {
-        return None;
-    }
-    let (file, side, anchor) = decode_key(snapshot.anchor().content_key()?.value());
-    let (other_file, other_side, cursor) = decode_key(snapshot.cursor().content_key()?.value());
-    (file == other_file && side == other_side && anchor != cursor).then_some((
-        file,
-        side,
-        anchor.min(cursor)..anchor.max(cursor),
-    ))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ContentKey {
+    pub(crate) file: usize,
+    pub(crate) side: DiffSide,
+    pub(crate) offset: usize,
 }
 
-pub(crate) fn text_selection_in_line(
-    text_selection: &TextSelectionHandle,
-    file: usize,
-    side: DiffSide,
-    line: &SourceLine,
-    cx: &App,
-) -> Option<(Range<usize>, HighlightStyle)> {
-    let (text_selection_file, text_selection_side, range) =
-        text_selection_source_range(text_selection, cx)?;
-    if text_selection_file != file || text_selection_side != side {
-        return None;
+impl ContentKey {
+    const FILE_SHIFT: u32 = 41;
+    const SIDE_BIT: u64 = 1 << 40;
+    const OFFSET_MASK: u64 = Self::SIDE_BIT - 1;
+
+    pub(crate) fn document_order(self) -> u64 {
+        let side = match self.side {
+            DiffSide::Original => 0,
+            DiffSide::Modified => Self::SIDE_BIT,
+        };
+        ((self.file as u64) << Self::FILE_SHIFT) | side | (self.offset as u64 & Self::OFFSET_MASK)
     }
-    let line_start = line.source().start;
-    let start = range.start.max(line_start);
-    let end = range.end.min(line.content_end());
-    (start < end).then(|| {
-        (
-            line.display_range(start - line_start..end - line_start),
-            HighlightStyle {
-                background_color: Some(gpui_kit::component::ActiveTheme::theme(cx).selection),
-                ..Default::default()
+}
+
+impl From<ContentKey> for TextSelectionContentKey {
+    fn from(key: ContentKey) -> Self {
+        Self::new(key.document_order())
+    }
+}
+
+impl From<TextSelectionContentKey> for ContentKey {
+    fn from(key: TextSelectionContentKey) -> Self {
+        let value = key.value();
+        Self {
+            file: (value >> Self::FILE_SHIFT) as usize,
+            side: if value & Self::SIDE_BIT == 0 {
+                DiffSide::Original
+            } else {
+                DiffSide::Modified
             },
-        )
-    })
+            offset: (value & Self::OFFSET_MASK) as usize,
+        }
+    }
+}
+
+pub(crate) struct OwnedEnds {
+    anchor: Option<TextSelectionEndpoint>,
+    cursor: Option<TextSelectionEndpoint>,
+}
+
+impl OwnedEnds {
+    pub(crate) fn of(text_selection: &TextSelectionHandle, cx: &App) -> Self {
+        let Some(snapshot) = text_selection.snapshot(cx) else {
+            return Self {
+                anchor: None,
+                cursor: None,
+            };
+        };
+        let entity = Some(text_selection.entity_id());
+        let owned = |end: TextSelectionEndpoint| (end.entity_id() == entity).then_some(end);
+        Self {
+            anchor: owned(snapshot.anchor()),
+            cursor: owned(snapshot.cursor()),
+        }
+    }
+
+    pub(crate) fn owns_anchor(&self) -> bool {
+        self.anchor.is_some()
+    }
+
+    pub(crate) fn anchor(&self) -> Option<ContentKey> {
+        Some(self.anchor?.content_key()?.into())
+    }
+
+    pub(crate) fn cursor(&self) -> Option<ContentKey> {
+        Some(self.cursor?.content_key()?.into())
+    }
+}
+
+pub(crate) struct SourceSelection {
+    pub(crate) file: usize,
+    pub(crate) side: DiffSide,
+    pub(crate) range: Range<usize>,
+}
+
+impl SourceSelection {
+    pub(crate) fn of(text_selection: &TextSelectionHandle, cx: &App) -> Option<Self> {
+        let ends = OwnedEnds::of(text_selection, cx);
+        let (anchor, cursor) = (ends.anchor()?, ends.cursor()?);
+        (anchor.file == cursor.file && anchor.side == cursor.side && anchor.offset != cursor.offset)
+            .then(|| Self {
+                file: anchor.file,
+                side: anchor.side,
+                range: anchor.offset.min(cursor.offset)..anchor.offset.max(cursor.offset),
+            })
+    }
+
+    pub(crate) fn highlight_in(
+        &self,
+        line: LineId,
+        source: &SourceLine,
+        cx: &App,
+    ) -> Option<(Range<usize>, HighlightStyle)> {
+        if self.file != line.file || self.side != line.side {
+            return None;
+        }
+        let line_start = source.source().start;
+        let start = self.range.start.max(line_start);
+        let end = self.range.end.min(source.content_end());
+        (start < end).then(|| {
+            (
+                source.display_range(start - line_start..end - line_start),
+                HighlightStyle {
+                    background_color: Some(gpui_kit::component::ActiveTheme::theme(cx).selection),
+                    ..Default::default()
+                },
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(file: usize, side: DiffSide, offset: usize) -> ContentKey {
+        ContentKey { file, side, offset }
+    }
+
+    #[test]
+    fn a_content_key_survives_the_trip_through_text_selection() {
+        for original in [
+            key(0, DiffSide::Original, 0),
+            key(3, DiffSide::Modified, 17),
+            key(12, DiffSide::Original, (1 << 40) - 1),
+        ] {
+            let carried = TextSelectionContentKey::from(original);
+            assert_eq!(ContentKey::from(carried), original);
+        }
+    }
+
+    #[test]
+    fn document_order_runs_by_file_then_original_before_modified_then_offset() {
+        let ordered = [
+            key(0, DiffSide::Original, 900),
+            key(0, DiffSide::Modified, 0),
+            key(0, DiffSide::Modified, 5),
+            key(1, DiffSide::Original, 0),
+        ];
+        assert!(
+            ordered
+                .windows(2)
+                .all(|pair| pair[0].document_order() < pair[1].document_order())
+        );
+    }
 }

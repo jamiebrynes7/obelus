@@ -1,11 +1,9 @@
 use std::ops::Range;
 
 use gpui_kit::component::ThemeColor;
-use gpui_kit::{HighlightStyle, Hsla, StyledText};
-use obelus_diff::{LineCountRuns, append_line_counts};
+use gpui_kit::{HighlightStyle, StyledText};
+use obelus_diff::LineCountRuns;
 use obelus_protocol::DiffStat;
-
-use crate::ui::change_colors;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineCounts {
@@ -36,7 +34,7 @@ impl CountedLabel {
 
     pub fn ending_in(lead: String, counts: LineCounts) -> Self {
         let mut text = lead;
-        let runs = append_line_counts(&mut text, counts.additions, counts.deletions);
+        let runs = LineCountRuns::append(&mut text, counts.additions, counts.deletions);
         Self {
             text,
             counts: Some(runs),
@@ -54,31 +52,16 @@ impl CountedLabel {
     }
 
     fn highlights(&self, theme: &ThemeColor) -> Vec<(Range<usize>, HighlightStyle)> {
-        let Some(counts) = &self.counts else {
-            return Vec::new();
-        };
-        vec![
-            (
-                counts.additions.clone(),
-                colored(change_colors::added(theme)),
-            ),
-            (
-                counts.deletions.clone(),
-                colored(change_colors::removed(theme)),
-            ),
-        ]
-    }
-}
-
-fn colored(color: Hsla) -> HighlightStyle {
-    HighlightStyle {
-        color: Some(color),
-        ..HighlightStyle::default()
+        self.counts
+            .as_ref()
+            .map_or_else(Vec::new, |counts| counts.highlights(theme))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use obelus_diff::DiffSide;
+
     use super::*;
 
     fn runs(label: &CountedLabel) -> Option<(&str, &str)> {
@@ -146,11 +129,14 @@ mod tests {
         assert_eq!(
             colours,
             [
-                ("+3", Some(change_colors::added(&theme))),
-                ("−1", Some(change_colors::removed(&theme))),
+                ("+3", Some(DiffSide::Modified.change_color(&theme))),
+                ("−1", Some(DiffSide::Original.change_color(&theme))),
             ]
         );
-        assert_ne!(change_colors::added(&theme), change_colors::removed(&theme));
+        assert_ne!(
+            DiffSide::Modified.change_color(&theme),
+            DiffSide::Original.change_color(&theme)
+        );
     }
 
     #[test]

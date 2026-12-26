@@ -2,7 +2,6 @@ mod annotation;
 mod annotation_card;
 pub(crate) mod annotation_id;
 mod block_scroller;
-mod change_colors;
 mod column;
 mod comments_column;
 mod content;

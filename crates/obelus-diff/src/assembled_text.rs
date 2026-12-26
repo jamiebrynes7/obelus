@@ -5,7 +5,7 @@ use gpui_kit::{
     StrikethroughStyle, TextRun, UnderlineStyle, Window, fill, point, px, size,
 };
 
-use super::painted_row::LineId;
+use super::document::LineId;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PieceGlyph {

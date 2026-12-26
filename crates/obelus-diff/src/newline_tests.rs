@@ -1,4 +1,4 @@
-use super::{DiffSide, document::fixture, has_line_ending_change};
+use super::{DiffSide, document::fixture};
 
 #[test]
 fn ending_changes_retain_counterparts_and_exact_source() {
@@ -15,7 +15,7 @@ fn ending_changes_retain_counterparts_and_exact_source() {
             let line = &document.lines(side)[0];
             assert_eq!(line.counterpart(), Some(0));
             assert_eq!(
-                has_line_ending_change(&document, side, 0, line.counterpart()),
+                document.has_line_ending_change(side, 0, line.counterpart()),
                 ending_only
             );
             assert_eq!(document.text_for_lines(side, 1, 1), document.source(side));
@@ -42,12 +42,7 @@ fn missing_files_and_blank_lines_have_no_false_counterparts() {
         let line = &document.lines(side)[0];
         assert!(line.text().is_empty());
         assert_eq!(line.counterpart(), None);
-        assert!(!has_line_ending_change(
-            &document,
-            side,
-            0,
-            line.counterpart()
-        ));
+        assert!(!document.has_line_ending_change(side, 0, line.counterpart()));
         assert_eq!(document.text_for_lines(side, 1, 1), "\n");
     }
 }
