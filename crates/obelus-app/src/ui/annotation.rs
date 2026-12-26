@@ -89,9 +89,9 @@ impl LineAnchor {
     pub fn every_line(&self) -> impl Iterator<Item = DiffLinePosition> + '_ {
         [DiffSide::Original, DiffSide::Modified]
             .into_iter()
-            .filter_map(|side| Some((side, lines_on(&self.lines, side)?)))
+            .filter_map(|side| Some((side, self.lines.on_side(side)?)))
             .flat_map(move |(side, lines)| {
-                line_span(lines)
+                RangeInclusive::<usize>::from(lines.lines)
                     .map(move |line| DiffLinePosition::new(self.shown_as.clone(), side, line))
             })
     }
@@ -135,14 +135,18 @@ fn side_lines(file: &DiffFile, side: DiffSide, span: RangeInclusive<usize>) -> O
         u32::try_from(*span.end()).ok()?,
     );
     Some(FileLines {
-        file: PathBuf::from(path_on(side, file).as_str()),
+        file: PathBuf::from(file.path_on(side).as_str()),
         lines: LineRange::try_from([first, last]).ok()?,
     })
 }
 
 fn last_line_of(lines: &DiffLines, file: &DiffFile) -> Option<DiffLinePosition> {
     let last_on = |side, lines: &FileLines| {
-        DiffLinePosition::new(file.path().clone(), side, *line_span(lines).end())
+        DiffLinePosition::new(
+            file.path().clone(),
+            side,
+            *RangeInclusive::<usize>::from(lines.lines).end(),
+        )
     };
     match lines {
         DiffLines::Old(old) => Some(last_on(DiffSide::Original, old)),
@@ -151,40 +155,35 @@ fn last_line_of(lines: &DiffLines, file: &DiffFile) -> Option<DiffLinePosition> 
             .source_lines()
             .map(|(row, _)| row)
             .filter(|row| {
-                lines_on(lines, row.side())
-                    .is_some_and(|lines| line_span(lines).contains(&row.line()))
+                lines.on_side(row.side()).is_some_and(|lines| {
+                    RangeInclusive::<usize>::from(lines.lines).contains(&row.line())
+                })
             })
             .last(),
     }
 }
 
-fn lines_on(lines: &DiffLines, side: DiffSide) -> Option<&FileLines> {
-    match side {
-        DiffSide::Original => lines.old_lines(),
-        DiffSide::Modified => lines.new_lines(),
-    }
+trait LinesOnSide {
+    fn on_side(&self, side: DiffSide) -> Option<&FileLines>;
 }
 
-fn line_span(lines: &FileLines) -> RangeInclusive<usize> {
-    let [first, last] = <[u32; 2]>::from(lines.lines);
-    first as usize..=last as usize
+impl LinesOnSide for DiffLines {
+    fn on_side(&self, side: DiffSide) -> Option<&FileLines> {
+        match side {
+            DiffSide::Original => self.old_lines(),
+            DiffSide::Modified => self.new_lines(),
+        }
+    }
 }
 
 fn names(file: &DiffFile, lines: &DiffLines) -> bool {
     [DiffSide::Original, DiffSide::Modified]
         .into_iter()
         .all(|side| {
-            lines_on(lines, side)
-                .is_none_or(|lines| Path::new(path_on(side, file).as_str()) == lines.file)
+            lines
+                .on_side(side)
+                .is_none_or(|lines| Path::new(file.path_on(side).as_str()) == lines.file)
         })
-}
-
-fn path_on(side: DiffSide, file: &DiffFile) -> &SharedString {
-    let path_on_side = match side {
-        DiffSide::Original => file.original_path(),
-        DiffSide::Modified => file.modified_path(),
-    };
-    path_on_side.unwrap_or(file.path())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -376,10 +375,10 @@ pub fn recorded_location(annotation: &Annotation) -> SharedString {
             let lines = format!(
                 "{} · {}",
                 span.lines().file.display(),
-                line_numbers(span.lines().lines)
+                span.lines().lines.label()
             );
             match (span.columns(), span.image_region()) {
-                (Some(columns), _) => format!("{lines}, {}", column_numbers(columns)),
+                (Some(columns), _) => format!("{lines}, {}", columns.label()),
                 (None, Some(region)) => format!("{lines}, {}", image_region(region)),
                 (None, None) => lines,
             }
@@ -390,7 +389,7 @@ pub fn recorded_location(annotation: &Annotation) -> SharedString {
 }
 
 fn diff_location(lines: &DiffLines) -> SharedString {
-    let on_side = |side: &str, lines: &FileLines| format!("{side} {}", line_numbers(lines.lines));
+    let on_side = |side: &str, lines: &FileLines| format!("{side} {}", lines.lines.label());
     match lines {
         DiffLines::Old(old) => format!("{} · {}", old.file.display(), on_side("old", old)),
         DiffLines::New(new) => format!("{} · {}", new.file.display(), on_side("new", new)),
@@ -411,17 +410,25 @@ fn diff_location(lines: &DiffLines) -> SharedString {
     .into()
 }
 
-fn line_numbers(lines: LineRange) -> String {
-    match <[u32; 2]>::from(lines) {
-        [first, last] if first == last => format!("line {first}"),
-        [first, last] => format!("lines {first}–{last}"),
+trait LocationLabel {
+    fn label(self) -> String;
+}
+
+impl LocationLabel for LineRange {
+    fn label(self) -> String {
+        match <[u32; 2]>::from(self) {
+            [first, last] if first == last => format!("line {first}"),
+            [first, last] => format!("lines {first}–{last}"),
+        }
     }
 }
 
-fn column_numbers(columns: ColumnRange) -> String {
-    match <[u32; 2]>::from(columns) {
-        [first, last] if first == last => format!("column {first}"),
-        [first, last] => format!("columns {first}–{last}"),
+impl LocationLabel for ColumnRange {
+    fn label(self) -> String {
+        match <[u32; 2]>::from(self) {
+            [first, last] if first == last => format!("column {first}"),
+            [first, last] => format!("columns {first}–{last}"),
+        }
     }
 }
 

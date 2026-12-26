@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
@@ -46,6 +47,12 @@ impl TryFrom<[u32; 2]> for LineRange {
 impl From<LineRange> for [u32; 2] {
     fn from(range: LineRange) -> Self {
         [range.first, range.last]
+    }
+}
+
+impl From<LineRange> for RangeInclusive<usize> {
+    fn from(range: LineRange) -> Self {
+        range.first as usize..=range.last as usize
     }
 }
 
@@ -669,5 +676,12 @@ mod tests {
             Err(InvalidLineRange { first: 5, last: 4 })
         );
         assert!(serde_json::from_value::<LineRange>(json!([5, 4])).is_err());
+    }
+
+    #[test]
+    fn a_line_range_spans_its_first_to_its_last_line_inclusive() {
+        let range = LineRange::try_from([12, 18]).unwrap();
+
+        assert_eq!(RangeInclusive::<usize>::from(range), 12..=18);
     }
 }
