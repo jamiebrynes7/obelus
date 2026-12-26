@@ -22,7 +22,6 @@ impl FileChange {
             DiffFileStatus::Deleted => Some(Self::Deleted),
             DiffFileStatus::Renamed => from().map(|from| Self::Renamed { from }),
             DiffFileStatus::Copied => from().map(|from| Self::Copied { from }),
-            DiffFileStatus::Unchanged => None,
             _ => None,
         }
     }

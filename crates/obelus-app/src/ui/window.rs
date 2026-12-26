@@ -18,7 +18,7 @@ use crate::queue::read_state::ReadState;
 use crate::queue::{DecidedIds, PendingOrder, READ_AFTER, ReadCountdown, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
-use crate::ui::block_scroller::Fit;
+use crate::ui::block_scroller::{BlockScroller, Fit};
 use crate::ui::comments_column::{CommentsColumn, CommentsWidth};
 use crate::ui::content::{ContentColumns, ContentSessions, OpenDecision};
 use crate::ui::decision_draft::{DecisionDraft, Unsendable};
@@ -579,9 +579,7 @@ impl QueueWindow {
         let Some(shown) = self.shown_doc_of_mut(&id) else {
             return;
         };
-        shown
-            .block_scroller()
-            .bring_block_into_view(block, Fit::Whole);
+        BlockScroller::of(shown.block_list()).bring_block_into_view(block, Fit::Whole);
         let pointed_out = shown.point_out(block, pointing);
         cx.notify();
         cx.spawn(async move |this, cx| {

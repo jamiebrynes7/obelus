@@ -218,10 +218,10 @@ fn follow_one_connection(
     updates
         .unbounded_send(LinkUpdate::Subscribed(sessions))
         .map_err(|_| ReceiverGone)?;
-    relay(events, updates)
+    forward_events(events, updates)
 }
 
-fn relay(
+fn forward_events(
     mut events: Events,
     updates: &UnboundedSender<LinkUpdate>,
 ) -> Result<ClientError, ReceiverGone> {
