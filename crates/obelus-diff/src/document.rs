@@ -449,6 +449,13 @@ impl DiffFile {
     pub fn modified_path(&self) -> Option<&SharedString> {
         self.inner.modified.path.as_ref()
     }
+    pub fn path_on(&self, side: DiffSide) -> &SharedString {
+        let path_on_side = match side {
+            DiffSide::Original => self.original_path(),
+            DiffSide::Modified => self.modified_path(),
+        };
+        path_on_side.unwrap_or(self.path())
+    }
     pub(crate) fn extended_headers(&self) -> &[SharedString] {
         &self.inner.extended_headers
     }
