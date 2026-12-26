@@ -6,7 +6,6 @@ mod config;
 mod content;
 mod daemon;
 mod dock;
-mod json_file;
 mod queue;
 mod settings;
 #[cfg(any(test, feature = "test-support"))]

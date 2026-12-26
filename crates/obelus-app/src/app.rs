@@ -4,23 +4,19 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use futures::FutureExt;
 use futures::future::Shared;
-use gpui_kit::component::ThemeMode;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Task, Window,
+    AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Task,
     WindowBounds, WindowId, WindowOptions, px, size,
 };
 use obelus_protocol::SessionUrl;
 
-use crate::app_menu::{
-    self, CloseWindow, Hide, HideOthers, Minimize, Quit, ShowAll, UseDarkAppearance,
-    UseDefaultAppearance, UseLightAppearance, UseSystemAppearance,
-};
+use crate::app_menu;
 use crate::appearance::{Appearance, SystemAppearance};
 use crate::config::Config;
 use crate::daemon::Link;
 use crate::dock::{self, AppKitDock};
 use crate::queue::SessionQueue;
-use crate::settings::{self, Settings};
+use crate::settings::Settings;
 use crate::theme;
 use crate::ui::{self, QueueWindow, unified_title_bar};
 
@@ -75,7 +71,7 @@ pub fn start(config: &Config, cx: &mut App) -> Result<Task<Result<AnyWindowHandl
         forgets_closed_window: None,
         dock_follows_pending_count: None,
     });
-    handle_app_menu_actions(cx);
+    app_menu::handle_actions(cx);
     let applies_settings = cx.observe_global::<Settings>(apply_settings);
     cx.global_mut::<ObelusApp>().applies_settings = Some(applies_settings);
     let forgets_closed_window = cx.on_window_closed(forget_closed_queue_window);
@@ -97,32 +93,6 @@ pub fn follow_pending_count_in_dock(cx: &mut App) -> Result<()> {
     Ok(())
 }
 
-fn handle_app_menu_actions(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.on_action(|_: &Hide, cx| cx.hide());
-    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Minimize, cx| update_active_window(cx, |window| window.minimize_window()));
-    cx.on_action(|_: &CloseWindow, cx| update_active_window(cx, |window| window.remove_window()));
-    cx.on_action(|_: &UseDefaultAppearance, cx| settings::reset::<Appearance>(cx));
-    cx.on_action(|_: &UseSystemAppearance, cx| settings::set::<Appearance>(Appearance::System, cx));
-    cx.on_action(|_: &UseLightAppearance, cx| {
-        settings::set::<Appearance>(Appearance::Fixed(ThemeMode::Light), cx)
-    });
-    cx.on_action(|_: &UseDarkAppearance, cx| {
-        settings::set::<Appearance>(Appearance::Fixed(ThemeMode::Dark), cx)
-    });
-}
-
-fn update_active_window(cx: &mut App, update: impl FnOnce(&mut Window)) {
-    let Some(active) = cx.active_window() else {
-        return;
-    };
-    if let Err(error) = active.update(cx, |_, window, _| update(window)) {
-        tracing::warn!(%error, "the active window closed before a menu action reached it");
-    }
-}
-
 fn show_app_menus(cx: &mut App) {
     cx.set_menus(app_menu::menus(cx.global::<Settings>()));
 }
@@ -134,7 +104,7 @@ fn apply_settings(cx: &mut App) {
 }
 
 fn match_theme_to_appearance(cx: &mut App) {
-    let appearance = settings::get::<Appearance>(cx);
+    let appearance = Settings::get::<Appearance>(cx);
     let mode = cx
         .global::<ObelusApp>()
         .system_appearance

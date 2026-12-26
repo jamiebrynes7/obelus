@@ -23,7 +23,6 @@ rule:
         field: name
 ignores:
   - crates/obelus-app/src/daemon/link.rs
-  - crates/obelus-app/src/json_file.rs
   - crates/obelus-app/src/main.rs
   - crates/obelus-app/src/ui/diff.rs
   - crates/obelus-app/src/ui/file_filter.rs
