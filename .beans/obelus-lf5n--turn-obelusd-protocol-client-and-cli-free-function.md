@@ -1,11 +1,11 @@
 ---
 # obelus-lf5n
 title: Turn obelusd, protocol, client and CLI free functions into methods and types
-status: todo
+status: completed
 type: task
 priority: normal
 created_at: 2026-12-20T10:19:56Z
-updated_at: 2026-12-20T10:20:13Z
+updated_at: 2026-12-26T18:45:57Z
 parent: obelus-04d3
 ---
 
@@ -41,14 +41,42 @@ Audit §1a, §1b, §1d, §7 and Part 2, Part 3 step 4, for obelusd, obelus-proto
 
 ## Acceptance criteria
 
-- [ ] `SessionDir` (or `CaseDir`) owns every path under a stored case; no free fn takes `session_dir: &Path`.
-- [ ] `NewSession::validate` and `StoreError::into_response` exist; `handler.rs` holds no repeated match block.
-- [ ] Notification-center calls go through `Center` methods.
-- [ ] `Deadline`, `ReviewArgs`, `LocalImage::read` and `ClientError::unexpected` exist; `ReplyTimeout` is gone.
-- [ ] obelus-kbkk is completed, or explicitly left with a reason.
-- [ ] Validation passes.
+- [x] `SessionDir` (or `CaseDir`) owns every path under a stored case; no free fn takes `session_dir: &Path`.
+- [x] `NewSession::validate` and `StoreError::into_response` exist; `handler.rs` holds no repeated match block.
+- [x] Notification-center calls go through `Center` methods.
+- [x] `Deadline`, `ReviewArgs`, `LocalImage::read` and `ClientError::unexpected` exist; `ReplyTimeout` is gone.
+- [x] obelus-kbkk is completed, or explicitly left with a reason.
+- [x] Validation passes.
 
 
 ## Related beans
 
 obelus-kbkk (Failure::Usage), obelus-vfsc (shared logging, see obelus-3h9t).
+
+## Summary of Changes
+
+- **obelus-protocol:** `From<SessionId> for SessionUrl` replaces `SessionUrl::of`. The `diff_stat` helpers sit after the `DiffStat` impl. `RequestTooLarge` is the one request-size message, shared by obelusd and obelus-client. `Response::malformed` builds every malformed-request reply. `FromStr` for `SessionId` and `Title` lets clap parse them. Parse, don't validate (the user's call): a new non-blank `Description` type replaces the blank-description check. `NewSession::validate` keeps only the two subject-shape rules, and obelus-9i4i removes them in the protocol bump.
+- **obelusd:**
+  - `store/session_dir.rs`: `SessionDir` owns the case layout (file names, attachments dir, snapshot name) and the reading that was in `loading.rs`. Its paths also serve the staged directory through `SessionDir::at`.
+  - `store/versioned_record.rs`: the `VersionedRecord` trait and `UnreadableRecord` replace three copies of format-version decoding.
+  - `Store::create` validates the filing. `StoreError::into_response` is the one store-error-to-wire mapping, and `handler.rs` folds its seven blocks into `attempt`.
+  - The private `Center` newtype carries every `UNUserNotificationCenter` call. `Notification::session_id`/`kind` replace the double match.
+  - Inlined `too_large`, `notifier`, `route_clicks` and `stored_session_id`, plus the `map_err` fixes.
+  - `StrayStaging::recognise` returns `Option`, and `stage_file_and_link` reuses `write_staged_file`.
+  - `StagedDirectory` takes full paths and refuses a subdirectory outside staging.
+- **obelus-client:**
+  - `ClientError::unexpected`.
+  - `Option<Duration>` replaces `ReplyTimeout`.
+  - `NotRunning` / `CannotConnect` replace the overloaded `Unreachable` (renamed after the ontology review), and `is_daemon_gone`.
+- **CLI:**
+  - `ReviewArgs` (`#[derive(Args)]`) and `PatchSource::new`/`read`, with no `unreachable!`.
+  - `LocalImage::read` and `BadReferences`.
+  - A monotonic `Deadline` in `wait`, which returns its own `Waited` enum.
+  - Clap parses the title and id.
+  - Flattened `Output` and a typed `Filed.id`.
+  - `Exit` is `#[repr(u8)]` and its test asserts literal numbers.
+  - `pub(crate)` throughout the binary crate.
+  - obelus-kbkk: `Failure::Local(LocalError)`.
+- **Docs:** dated spec notes on exit 1, the monotonic `wait` deadline and the blank-description wire code. The vocabulary gains a Failures section. The requesting-user-review exit table says Local.
+
+Follow-up: obelus-9i4i (subject-specific fields, in the obelus-4r5u bump).

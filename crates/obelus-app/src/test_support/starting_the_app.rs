@@ -32,7 +32,7 @@ pub fn start_app_for_user(
 }
 
 pub fn open_url_of(cx: &mut TestAppContext, id: SessionId) {
-    let url = SessionUrl::of(id).to_string();
+    let url = SessionUrl::from(id).to_string();
     let opening = cx.update(|cx| crate::open_session_url(&url, cx)).unwrap();
     cx.foreground_executor().block_test(opening).unwrap();
 }

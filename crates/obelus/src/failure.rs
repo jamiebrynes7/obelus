@@ -1,25 +1,70 @@
+use std::io;
+use std::path::PathBuf;
+
 use obelus_client::ClientError;
-use obelus_protocol::ErrorCode;
+use obelus_protocol::{ErrorCode, HomeError, InvalidDescription, RequestTooLarge};
 
 use crate::exit::Exit;
+use crate::git::GitError;
+use crate::local_images::BadReferences;
 
 #[derive(Debug, thiserror::Error)]
-pub enum Failure {
-    #[error("{0}")]
-    Usage(String),
+pub(crate) enum Failure {
+    #[error(transparent)]
+    Local(#[from] LocalError),
     #[error(transparent)]
     Daemon(ClientError),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LocalError {
+    #[error("failed to read {}: {source}", .path.display())]
+    Unreadable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("failed to read stdin: {0}")]
+    UnreadableStdin(#[source] io::Error),
+    #[error("{} is not valid UTF-8 and cannot be filed", .0.display())]
+    NotUtf8(PathBuf),
+    #[error("failed to resolve the working directory: {0}")]
+    NoWorkingDirectory(#[source] io::Error),
+    #[error("cannot file {}: {bad}", .file.display())]
+    UnusableImages { file: PathBuf, bad: BadReferences },
+    #[error("--description-file: failed to read {}: {source}", .path.display())]
+    UnreadableDescription {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("--description-file: {} is blank", .path.display())]
+    BlankDescription {
+        path: PathBuf,
+        #[source]
+        source: InvalidDescription,
+    },
+    #[error("nothing to review")]
+    NothingToReview,
+    #[error(transparent)]
+    Git(#[from] GitError),
+    #[error(transparent)]
+    NoHome(HomeError),
+    #[error("{RequestTooLarge}: the request is {bytes} bytes")]
+    TooLarge { bytes: usize },
+    #[error("obelusd: {message}")]
+    Refused { message: String },
 }
 
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
         match error {
-            ClientError::RequestTooLarge { .. }
-            | ClientError::RequestRejected {
+            ClientError::RequestTooLarge { bytes } => Self::Local(LocalError::TooLarge { bytes }),
+            ClientError::RequestRejected {
                 code: ErrorCode::RequestTooLarge | ErrorCode::UnusableContent,
-                ..
-            }
-            | ClientError::NoHome(_) => Self::Usage(error.to_string()),
+                message,
+            } => Self::Local(LocalError::Refused { message }),
+            ClientError::NoHome(error) => Self::Local(LocalError::NoHome(error)),
             ClientError::RequestRejected {
                 code:
                     ErrorCode::UnknownSession
@@ -28,7 +73,8 @@ impl From<ClientError> for Failure {
                     | ErrorCode::Storage,
                 ..
             }
-            | ClientError::Unreachable { .. }
+            | ClientError::NotRunning { .. }
+            | ClientError::CannotConnect { .. }
             | ClientError::VersionMismatch(_)
             | ClientError::HandshakeRejected { .. }
             | ClientError::Connection(_)
@@ -42,9 +88,9 @@ impl From<ClientError> for Failure {
 }
 
 impl Failure {
-    pub fn exit_code(&self) -> Exit {
+    pub(crate) fn exit_code(&self) -> Exit {
         match self {
-            Self::Usage(_) => Exit::Usage,
+            Self::Local(_) => Exit::Local,
             Self::Daemon(_) => Exit::Daemon,
         }
     }
@@ -52,43 +98,41 @@ impl Failure {
 
 #[cfg(test)]
 mod tests {
-    use obelus_protocol::HomeError;
-
     use super::*;
 
     #[test]
-    fn an_unlocatable_obelus_home_is_a_usage_failure() {
+    fn an_unlocatable_obelus_home_is_a_local_failure() {
         let failure = Failure::from(ClientError::NoHome(HomeError));
 
-        assert_eq!(failure.exit_code(), Exit::Usage);
+        assert_eq!(failure.exit_code(), Exit::Local);
     }
 
     #[test]
-    fn an_oversized_request_caught_by_the_client_is_a_usage_failure() {
+    fn an_oversized_request_caught_by_the_client_is_a_local_failure() {
         let failure = Failure::from(ClientError::RequestTooLarge { bytes: usize::MAX });
 
-        assert_eq!(failure.exit_code(), Exit::Usage);
+        assert_eq!(failure.exit_code(), Exit::Local);
     }
 
     #[test]
-    fn an_oversized_request_rejected_by_the_daemon_is_a_usage_failure() {
+    fn an_oversized_request_rejected_by_the_daemon_is_a_local_failure() {
         let failure = Failure::from(ClientError::RequestRejected {
             code: ErrorCode::RequestTooLarge,
             message: "request exceeds the limit".to_owned(),
         });
 
-        assert_eq!(failure.exit_code(), Exit::Usage);
+        assert_eq!(failure.exit_code(), Exit::Local);
         assert_eq!(failure.to_string(), "obelusd: request exceeds the limit");
     }
 
     #[test]
-    fn content_the_daemon_finds_unusable_is_a_usage_failure() {
+    fn content_the_daemon_finds_unusable_is_a_local_failure() {
         let failure = Failure::from(ClientError::RequestRejected {
             code: ErrorCode::UnusableContent,
             message: "attachment \"a.png\" is not a usable image: unsupported format".to_owned(),
         });
 
-        assert_eq!(failure.exit_code(), Exit::Usage);
+        assert_eq!(failure.exit_code(), Exit::Local);
     }
 
     #[test]

@@ -588,6 +588,7 @@ fn a_description_file_is_filed_with_the_review() {
             .get(summary.metadata.id)
             .unwrap()
             .description
+            .map(String::from)
             .as_deref(),
         Some("# Why\n\nStart with `a.txt`.\n")
     );

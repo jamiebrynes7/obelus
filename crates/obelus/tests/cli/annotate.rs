@@ -269,7 +269,7 @@ fn a_document_over_the_request_limit_exits_1_and_files_nothing() {
 }
 
 #[test]
-fn filing_with_no_obelus_home_to_find_the_daemon_is_a_usage_error() {
+fn filing_with_no_obelus_home_to_find_the_daemon_is_a_local_error() {
     let workdir = workdir_with_doc();
 
     let output = obelus_without_a_home(

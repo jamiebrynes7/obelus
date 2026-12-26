@@ -49,7 +49,7 @@ pub enum LoadFailure {
 impl LoadFailure {
     pub fn of(error: &anyhow::Error) -> Self {
         match error.downcast_ref::<ClientError>() {
-            Some(gone) if gone.means_daemon_gone() => Self::DaemonGone {
+            Some(gone) if gone.is_daemon_gone() => Self::DaemonGone {
                 reason: error.to_string(),
             },
             Some(ClientError::RequestRejected { code, .. }) => Self::Rejected {
@@ -82,7 +82,7 @@ impl SessionContent {
             }
             Subject::Review => Self::Review {
                 patch: session.snapshot.clone(),
-                description: session.description.clone(),
+                description: session.description.clone().map(String::from),
             },
         }
     }
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn a_review_session_keeps_its_description() {
         let session = Session {
-            description: Some("Start with `a.txt`.\n".to_owned()),
+            description: Some("Start with `a.txt`.\n".parse().unwrap()),
             ..filed(review_filing("Change", "/repo"), PATCH_SNAPSHOT)
         };
 
@@ -227,7 +227,7 @@ mod tests {
             SessionContent::of(&session),
             SessionContent::Review {
                 patch: PATCH_SNAPSHOT.to_owned(),
-                description: Some("Start with `a.txt`.\n".to_owned()),
+                description: Some("Start with `a.txt`.\n".parse().unwrap()),
             }
         );
     }

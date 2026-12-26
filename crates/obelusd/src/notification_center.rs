@@ -35,13 +35,12 @@ impl NotificationCenter {
     }
 
     pub fn withdraw_all_delivered(&self) {
-        UNUserNotificationCenter::currentNotificationCenter().removeAllDeliveredNotifications();
+        Center::current().withdraw_all_delivered();
     }
 
     pub fn route_clicks_to(&self, opener: Arc<dyn SessionOpener>) -> ClickRouting {
         let router = ClickRouter::new(opener);
-        UNUserNotificationCenter::currentNotificationCenter()
-            .setDelegate(Some(ProtocolObject::from_ref(&*router)));
+        Center::current().route_clicks_to(&router);
         ClickRouting {
             _router_the_center_holds_weakly: router,
         }
@@ -91,7 +90,7 @@ fn route_click(action: &NSString, banner_identifier: &NSString, opener: &dyn Ses
         return;
     }
     match SessionId::try_from(banner_identifier.to_string()) {
-        Ok(session) => opener.open(&SessionUrl::of(session)),
+        Ok(session) => opener.open(&SessionUrl::from(session)),
         Err(unroutable) => tracing::warn!(%unroutable, "cannot route a notification click"),
     }
 }
@@ -99,18 +98,18 @@ fn route_click(action: &NSString, banner_identifier: &NSString, opener: &dyn Ses
 impl Notifier for NotificationCenter {
     fn session_created(&self, session: &SessionSummary) {
         let id = &session.metadata.id;
-        let center = UNUserNotificationCenter::currentNotificationCenter();
+        let center = Center::current();
         let banner = Banner::for_session(session, self.user_home.as_deref());
-        let posted = post(&center, &banner);
-        log_post_outcome(id, posted, &describe_authorization(&center));
+        let posted = center.post(&banner);
+        log_post_outcome(id, posted, &center.describe_authorization());
     }
 
     fn session_decided(&self, session: &SessionSummary) {
-        withdraw_delivered(&session.metadata.id);
+        Center::current().withdraw_delivered(&session.metadata.id);
     }
 
     fn session_pruned(&self, id: &SessionId) {
-        withdraw_delivered(id);
+        Center::current().withdraw_delivered(id);
     }
 }
 
@@ -124,12 +123,6 @@ fn log_post_outcome(id: &SessionId, posted: Result<(), PostError>, authorization
             "failed to post a notification"
         ),
     }
-}
-
-fn withdraw_delivered(id: &SessionId) {
-    UNUserNotificationCenter::currentNotificationCenter()
-        .removeDeliveredNotificationsWithIdentifiers(&banner_identifiers_of(id));
-    tracing::debug!(session = %id, "withdrew any delivered notification");
 }
 
 fn banner_identifier_of(id: &SessionId) -> String {
@@ -184,61 +177,82 @@ enum PostError {
     NoAnswer(Duration),
 }
 
-fn post(center: &UNUserNotificationCenter, banner: &Banner) -> Result<(), PostError> {
-    ensure_authorized(center)?;
-    let added = await_answer(CENTER_PATIENCE, |answer| {
-        let block = RcBlock::new(move |error: *mut NSError| {
-            let _receiver_gave_up = answer.try_send(describe_error(error));
-        });
-        center.addNotificationRequest_withCompletionHandler(&banner.request(), Some(&block));
-    })?;
-    match added {
-        None => Ok(()),
-        Some(error) => Err(PostError::Add(error)),
+struct Center(Retained<UNUserNotificationCenter>);
+
+impl Center {
+    fn current() -> Self {
+        Self(UNUserNotificationCenter::currentNotificationCenter())
     }
-}
 
-fn ensure_authorized(center: &UNUserNotificationCenter) -> Result<(), PostError> {
-    match authorization_status(center)? {
-        UNAuthorizationStatus::NotDetermined => request_authorization(center),
-        UNAuthorizationStatus::Denied => Err(PostError::NotAllowed),
-        _ => Ok(()),
+    fn withdraw_all_delivered(&self) {
+        self.0.removeAllDeliveredNotifications();
     }
-}
 
-fn request_authorization(center: &UNUserNotificationCenter) -> Result<(), PostError> {
-    let (granted, error) = await_answer(PROMPT_PATIENCE, |answer| {
-        let block = RcBlock::new(move |granted: Bool, error: *mut NSError| {
-            let _receiver_gave_up = answer.try_send((granted.as_bool(), describe_error(error)));
-        });
-        center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-            &block,
-        );
-    })?;
-    match (granted, error) {
-        (_, Some(error)) => Err(PostError::Authorization(error)),
-        (false, None) => Err(PostError::NotAllowed),
-        (true, None) => Ok(()),
+    fn route_clicks_to(&self, router: &ClickRouter) {
+        self.0.setDelegate(Some(ProtocolObject::from_ref(router)));
     }
-}
 
-fn authorization_status(
-    center: &UNUserNotificationCenter,
-) -> Result<UNAuthorizationStatus, PostError> {
-    await_answer(CENTER_PATIENCE, |answer| {
-        let block = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
-            let status = unsafe { settings.as_ref() }.authorizationStatus();
-            let _receiver_gave_up = answer.try_send(status);
-        });
-        center.getNotificationSettingsWithCompletionHandler(&block);
-    })
-}
+    fn withdraw_delivered(&self, id: &SessionId) {
+        self.0
+            .removeDeliveredNotificationsWithIdentifiers(&banner_identifiers_of(id));
+        tracing::debug!(session = %id, "withdrew any delivered notification");
+    }
 
-fn describe_authorization(center: &UNUserNotificationCenter) -> String {
-    match authorization_status(center) {
-        Ok(status) => AuthorizationStatus(status).to_string(),
-        Err(error) => error.to_string(),
+    fn post(&self, banner: &Banner) -> Result<(), PostError> {
+        self.ensure_authorized()?;
+        let added = await_answer(CENTER_PATIENCE, |answer| {
+            let block = RcBlock::new(move |error: *mut NSError| {
+                let _receiver_gave_up = answer.try_send(describe_error(error));
+            });
+            self.0
+                .addNotificationRequest_withCompletionHandler(&banner.request(), Some(&block));
+        })?;
+        match added {
+            None => Ok(()),
+            Some(error) => Err(PostError::Add(error)),
+        }
+    }
+
+    fn ensure_authorized(&self) -> Result<(), PostError> {
+        match self.authorization_status()? {
+            UNAuthorizationStatus::NotDetermined => self.request_authorization(),
+            UNAuthorizationStatus::Denied => Err(PostError::NotAllowed),
+            _ => Ok(()),
+        }
+    }
+
+    fn request_authorization(&self) -> Result<(), PostError> {
+        let (granted, error) = await_answer(PROMPT_PATIENCE, |answer| {
+            let block = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+                let _receiver_gave_up = answer.try_send((granted.as_bool(), describe_error(error)));
+            });
+            self.0.requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                &block,
+            );
+        })?;
+        match (granted, error) {
+            (_, Some(error)) => Err(PostError::Authorization(error)),
+            (false, None) => Err(PostError::NotAllowed),
+            (true, None) => Ok(()),
+        }
+    }
+
+    fn authorization_status(&self) -> Result<UNAuthorizationStatus, PostError> {
+        await_answer(CENTER_PATIENCE, |answer| {
+            let block = RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+                let status = unsafe { settings.as_ref() }.authorizationStatus();
+                let _receiver_gave_up = answer.try_send(status);
+            });
+            self.0.getNotificationSettingsWithCompletionHandler(&block);
+        })
+    }
+
+    fn describe_authorization(&self) -> String {
+        match self.authorization_status() {
+            Ok(status) => AuthorizationStatus(status).to_string(),
+            Err(error) => error.to_string(),
+        }
     }
 }
 

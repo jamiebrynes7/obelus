@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::attachment::{AttachmentData, AttachmentKind};
@@ -7,6 +9,10 @@ use crate::session::{NewSession, Session, SessionId, SessionSummary};
 pub const PROTOCOL_VERSION: u32 = 6;
 
 pub const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("request exceeds the {MAX_REQUEST_BYTES} byte limit")]
+pub struct RequestTooLarge;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -105,6 +111,15 @@ pub enum Response {
         code: ErrorCode,
         message: String,
     },
+}
+
+impl Response {
+    pub fn malformed(reason: impl fmt::Display) -> Self {
+        Self::Error {
+            code: ErrorCode::MalformedRequest,
+            message: format!("malformed request: {reason}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,7 +358,7 @@ mod tests {
     #[test]
     fn a_review_created_with_a_description_carries_it_beside_the_snapshot() {
         let review = NewSession {
-            description: Some("Start with `a.txt`.\n".to_owned()),
+            description: Some("Start with `a.txt`.\n".parse().unwrap()),
             ..review_session("Diff", "/repo")
         };
 
@@ -494,7 +509,7 @@ mod tests {
                         review_filing("Diff", "/repo"),
                     ),
                     snapshot: PATCH_SNAPSHOT.to_owned(),
-                    description: Some("Start with `a.txt`.\n".to_owned()),
+                    description: Some("Start with `a.txt`.\n".parse().unwrap()),
                     attachments: Vec::new(),
                 }),
             },

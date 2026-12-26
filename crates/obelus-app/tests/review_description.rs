@@ -16,7 +16,7 @@ fn client(daemon: &TestDaemon) -> Client {
 fn file(daemon: &TestDaemon, title: &str, description: Option<&str>) -> SessionId {
     client(daemon)
         .create(NewSession {
-            description: description.map(str::to_owned),
+            description: description.map(|description| description.parse().unwrap()),
             ..review_session(title, "/repos/alpha")
         })
         .unwrap()

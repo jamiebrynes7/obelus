@@ -7,8 +7,8 @@ use std::thread;
 
 use obelus_protocol::{Home, user_home};
 use obelusd::{
-    ClickRouting, Config, Daemon, NotificationCenter, Notifier, SilentNotifier, StartError,
-    SystemClock, WorkspaceSessionOpener,
+    Config, Daemon, NotificationCenter, Notifier, SilentNotifier, StartError, SystemClock,
+    WorkspaceSessionOpener,
 };
 use tokio::runtime::Runtime;
 
@@ -35,13 +35,18 @@ fn main() -> ExitCode {
         }
     };
     let notification_center = NotificationCenter::for_main_bundle(user_home()).map(Arc::new);
+    let notifier: Arc<dyn Notifier> = match &notification_center {
+        Some(center) => Arc::clone(center) as _,
+        None => {
+            tracing::warn!(
+                "not running inside an app bundle, so filed sessions post no notifications"
+            );
+            Arc::new(SilentNotifier)
+        }
+    };
     let started = {
         let _context = runtime.enter();
-        Daemon::start(
-            &config,
-            Arc::new(SystemClock),
-            notifier(notification_center.as_ref()),
-        )
+        Daemon::start(&config, Arc::new(SystemClock), notifier)
     };
     let daemon = match started {
         Ok(daemon) => daemon,
@@ -54,7 +59,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let click_routing = notification_center.as_deref().map(route_clicks);
+    let click_routing = notification_center.as_deref().map(|center| {
+        center.withdraw_all_delivered();
+        center.route_clicks_to(Arc::new(WorkspaceSessionOpener))
+    });
     if let Err(error) = thread::Builder::new()
         .name("serve".into())
         .spawn(move || serve_or_exit(&runtime, daemon))
@@ -66,23 +74,6 @@ fn main() -> ExitCode {
     mem::forget(click_routing);
     drop((config, notification_center));
     unsafe { dispatch_main() }
-}
-
-fn notifier(notification_center: Option<&Arc<NotificationCenter>>) -> Arc<dyn Notifier> {
-    match notification_center {
-        Some(center) => Arc::clone(center) as _,
-        None => {
-            tracing::warn!(
-                "not running inside an app bundle, so filed sessions post no notifications"
-            );
-            Arc::new(SilentNotifier)
-        }
-    }
-}
-
-fn route_clicks(notification_center: &NotificationCenter) -> ClickRouting {
-    notification_center.withdraw_all_delivered();
-    notification_center.route_clicks_to(Arc::new(WorkspaceSessionOpener))
 }
 
 fn serve_or_exit(runtime: &Runtime, daemon: Daemon) {

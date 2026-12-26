@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use obelus_protocol::AttachmentDetails;
 use serde::{Deserialize, Serialize};
 
+use super::session_dir::{ATTACHMENTS_DIR_NAME, SessionDir};
+use super::versioned_record::VersionedRecord;
+
 const ATTACHMENT_MANIFEST_FORMAT_VERSION: u32 = 1;
-pub const ATTACHMENTS_DIR_NAME: &str = "attachments";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StoredAttachment {
@@ -14,31 +16,11 @@ pub struct StoredAttachment {
     pub file: usize,
 }
 
-impl StoredAttachment {
-    pub fn relative_path(&self) -> PathBuf {
-        attachment_file(self.file)
-    }
-}
-
-pub fn attachment_file(index: usize) -> PathBuf {
-    Path::new(ATTACHMENTS_DIR_NAME).join(index.to_string())
-}
-
 #[derive(Debug, thiserror::Error)]
-pub enum UnreadableAttachmentManifest {
-    #[error("malformed attachment manifest: {0}")]
-    Malformed(#[from] serde_json::Error),
-    #[error("unknown attachment manifest format version {0}")]
-    UnknownFormatVersion(u32),
-    #[error(
-        "attachment {name:?} names {file:?}, which is not a file under {ATTACHMENTS_DIR_NAME}/"
-    )]
-    MisplacedFile { name: String, file: String },
-}
-
-#[derive(Deserialize)]
-struct FormatVersion {
-    format_version: u32,
+#[error("attachment {name:?} names {file:?}, which is not a file under {ATTACHMENTS_DIR_NAME}/")]
+pub struct MisplacedAttachmentFile {
+    name: String,
+    file: String,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -63,19 +45,20 @@ enum AttachmentDetailsRecord {
     },
 }
 
-impl AttachmentManifest {
-    pub fn to_json(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec_pretty(self)
-    }
+impl VersionedRecord for AttachmentManifest {
+    const NAME: &'static str = "attachment manifest";
+    const READABLE_FORMAT_VERSIONS: &'static [u32] = &[ATTACHMENT_MANIFEST_FORMAT_VERSION];
+}
 
+impl AttachmentManifest {
     pub fn into_attachments(
         self,
-    ) -> Result<BTreeMap<String, StoredAttachment>, UnreadableAttachmentManifest> {
+    ) -> Result<BTreeMap<String, StoredAttachment>, MisplacedAttachmentFile> {
         self.attachments
             .into_iter()
             .map(|(name, record)| {
                 let Some(file) = file_index(&record.file) else {
-                    return Err(UnreadableAttachmentManifest::MisplacedFile {
+                    return Err(MisplacedAttachmentFile {
                         name,
                         file: record.file,
                     });
@@ -93,7 +76,7 @@ fn file_index(file: &str) -> Option<usize> {
         .strip_prefix('/')?
         .parse()
         .ok()?;
-    (attachment_file(index) == Path::new(file)).then_some(index)
+    (SessionDir::relative_attachment(index) == Path::new(file)).then_some(index)
 }
 
 impl<'a> FromIterator<(&'a String, &'a StoredAttachment)> for AttachmentManifest {
@@ -105,26 +88,14 @@ impl<'a> FromIterator<(&'a String, &'a StoredAttachment)> for AttachmentManifest
                 .map(|(name, stored)| {
                     let record = AttachmentRecord {
                         details: AttachmentDetailsRecord::from(stored.details),
-                        file: stored.relative_path().to_string_lossy().into_owned(),
+                        file: SessionDir::relative_attachment(stored.file)
+                            .to_string_lossy()
+                            .into_owned(),
                     };
                     (name.clone(), record)
                 })
                 .collect(),
         }
-    }
-}
-
-impl TryFrom<&[u8]> for AttachmentManifest {
-    type Error = UnreadableAttachmentManifest;
-
-    fn try_from(json: &[u8]) -> Result<Self, Self::Error> {
-        let FormatVersion { format_version } = serde_json::from_slice(json)?;
-        if format_version != ATTACHMENT_MANIFEST_FORMAT_VERSION {
-            return Err(UnreadableAttachmentManifest::UnknownFormatVersion(
-                format_version,
-            ));
-        }
-        Ok(serde_json::from_slice(json)?)
     }
 }
 
@@ -150,6 +121,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::store::versioned_record::UnreadableRecord;
 
     fn image(width: u32, height: u32, file: usize) -> StoredAttachment {
         StoredAttachment {
@@ -180,7 +152,7 @@ mod tests {
             })
         );
         assert_eq!(
-            AttachmentManifest::try_from(json.as_slice())
+            AttachmentManifest::from_json(&json)
                 .unwrap()
                 .into_attachments()
                 .unwrap(),
@@ -193,8 +165,8 @@ mod tests {
         let json = br#"{"format_version": 2, "attachments": {}}"#;
 
         assert!(matches!(
-            AttachmentManifest::try_from(&json[..]),
-            Err(UnreadableAttachmentManifest::UnknownFormatVersion(2))
+            AttachmentManifest::from_json(json),
+            Err(UnreadableRecord::UnknownFormatVersion { version: 2, .. })
         ));
     }
 
@@ -203,8 +175,8 @@ mod tests {
         let json = br#"{"format_version": 1, "attachments": {"a.png": {"kind": "image", "file": "attachments/0", "width": 0, "height": 1}}}"#;
 
         assert!(matches!(
-            AttachmentManifest::try_from(&json[..]),
-            Err(UnreadableAttachmentManifest::Malformed(_))
+            AttachmentManifest::from_json(json),
+            Err(UnreadableRecord::Malformed { .. })
         ));
     }
 
@@ -222,12 +194,12 @@ mod tests {
             }))
             .unwrap();
 
-            let manifest = AttachmentManifest::try_from(json.as_slice()).unwrap();
+            let manifest = AttachmentManifest::from_json(&json).unwrap();
 
             assert!(
                 matches!(
                     manifest.into_attachments(),
-                    Err(UnreadableAttachmentManifest::MisplacedFile { .. })
+                    Err(MisplacedAttachmentFile { .. })
                 ),
                 "{file}"
             );

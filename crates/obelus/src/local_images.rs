@@ -10,26 +10,72 @@ use obelus_protocol::{
     Request, SessionId, UnusableAttachment,
 };
 
-const IMAGE: AttachmentKind = AttachmentKind::Image;
-
-pub struct LocalImage {
-    pub name: String,
-    pub data: AttachmentData,
+pub(crate) struct LocalImage {
+    pub(crate) name: String,
+    pub(crate) data: AttachmentData,
 }
 
 impl LocalImage {
-    pub fn declaration(&self) -> AttachmentDeclaration {
+    pub(crate) fn read(doc_dir: &Path, reference: String) -> Result<Self, BadReference> {
+        match Self::read_data(doc_dir, &reference) {
+            Ok(data) => Ok(Self {
+                name: reference,
+                data,
+            }),
+            Err(problem) => Err(BadReference { reference, problem }),
+        }
+    }
+
+    fn read_data(doc_dir: &Path, reference: &str) -> Result<AttachmentData, Problem> {
+        let path = resolve(doc_dir, reference)?;
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(Problem::Missing(path));
+            }
+            Err(error) => return Err(Problem::Unreadable(path, error)),
+        };
+        AttachmentDetails::inspect(AttachmentKind::Image, &bytes).map_err(Problem::Unusable)?;
+        let data = AttachmentData::new(bytes);
+        let request_bytes = attach_request_bytes(reference, &data);
+        if request_bytes > MAX_REQUEST_BYTES {
+            return Err(Problem::TooLarge { request_bytes });
+        }
+        Ok(data)
+    }
+
+    pub(crate) fn declaration(&self) -> AttachmentDeclaration {
         AttachmentDeclaration {
             name: self.name.clone(),
-            kind: IMAGE,
+            kind: AttachmentKind::Image,
         }
     }
 }
 
 #[derive(Debug)]
-pub struct BadReference {
+pub(crate) struct BadReference {
     reference: String,
     problem: Problem,
+}
+
+#[derive(Debug)]
+pub(crate) struct BadReferences(Vec<BadReference>);
+
+impl BadReferences {
+    pub(crate) fn new(bad: Vec<BadReference>) -> Option<Self> {
+        (!bad.is_empty()).then_some(Self(bad))
+    }
+}
+
+impl fmt::Display for BadReferences {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} of its local images cannot be attached:",
+            self.0.len()
+        )?;
+        self.0.iter().try_for_each(|bad| write!(f, "\n  {bad}"))
+    }
 }
 
 #[derive(Debug)]
@@ -57,42 +103,6 @@ impl fmt::Display for BadReference {
             ),
         }
     }
-}
-
-pub fn read_local_images(
-    doc_dir: &Path,
-    references: Vec<String>,
-) -> Result<Vec<LocalImage>, Vec<BadReference>> {
-    let mut images = Vec::new();
-    let mut bad = Vec::new();
-    for reference in references {
-        match read_local_image(doc_dir, &reference) {
-            Ok(data) => images.push(LocalImage {
-                name: reference,
-                data,
-            }),
-            Err(problem) => bad.push(BadReference { reference, problem }),
-        }
-    }
-    if bad.is_empty() { Ok(images) } else { Err(bad) }
-}
-
-fn read_local_image(doc_dir: &Path, reference: &str) -> Result<AttachmentData, Problem> {
-    let path = resolve(doc_dir, reference)?;
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(Problem::Missing(path));
-        }
-        Err(error) => return Err(Problem::Unreadable(path, error)),
-    };
-    AttachmentDetails::inspect(IMAGE, &bytes).map_err(Problem::Unusable)?;
-    let data = AttachmentData::new(bytes);
-    let request_bytes = attach_request_bytes(reference, &data);
-    if request_bytes > MAX_REQUEST_BYTES {
-        return Err(Problem::TooLarge { request_bytes });
-    }
-    Ok(data)
 }
 
 fn resolve(doc_dir: &Path, reference: &str) -> Result<PathBuf, Problem> {

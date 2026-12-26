@@ -515,7 +515,7 @@ fn a_session_url_while_the_window_is_opening_opens_that_session_in_it(cx: &mut T
         .unwrap();
     cx.run_until_parked();
     let filed = file(&daemon, "/repos/alpha", "Filed while closed");
-    let url = SessionUrl::of(filed).to_string();
+    let url = SessionUrl::from(filed).to_string();
 
     let (showing, opening_url) = cx.update(|cx| {
         (

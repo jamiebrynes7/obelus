@@ -1,5 +1,6 @@
 use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,14 @@ impl TryFrom<String> for SessionId {
     }
 }
 
+impl FromStr for SessionId {
+    type Err = InvalidSessionId;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        Self::try_from(id.to_owned())
+    }
+}
+
 impl From<SessionId> for String {
     fn from(id: SessionId) -> Self {
         id.0
@@ -96,9 +105,57 @@ impl TryFrom<String> for Title {
     }
 }
 
+impl FromStr for Title {
+    type Err = InvalidTitle;
+
+    fn from_str(title: &str) -> Result<Self, Self::Err> {
+        Self::try_from(title.to_owned())
+    }
+}
+
 impl From<Title> for String {
     fn from(title: Title) -> Self {
         title.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Description(String);
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a description must not be blank")]
+pub struct InvalidDescription;
+
+impl Description {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for Description {
+    type Error = InvalidDescription;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.trim().is_empty() {
+            Err(InvalidDescription)
+        } else {
+            Ok(Self(value))
+        }
+    }
+}
+
+impl FromStr for Description {
+    type Err = InvalidDescription;
+
+    fn from_str(description: &str) -> Result<Self, Self::Err> {
+        Self::try_from(description.to_owned())
+    }
+}
+
+impl From<Description> for String {
+    fn from(description: Description) -> Self {
+        description.0
     }
 }
 
@@ -123,9 +180,30 @@ pub struct NewSession {
     pub filing: Filing,
     pub snapshot: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+    pub description: Option<Description>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentDeclaration>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum UnfileableSession {
+    #[error("only a review carries a description")]
+    DescriptionOutsideReview,
+    #[error("a review carries no attachments")]
+    AttachmentsOnReview,
+}
+
+impl NewSession {
+    pub fn validate(&self) -> Result<(), UnfileableSession> {
+        let is_review = self.filing.subject == Subject::Review;
+        if self.description.is_some() && !is_review {
+            return Err(UnfileableSession::DescriptionOutsideReview);
+        }
+        if !self.attachments.is_empty() && is_review {
+            return Err(UnfileableSession::AttachmentsOnReview);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,7 +242,7 @@ pub struct Session {
     pub summary: SessionSummary,
     pub snapshot: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+    pub description: Option<Description>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
 }
@@ -173,8 +251,66 @@ pub struct Session {
 mod tests {
     use super::*;
     use crate::test_support::{
-        annotate_decision, annotate_filing, decided, read_at, review_filing, summary,
+        annotate_decision, annotate_filing, annotate_session, decided, read_at, review_filing,
+        review_session, summary,
     };
+    use crate::{AttachmentDeclaration, AttachmentKind};
+
+    fn with_description(new_session: NewSession, description: &str) -> NewSession {
+        NewSession {
+            description: Some(description.parse().unwrap()),
+            ..new_session
+        }
+    }
+
+    fn with_an_image(new_session: NewSession) -> NewSession {
+        NewSession {
+            attachments: vec![AttachmentDeclaration {
+                name: "a.png".to_owned(),
+                kind: AttachmentKind::Image,
+            }],
+            ..new_session
+        }
+    }
+
+    #[test]
+    fn a_plain_review_or_document_is_fileable() {
+        assert_eq!(review_session("Change", "/repo").validate(), Ok(()));
+        assert_eq!(annotate_session("Spec", "/repo").validate(), Ok(()));
+        assert_eq!(
+            with_description(review_session("Change", "/repo"), "why").validate(),
+            Ok(())
+        );
+        assert_eq!(
+            with_an_image(annotate_session("Spec", "/repo")).validate(),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn only_a_review_carries_a_description_and_only_a_document_carries_attachments() {
+        assert_eq!(
+            with_description(annotate_session("Spec", "/repo"), "why").validate(),
+            Err(UnfileableSession::DescriptionOutsideReview)
+        );
+        assert_eq!(
+            with_an_image(review_session("Change", "/repo")).validate(),
+            Err(UnfileableSession::AttachmentsOnReview)
+        );
+    }
+
+    #[test]
+    fn a_description_must_not_be_blank_even_on_the_wire() {
+        assert_eq!(
+            Description::try_from(" \n\t".to_owned()),
+            Err(InvalidDescription)
+        );
+        assert!(serde_json::from_str::<Description>(r#"" \n""#).is_err());
+        assert_eq!(
+            Description::try_from("why".to_owned()).map(String::from),
+            Ok("why".to_owned())
+        );
+    }
 
     #[test]
     fn session_id_accepts_prefix_and_six_lowercase_alphanumerics() {

@@ -12,11 +12,13 @@ pub struct SessionUrl(SessionId);
 #[error("invalid session url {0:?}: expected {SESSION_URL_PREFIX} followed by a session id")]
 pub struct InvalidSessionUrl(String);
 
-impl SessionUrl {
-    pub fn of(id: SessionId) -> Self {
+impl From<SessionId> for SessionUrl {
+    fn from(id: SessionId) -> Self {
         Self(id)
     }
+}
 
+impl SessionUrl {
     pub fn session(&self) -> &SessionId {
         &self.0
     }
@@ -50,14 +52,14 @@ mod tests {
     #[test]
     fn a_session_url_names_its_session_under_the_obelus_scheme() {
         assert_eq!(
-            SessionUrl::of(id("ob-abc123")).to_string(),
+            SessionUrl::from(id("ob-abc123")).to_string(),
             "obelus://session/ob-abc123"
         );
     }
 
     #[test]
     fn a_session_url_reads_back_as_the_session_it_was_written_for() {
-        let url = SessionUrl::of(id("ob-9z8y7x"));
+        let url = SessionUrl::from(id("ob-9z8y7x"));
 
         assert_eq!(url.to_string().parse(), Ok(url));
     }

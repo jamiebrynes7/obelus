@@ -71,7 +71,7 @@ Filing (`review`, `annotate`):
 
 | Exit | Meaning | What to do |
 |---|---|---|
-| `1` | Usage: an empty diff, a missing, unreadable or blank file, a bad local image reference, an empty title, content too large | Fix the call. An empty diff means nothing to review: say so and return. |
+| `1` | Local, the failure is on the caller's side: an empty diff, a missing, unreadable or blank file, a bad local image reference, an empty title, content too large | Fix the call. An empty diff means nothing to review: say so and return. |
 | `2`, "cannot connect to obelusd" with a sandbox hint | A sandbox denied the socket | Re-run the same command with permission to reach the socket. |
 | `2`, anything else ("obelusd is not running", a protocol error) | The daemon is down or mismatched | Stop and tell the user, with obelus's message. |
 

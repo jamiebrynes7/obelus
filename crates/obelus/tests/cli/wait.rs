@@ -171,7 +171,7 @@ fn an_unknown_session_exits_two() {
 }
 
 #[test]
-fn a_malformed_id_is_a_usage_error() {
+fn a_malformed_id_is_a_local_error() {
     let daemon = TestDaemon::start();
 
     let (output, _) = timed_wait(&daemon, &["../etc"]);
@@ -185,7 +185,7 @@ fn a_malformed_id_is_a_usage_error() {
 }
 
 #[test]
-fn waiting_with_no_obelus_home_to_find_the_daemon_is_a_usage_error() {
+fn waiting_with_no_obelus_home_to_find_the_daemon_is_a_local_error() {
     let daemon = TestDaemon::start();
     let id = file(&daemon);
 

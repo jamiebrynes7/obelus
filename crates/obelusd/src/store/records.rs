@@ -6,15 +6,9 @@ use obelus_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
-const SESSION_RECORD_FORMAT_VERSION: u32 = 1;
+use super::versioned_record::VersionedRecord;
 
-#[derive(Debug, thiserror::Error)]
-pub enum UnreadableSessionRecord {
-    #[error("malformed session record: {0}")]
-    Malformed(#[from] serde_json::Error),
-    #[error("unknown session record format version {0}")]
-    UnknownFormatVersion(u32),
-}
+const SESSION_RECORD_FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum InvalidSessionRecord {
@@ -22,11 +16,6 @@ pub enum InvalidSessionRecord {
     InvalidId(#[from] InvalidSessionId),
     #[error("session record has an invalid title: {0}")]
     InvalidTitle(#[from] InvalidTitle),
-}
-
-#[derive(Deserialize)]
-struct FormatVersion {
-    format_version: u32,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -54,24 +43,9 @@ enum SubjectRecord {
     Review,
 }
 
-impl SessionRecord {
-    pub fn to_json(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec_pretty(self)
-    }
-}
-
-impl TryFrom<&[u8]> for SessionRecord {
-    type Error = UnreadableSessionRecord;
-
-    fn try_from(json: &[u8]) -> Result<Self, Self::Error> {
-        let FormatVersion { format_version } = serde_json::from_slice(json)?;
-        if format_version != SESSION_RECORD_FORMAT_VERSION {
-            return Err(UnreadableSessionRecord::UnknownFormatVersion(
-                format_version,
-            ));
-        }
-        Ok(serde_json::from_slice(json)?)
-    }
+impl VersionedRecord for SessionRecord {
+    const NAME: &'static str = "session record";
+    const READABLE_FORMAT_VERSIONS: &'static [u32] = &[SESSION_RECORD_FORMAT_VERSION];
 }
 
 impl From<&RecordedSession> for SessionRecord {
@@ -131,6 +105,7 @@ mod tests {
     use obelus_protocol::test_support;
 
     use super::*;
+    use crate::store::versioned_record::UnreadableRecord;
 
     const GOLDEN_RECORD: &str = r#"{
   "format_version": 1,
@@ -165,8 +140,8 @@ mod tests {
         record.to_string()
     }
 
-    fn decode(json: &str) -> Result<SessionRecord, UnreadableSessionRecord> {
-        SessionRecord::try_from(json.as_bytes())
+    fn decode(json: &str) -> Result<SessionRecord, UnreadableRecord> {
+        SessionRecord::from_json(json.as_bytes())
     }
 
     #[test]
@@ -195,7 +170,10 @@ mod tests {
         let error = decode(&golden_with("format_version", "2")).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableSessionRecord::UnknownFormatVersion(2)),
+            matches!(
+                error,
+                UnreadableRecord::UnknownFormatVersion { version: 2, .. }
+            ),
             "{error:?}"
         );
     }
@@ -205,7 +183,10 @@ mod tests {
         let error = decode(r#"{"format_version": 2, "shape": "entirely different"}"#).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableSessionRecord::UnknownFormatVersion(2)),
+            matches!(
+                error,
+                UnreadableRecord::UnknownFormatVersion { version: 2, .. }
+            ),
             "{error:?}"
         );
     }
@@ -221,7 +202,7 @@ mod tests {
         let error = decode(&unversioned.to_string()).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableSessionRecord::Malformed(_)),
+            matches!(error, UnreadableRecord::Malformed { .. }),
             "{error:?}"
         );
     }
@@ -263,7 +244,7 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
 
         assert_eq!(json["subject"], serde_json::json!({ "kind": "review" }));
-        let decoded = SessionRecord::try_from(encoded.as_slice()).unwrap();
+        let decoded = SessionRecord::from_json(&encoded).unwrap();
         assert_eq!(RecordedSession::try_from(decoded).unwrap().metadata, review);
     }
 
@@ -280,7 +261,7 @@ mod tests {
 
         assert_eq!(json["format_version"], serde_json::json!(1));
         assert_eq!(json["read_at"], serde_json::json!("2026-11-29T11:00:00Z"));
-        let decoded = SessionRecord::try_from(encoded.as_slice()).unwrap();
+        let decoded = SessionRecord::from_json(&encoded).unwrap();
         assert_eq!(
             RecordedSession::try_from(decoded).unwrap(),
             RecordedSession {
@@ -295,7 +276,7 @@ mod tests {
         let error = decode(&golden_with("read_at", r#""yesterday""#)).unwrap_err();
 
         assert!(
-            matches!(error, UnreadableSessionRecord::Malformed(_)),
+            matches!(error, UnreadableRecord::Malformed { .. }),
             "{error:?}"
         );
     }

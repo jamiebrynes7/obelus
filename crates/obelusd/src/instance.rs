@@ -25,11 +25,11 @@ impl Instance {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(&path);
-        let file = match file {
-            Ok(file) => file,
-            Err(source) => return Err(ClaimError::Io { path, source }),
-        };
+            .open(&path)
+            .map_err(|source| ClaimError::Io {
+                path: path.clone(),
+                source,
+            })?;
         match file.try_lock() {
             Ok(()) => Ok(Self {
                 home: home.clone(),

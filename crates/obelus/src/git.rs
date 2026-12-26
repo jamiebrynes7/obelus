@@ -14,7 +14,7 @@ const INHERITED_REPOSITORY_OVERRIDES: [&str; 7] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 ];
 
-pub fn resolve_group(working_dir: &Path) -> PathBuf {
+pub(crate) fn resolve_group(working_dir: &Path) -> PathBuf {
     let Ok(toplevel) = toplevel(working_dir) else {
         return working_dir.to_path_buf();
     };
@@ -41,13 +41,13 @@ fn toplevel(dir: &Path) -> Result<PathBuf, GitError> {
         .map(PathBuf::from)
 }
 
-pub enum DiffBase {
+pub(crate) enum DiffBase {
     Head,
     MergeBaseWith(String),
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum GitError {
+pub(crate) enum GitError {
     #[error("{0}: no such directory")]
     NoSuchDirectory(PathBuf),
     #[error("failed to run `git {command}`: {source}")]
@@ -66,7 +66,7 @@ pub enum GitError {
     ScratchIndex(io::Error),
 }
 
-pub fn working_tree_patch(dir: &Path, base: &DiffBase) -> Result<String, GitError> {
+pub(crate) fn working_tree_patch(dir: &Path, base: &DiffBase) -> Result<String, GitError> {
     if !dir.is_dir() {
         return Err(GitError::NoSuchDirectory(dir.to_path_buf()));
     }
