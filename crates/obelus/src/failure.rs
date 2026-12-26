@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use obelus_client::ClientError;
 use obelus_protocol::{ErrorCode, HomeError, InvalidDescription, RequestTooLarge};
 
-use crate::exit::Exit;
-use crate::git::GitError;
-use crate::local_images::BadReferences;
+use crate::filing::git::GitError;
+use crate::filing::local_images::BadReferences;
+use crate::output::Exit;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Failure {

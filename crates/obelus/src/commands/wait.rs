@@ -27,7 +27,7 @@ impl From<Waited> for Output {
     }
 }
 
-pub(crate) fn wait(id: SessionId, timeout: Option<Duration>) -> Result<Waited, Failure> {
+pub(crate) fn run(id: SessionId, timeout: Option<Duration>) -> Result<Waited, Failure> {
     let deadline = Deadline::after(timeout, Instant::now());
     let mut restart_grace = RestartGrace::default();
     loop {
