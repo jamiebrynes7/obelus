@@ -11,56 +11,70 @@ enum VerdictTone {
     Neutral,
 }
 
-fn verdict_tone(verdict: Verdict) -> VerdictTone {
-    match verdict {
-        Verdict::Approved => VerdictTone::Success,
-        Verdict::ChangesRequested => VerdictTone::Warning,
-        Verdict::Dismissed => VerdictTone::Neutral,
+impl From<Verdict> for VerdictTone {
+    fn from(verdict: Verdict) -> Self {
+        match verdict {
+            Verdict::Approved => Self::Success,
+            Verdict::ChangesRequested => Self::Warning,
+            Verdict::Dismissed => Self::Neutral,
+        }
     }
 }
 
-pub fn verdict_action(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Approved => "Approve",
-        Verdict::ChangesRequested => "Request changes",
-        Verdict::Dismissed => "Dismiss",
-    }
+pub trait VerdictPresentation {
+    fn action(self) -> &'static str;
+    fn label(self) -> &'static str;
+    fn color(self, cx: &App) -> Hsla;
+    fn button_variant(self) -> ButtonVariant;
+    fn has_status_button(self) -> bool;
+    fn solid_button_divider(self, cx: &App) -> Option<Hsla>;
 }
 
-pub fn verdict_label(verdict: Verdict) -> &'static str {
-    match verdict {
-        Verdict::Approved => "Approved",
-        Verdict::ChangesRequested => "Changes requested",
-        Verdict::Dismissed => "Dismissed",
+impl VerdictPresentation for Verdict {
+    fn action(self) -> &'static str {
+        match self {
+            Self::Approved => "Approve",
+            Self::ChangesRequested => "Request changes",
+            Self::Dismissed => "Dismiss",
+        }
     }
-}
 
-pub fn verdict_color(verdict: Verdict, cx: &App) -> Hsla {
-    let theme = cx.theme();
-    match verdict_tone(verdict) {
-        VerdictTone::Success => theme.success,
-        VerdictTone::Warning => theme.warning,
-        VerdictTone::Neutral => theme.muted_foreground,
+    fn label(self) -> &'static str {
+        match self {
+            Self::Approved => "Approved",
+            Self::ChangesRequested => "Changes requested",
+            Self::Dismissed => "Dismissed",
+        }
     }
-}
 
-pub fn verdict_button_variant(verdict: Verdict) -> ButtonVariant {
-    match verdict_tone(verdict) {
-        VerdictTone::Success => ButtonVariant::Success,
-        VerdictTone::Warning => ButtonVariant::Warning,
-        VerdictTone::Neutral => ButtonVariant::Default,
+    fn color(self, cx: &App) -> Hsla {
+        let theme = cx.theme();
+        match VerdictTone::from(self) {
+            VerdictTone::Success => theme.success,
+            VerdictTone::Warning => theme.warning,
+            VerdictTone::Neutral => theme.muted_foreground,
+        }
     }
-}
 
-pub fn verdict_button_has_status_variant(verdict: Verdict) -> bool {
-    !matches!(verdict_tone(verdict), VerdictTone::Neutral)
-}
-
-pub fn solid_verdict_button_divider(verdict: Verdict, cx: &App) -> Option<Hsla> {
-    if roles(cx).status_buttons != StatusButtons::Solid {
-        return None;
+    fn button_variant(self) -> ButtonVariant {
+        match VerdictTone::from(self) {
+            VerdictTone::Success => ButtonVariant::Success,
+            VerdictTone::Warning => ButtonVariant::Warning,
+            VerdictTone::Neutral => ButtonVariant::Default,
+        }
     }
-    verdict_button_has_status_variant(verdict).then(|| verdict_color(verdict, cx).opacity(0.6))
+
+    fn has_status_button(self) -> bool {
+        !matches!(VerdictTone::from(self), VerdictTone::Neutral)
+    }
+
+    fn solid_button_divider(self, cx: &App) -> Option<Hsla> {
+        if roles(cx).status_buttons != StatusButtons::Solid {
+            return None;
+        }
+        self.has_status_button()
+            .then(|| self.color(cx).opacity(0.6))
+    }
 }
 
 #[cfg(test)]
@@ -99,9 +113,9 @@ mod tests {
     #[test]
     fn approve_and_request_changes_are_status_buttons_and_dismiss_is_not() {
         for verdict in STATUS_VERDICTS {
-            assert!(verdict_button_has_status_variant(verdict), "{verdict:?}");
+            assert!(verdict.has_status_button(), "{verdict:?}");
         }
-        assert!(!verdict_button_has_status_variant(Verdict::Dismissed));
+        assert!(!Verdict::Dismissed.has_status_button());
     }
 
     #[gpui_kit::test]
@@ -113,16 +127,12 @@ mod tests {
                 let theme = cx.theme();
                 for verdict in STATUS_VERDICTS {
                     let (background, foreground) =
-                        button_background_and_foreground(verdict_button_variant(verdict), theme);
+                        button_background_and_foreground(verdict.button_variant(), theme);
                     let painted = match roles(cx).status_buttons {
                         StatusButtons::Solid => background,
                         StatusButtons::Tinted => foreground,
                     };
-                    assert_eq!(
-                        painted,
-                        verdict_color(verdict, cx),
-                        "{verdict:?} in {mode:?}"
-                    );
+                    assert_eq!(painted, verdict.color(cx), "{verdict:?} in {mode:?}");
                 }
             });
         }
@@ -136,15 +146,15 @@ mod tests {
             cx.update(|cx| {
                 let solid = roles(cx).status_buttons == StatusButtons::Solid;
                 for verdict in STATUS_VERDICTS {
-                    let expected = solid.then(|| verdict_color(verdict, cx).opacity(0.6));
+                    let expected = solid.then(|| verdict.color(cx).opacity(0.6));
                     assert_eq!(
-                        solid_verdict_button_divider(verdict, cx),
+                        verdict.solid_button_divider(cx),
                         expected,
                         "{verdict:?} in {mode:?}"
                     );
                 }
                 assert_eq!(
-                    solid_verdict_button_divider(Verdict::Dismissed, cx),
+                    Verdict::Dismissed.solid_button_divider(cx),
                     None,
                     "{mode:?}"
                 );
