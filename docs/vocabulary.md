@@ -17,7 +17,7 @@ the code still uses, until the rename lands; epic obelus-04d3 tracks each one.
 | **docket** | Every case the store holds, pending and decided, as the reviewer works through them. The main window shows the docket. | `Queue` (obelusd), `SessionQueue`, `QueueWindow`, "review queue" in copy |
 | **pending** | A case with no ruling yet. | |
 | **decided** | A case with a ruling. The sidebar section is **Decided**. | sidebar header "Done" |
-| **read / unread** | Whether the reviewer has looked at a pending case. A case is marked read after `READ_AFTER` while the window has focus, or by hand. Read state means nothing once the case is decided. It is not "reviewed". | `read_at` |
+| **read / unread** | Whether the reviewer has looked at a pending case. A case is marked read after `READ_AFTER` while the window has focus, or by hand. Read state means nothing once the case is decided, so obelus-app's `ReadState::of` gives none for a decided case. It is not "reviewed". | `read_at` |
 | **group** | The key the docket groups cases by: the filing agent's main checkout. A key, not where the snapshot came from. | |
 
 ## Cases
