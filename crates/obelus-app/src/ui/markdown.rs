@@ -18,7 +18,7 @@ use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::drawn_image::drawn_image_row;
 use crate::ui::excerpt::Excerpt;
-use crate::ui::finished_annotation::{Frame, recorded_annotation};
+use crate::ui::finished_annotation::{Frame, finished_annotation};
 use crate::ui::image_regions::{OutlinedRegions, RecordedRegion};
 use crate::ui::shown_doc::{ContentRef, ShownDoc};
 use crate::ui::table_of_contents::TableOfContents;
@@ -316,7 +316,8 @@ fn recorded_cards(
                 None => (None, None, Excerpt::Text(recorded_location(annotation))),
             };
             let id = AnnotationId::Recorded(index);
-            let element = recorded_annotation(id, location, &annotation.comment, Frame::Card, cx);
+            let element =
+                finished_annotation(id, location, &annotation.comment, None, Frame::Card, cx);
             Some((block, (id, excerpt, element)))
         })
         .collect()

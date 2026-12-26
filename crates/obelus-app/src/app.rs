@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::anyhow;
 use futures::FutureExt;
 use futures::future::Shared;
+use gpui_kit::component::Theme;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Entity, Global, Result, Subscription, Task,
     WindowBounds, WindowId, WindowOptions, px, size,
@@ -109,7 +110,7 @@ fn match_theme_to_appearance(cx: &mut App) {
         .global::<ObelusApp>()
         .system_appearance
         .theme_mode_of(appearance);
-    theme::change_mode(mode, cx);
+    Theme::change(mode, None, cx);
 }
 
 pub fn show_queue_window(cx: &mut App) -> Task<Result<AnyWindowHandle>> {

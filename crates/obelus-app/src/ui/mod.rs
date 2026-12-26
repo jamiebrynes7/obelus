@@ -31,7 +31,6 @@ mod nothing_to_review;
 mod notice;
 mod read_state;
 mod recorded_decision;
-mod redraw;
 mod review_description;
 mod review_panes;
 mod reviewed_files;

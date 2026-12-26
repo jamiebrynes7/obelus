@@ -30,7 +30,7 @@ use crate::ui::file_filter::FileFilterField;
 use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::file_tree_source::{FileTreeSource, root_items};
 use crate::ui::find_query::FindQuery;
-use crate::ui::finished_annotation::{Frame, recorded_annotation};
+use crate::ui::finished_annotation::{Frame, finished_annotation};
 use crate::ui::line_selection_gestures::{LineSelectionGestureFollowers, LineSelectionGestures};
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::review_panes::ReviewPanes;
@@ -340,17 +340,6 @@ fn diff_follows_the_selected_file(
     })
 }
 
-pub fn diff(
-    review: &ReviewDiff,
-    decision: Option<&OpenDecision>,
-    cx: &Context<QueueWindow>,
-) -> AnyElement {
-    div()
-        .size_full()
-        .child(annotated_diff(review, decision, cx))
-        .into_any_element()
-}
-
 pub fn mode_toggle(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoElement + use<> {
     let mode_button = |id: &'static str, label: &'static str, mode: DiffMode| {
         Button::new(id)
@@ -367,16 +356,17 @@ pub fn mode_toggle(shown: DiffMode, cx: &Context<QueueWindow>) -> impl IntoEleme
         .child(mode_button("split-diff", "Split", DiffMode::Split))
 }
 
-fn annotated_diff(
+pub fn diff(
     review: &ReviewDiff,
     decision: Option<&OpenDecision>,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    match decision {
+    let annotated = match decision {
         Some(OpenDecision::Drafting(draft)) => drafted_diff(review, draft, cx),
         Some(OpenDecision::Decided(decision)) => recorded_diff(review, decision, cx),
         None => review.view(None).into_any_element(),
-    }
+    };
+    div().size_full().child(annotated).into_any_element()
 }
 
 fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyElement {
@@ -387,10 +377,11 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         let id = ElementId::from(AnnotationId::Recorded(index));
         match LineAnchor::of_recorded(annotation, state.files(), |line| state.has_line(line)) {
             Some(anchor) => placed.push((id, anchor, annotation.comment.clone())),
-            None => unplaced.push(recorded_annotation(
+            None => unplaced.push(finished_annotation(
                 id,
                 Some(recorded_location(annotation)),
                 &annotation.comment,
+                None,
                 Frame::Card,
                 cx,
             )),
@@ -408,10 +399,11 @@ fn recorded_diff(review: &ReviewDiff, decision: &Decision, cx: &App) -> AnyEleme
         .view(None)
         .annotations(annotations)
         .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-            Some((location, comment)) => recorded_annotation(
+            Some((location, comment)) => finished_annotation(
                 annotation.id().clone(),
                 Some(location.clone()),
                 comment,
+                None,
                 Frame::Card,
                 cx,
             ),
@@ -713,12 +705,11 @@ fn raw_patch(source: &SharedString, cx: &App) -> impl IntoElement + use<> {
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
-    use gpui_kit::component::ThemeMode;
+    use gpui_kit::component::{Theme, ThemeMode};
 
     use gpui_kit::Hsla;
 
     use super::*;
-    use crate::theme;
     use crate::ui::find_query::MatchCase;
 
     const PATCH: &str = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n-old\n+new one\n+new two\n new three\n";
@@ -747,7 +738,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             obelus_diff::init(cx);
-            theme::change_mode(ThemeMode::Light, cx);
+            Theme::change(ThemeMode::Light, None, cx);
         });
     }
 
@@ -784,7 +775,7 @@ mod tests {
             review.step(StepDirection::Next, cx);
             let light = review.match_backgrounds();
 
-            theme::change_mode(ThemeMode::Dark, cx);
+            Theme::change(ThemeMode::Dark, None, cx);
             review.recolor(cx);
 
             let total = review.match_count().expect("matches are found").total;
