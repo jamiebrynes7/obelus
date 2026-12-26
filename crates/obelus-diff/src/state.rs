@@ -17,8 +17,10 @@ use super::{
     DiffAnnotation, DiffFile, DiffFileStatus, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
     assembled_text::ShapedPieces,
     code_layer::CodeGeometry,
-    line_selection::{LineSelectionChange, LineSelectionState, range_between},
+    document::LineId,
+    line_selection::{LineSelectionChange, LineSelectionState},
     presentation::{DiffSyntaxHighlighter, FilePresentation},
+    text_selection::{OwnedEnds, SourceSelection},
 };
 
 pub(crate) const EXPANSION_LINES: usize = 20;
@@ -73,29 +75,11 @@ pub enum DiffEvent {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LayoutKey {
-    rem: Pixels,
-    font_size: Pixels,
-    font_family: SharedString,
-    mode: DiffMode,
-    marker_lane: bool,
-}
-
-impl LayoutKey {
-    pub(crate) fn new(
-        rem: Pixels,
-        font_size: Pixels,
-        font_family: SharedString,
-        mode: DiffMode,
-        marker_lane: bool,
-    ) -> Self {
-        Self {
-            rem,
-            font_size,
-            font_family,
-            mode,
-            marker_lane,
-        }
-    }
+    pub(crate) rem: Pixels,
+    pub(crate) font_size: Pixels,
+    pub(crate) font_family: SharedString,
+    pub(crate) mode: DiffMode,
+    pub(crate) marker_lane: bool,
 }
 
 #[derive(Default)]
@@ -118,27 +102,17 @@ pub(crate) enum ResolvedLineSelection {
 }
 
 impl ResolvedLineSelection {
-    pub(crate) fn contains(
-        &self,
-        files: &[DiffFile],
-        file: usize,
-        side: DiffSide,
-        ix: usize,
-    ) -> bool {
+    pub(crate) fn contains(&self, files: &[DiffFile], line: LineId) -> bool {
+        let document = &files[line.file];
         match self {
-            Self::Side {
-                file: selected,
-                side: selected_side,
-                lines,
-            } => {
-                *selected == file
-                    && *selected_side == side
-                    && lines.contains(&files[file].line_number(side, ix))
+            Self::Side { file, side, lines } => {
+                *file == line.file
+                    && *side == line.side
+                    && lines.contains(&document.line_number(line.side, line.ix))
             }
-            Self::Patch {
-                file: selected,
-                patch,
-            } => *selected == file && patch.contains(&files[file].patch_ix(side, ix)),
+            Self::Patch { file, patch } => {
+                *file == line.file && patch.contains(&document.patch_ix(line.side, line.ix))
+            }
         }
     }
 }
@@ -197,22 +171,12 @@ impl DiffState {
                 let geometry = geometry.clone();
                 move |point, cx| {
                     let state = weak.upgrade()?;
-                    let snapshot = state.read(cx).text_selection.snapshot(cx);
-                    let entity = Some(state.read(cx).text_selection.entity_id());
-                    let snapshot =
-                        snapshot.filter(|snapshot| snapshot.anchor().entity_id() == entity);
-                    let side = snapshot
-                        .and_then(|snapshot| snapshot.anchor().content_key())
-                        .map(|key| decode_key(key.value()).1);
+                    let ends = OwnedEnds::of(&state.read(cx).text_selection, cx);
                     geometry
                         .borrow()
-                        .key_at(point, side)
-                        .map(TextSelectionContentKey::new)
-                        .or_else(|| {
-                            snapshot
-                                .filter(|snapshot| snapshot.cursor().entity_id() == entity)
-                                .and_then(|snapshot| snapshot.cursor().content_key())
-                        })
+                        .key_at(point, ends.anchor().map(|anchor| anchor.side))
+                        .or_else(|| ends.owns_anchor().then(|| ends.cursor()).flatten())
+                        .map(TextSelectionContentKey::from)
                 }
             },
             cx,
@@ -542,14 +506,12 @@ impl DiffState {
                 }
             };
         }
-        let Some((file, side, range)) =
-            super::text_selection::text_selection_source_range(&self.text_selection, cx)
-        else {
+        let Some(selection) = SourceSelection::of(&self.text_selection, cx) else {
             return String::new();
         };
         self.files
-            .get(file)
-            .and_then(|file| file.source(side).get(range))
+            .get(selection.file)
+            .and_then(|file| file.source(selection.side).get(selection.range))
             .unwrap_or("")
             .to_owned()
     }
@@ -575,7 +537,7 @@ impl DiffState {
     pub fn top_visible_line(&self, side: DiffSide) -> Option<DiffLinePosition> {
         let top = self.list.logical_scroll_top().item_ix.min(self.rows.len());
         let viewport_bottom = self.list.viewport_bounds().bottom();
-        let carried = |row: &DisplayRow| -> Option<(usize, usize)> {
+        let carried = |row: &DisplayRow| -> Option<LineId> {
             let DisplayRow::Code {
                 file,
                 original,
@@ -585,10 +547,15 @@ impl DiffState {
             else {
                 return None;
             };
-            match side {
-                DiffSide::Original => original.map(|line| (*file, line)),
-                DiffSide::Modified => modified.map(|line| (*file, line)),
-            }
+            let ix = match side {
+                DiffSide::Original => *original,
+                DiffSide::Modified => *modified,
+            }?;
+            Some(LineId {
+                file: *file,
+                side,
+                ix,
+            })
         };
         for (ix, row) in self.rows.iter().enumerate().skip(top) {
             let Some(bounds) = self.list.bounds_for_item(ix) else {
@@ -597,29 +564,15 @@ impl DiffState {
             if bounds.top() >= viewport_bottom {
                 break;
             }
-            if let Some((file, line_ix)) = carried(row) {
-                return self.line_position(file, side, line_ix);
+            if let Some(line) = carried(row) {
+                return Some(line.position(&self.files));
             }
         }
         self.rows[..top]
             .iter()
             .rev()
-            .filter_map(carried)
-            .find_map(|(file, line_ix)| self.line_position(file, side, line_ix))
-    }
-
-    fn line_position(
-        &self,
-        file: usize,
-        side: DiffSide,
-        line_ix: usize,
-    ) -> Option<DiffLinePosition> {
-        let file = self.files.get(file)?;
-        Some(DiffLinePosition::new(
-            file.path().clone(),
-            side,
-            file.line_number(side, line_ix),
-        ))
+            .find_map(carried)
+            .map(|line| line.position(&self.files))
     }
 
     fn clear_pinned_header(&self) {
@@ -716,7 +669,7 @@ impl DiffState {
         TextSelection::clear(window, cx);
         window.focus(&self.focus, cx);
         self.selecting_lines = true;
-        cx.emit(DiffEvent::LineSelectionStarted(range_between(
+        cx.emit(DiffEvent::LineSelectionStarted(DiffLineRange::between(
             &anchor, &position,
         )));
         self.select_user_lines(anchor, position, cx);
@@ -786,7 +739,7 @@ impl DiffState {
             .and_then(|position| self.line_index(position))
             .map(|ix| ix.saturating_add_signed(direction).min(count - 1))
             .unwrap_or(0);
-        let position = self.position(file, side, ix);
+        let position = LineId { file, side, ix }.position(&self.files);
         let anchor = self
             .line_selection_state
             .anchor()
@@ -810,8 +763,13 @@ impl DiffState {
         TextSelection::clear(window, cx);
         window.focus(&self.focus, cx);
         let range = self.select_user_lines(
-            self.position(file, side, 0),
-            self.position(file, side, count - 1),
+            LineId { file, side, ix: 0 }.position(&self.files),
+            LineId {
+                file,
+                side,
+                ix: count - 1,
+            }
+            .position(&self.files),
             cx,
         );
         cx.emit(DiffEvent::LineSelectionEnded(range));
@@ -888,15 +846,6 @@ impl DiffState {
         self.annotations = current;
     }
 
-    pub(crate) fn position(&self, file: usize, side: DiffSide, ix: usize) -> DiffLinePosition {
-        let document = &self.files[file];
-        DiffLinePosition::new(
-            document.path().clone(),
-            side,
-            document.line_number(side, ix),
-        )
-    }
-
     fn file_ix(&self, path: &str) -> Option<usize> {
         self.file_ixs.get(path).copied()
     }
@@ -947,8 +896,8 @@ impl DiffState {
             .and_then(|cursor| Some((self.file_ix(cursor.path())?, Some(cursor.side()))))
             .filter(|_| self.line_selection_state.range().is_some())
             .or_else(|| {
-                super::text_selection::text_selection_source_range(&self.text_selection, cx)
-                    .map(|(file, side, _)| (file, Some(side)))
+                SourceSelection::of(&self.text_selection, cx)
+                    .map(|selection| (selection.file, Some(selection.side)))
             })
             .or_else(|| {
                 let top = self.list.logical_scroll_top().item_ix;
@@ -1023,9 +972,7 @@ impl DiffState {
         let row = self.rows.get(ix)?;
         let file = row.file();
         let pair_position = |original: Option<usize>, modified: Option<usize>| {
-            modified
-                .map(|ix| self.position(file, DiffSide::Modified, ix))
-                .or_else(|| original.map(|ix| self.position(file, DiffSide::Original, ix)))
+            LineId::representing(file, original, modified).map(|line| line.position(&self.files))
         };
         match row {
             DisplayRow::Code {
@@ -1139,7 +1086,7 @@ impl DiffState {
 
     fn apply_row_height_hint(&self) {
         if let Some(height) = self.row_height {
-            let _ = self.list.clone().with_uniform_item_height(height);
+            self.list.clone().with_uniform_item_height(height);
         }
     }
 
@@ -1246,30 +1193,6 @@ fn changed_groups(rows: &[DisplayRow]) -> Vec<usize> {
         .collect()
 }
 
-const SIDE_BIT: u64 = 1 << 40;
-const OFFSET_MASK: u64 = SIDE_BIT - 1;
-
-pub(crate) fn encode_key(file: usize, side: DiffSide, offset: usize) -> u64 {
-    ((file as u64) << 41)
-        | if side == DiffSide::Modified {
-            SIDE_BIT
-        } else {
-            0
-        }
-        | (offset as u64 & OFFSET_MASK)
-}
-pub(crate) fn decode_key(key: u64) -> (usize, DiffSide, usize) {
-    (
-        (key >> 41) as usize,
-        if key & SIDE_BIT == 0 {
-            DiffSide::Original
-        } else {
-            DiffSide::Modified
-        },
-        (key & OFFSET_MASK) as usize,
-    )
-}
-
 fn hunk_ends(document: &DiffFile) -> Vec<usize> {
     let pairs = document.pairs();
     let mut hunk_end = vec![pairs.len(); pairs.len()];
@@ -1279,18 +1202,21 @@ fn hunk_ends(document: &DiffFile) -> Vec<usize> {
     hunk_end
 }
 
+fn run_end(bound: Range<usize>, extends: impl Fn(usize) -> bool) -> usize {
+    let end = bound.end;
+    bound.into_iter().find(|&ix| !extends(ix)).unwrap_or(end)
+}
+
 fn visible_pairs(
     document: &DiffFile,
     context: Option<usize>,
     expanded: &[Range<usize>],
 ) -> Vec<bool> {
     let pairs = document.pairs();
-    let hunks = document.hunks();
-    let mut hunk_end = vec![pairs.len(); pairs.len()];
+    let hunk_end = hunk_ends(document);
     let mut hunk_start = vec![0; pairs.len()];
-    for hunk in hunks {
+    for hunk in document.hunks() {
         hunk_start[hunk.pairs()].fill(hunk.pairs().start);
-        hunk_end[hunk.pairs()].fill(hunk.pairs().end);
     }
     let mut boundaries = vec![0isize; pairs.len() + 1];
     if let Some(context) = context {
@@ -1301,9 +1227,7 @@ fn visible_pairs(
                 continue;
             }
             let start = ix;
-            while ix < pairs.len() && ix < hunk_end[start] && pairs[ix].is_changed() {
-                ix += 1;
-            }
+            ix = run_end(start..hunk_end[start], |ix| pairs[ix].is_changed());
             boundaries[start.saturating_sub(context).max(hunk_start[start])] += 1;
             boundaries[ix.saturating_add(context).min(hunk_end[start])] -= 1;
         }
@@ -1334,9 +1258,7 @@ fn visible_pairs(
             continue;
         }
         let start = ix;
-        while ix < pairs.len() && ix < hunk_end[start] && !visible[ix] {
-            ix += 1;
-        }
+        ix = run_end(start..hunk_end[start], |ix| !visible[ix]);
         if ix - start < SHORTEST_FOLD {
             visible[start..ix].fill(true);
         }
@@ -1371,18 +1293,14 @@ fn project_file(
         }
         if !visible[ix] {
             let start = ix;
-            while ix < pairs.len() && ix < hunk_end[start] && !visible[ix] {
-                ix += 1;
-            }
+            ix = run_end(start..hunk_end[start], |ix| !visible[ix]);
             rows.push(DisplayRow::Fold {
                 file,
                 pairs: start..ix,
             });
         } else if mode == DiffMode::Unified && pairs[ix].is_changed() {
             let start = ix;
-            while ix < pairs.len() && ix < hunk_end[start] && pairs[ix].is_changed() {
-                ix += 1;
-            }
+            ix = run_end(start..hunk_end[start], |ix| pairs[ix].is_changed());
             for pair in &pairs[start..ix] {
                 if let Some(original) = pair.original() {
                     rows.push(DisplayRow::Code {

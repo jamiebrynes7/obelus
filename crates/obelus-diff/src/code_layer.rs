@@ -18,8 +18,8 @@ use gpui_kit::{
 use super::{
     DiffSide, HoverHandler,
     painted_row::{LineHover, PaintedLine},
-    state::{DiffState, encode_key},
-    text_selection::word_range,
+    state::DiffState,
+    text_selection::{ContentKey, word_range},
 };
 
 const LONGEST_MULTI_CLICK_GAP: Duration = Duration::from_secs(1);
@@ -85,7 +85,11 @@ impl CodeGeometry {
         }
     }
 
-    pub(crate) fn key_at(&self, point: Point<Pixels>, side: Option<DiffSide>) -> Option<u64> {
+    pub(crate) fn key_at(
+        &self,
+        point: Point<Pixels>,
+        side: Option<DiffSide>,
+    ) -> Option<ContentKey> {
         if let Some((count, position, cursor)) = self.multi_click.get() {
             let line = self.line_nearest(position, None)?;
             let display = line.source_line().display();
@@ -96,14 +100,11 @@ impl CodeGeometry {
             };
             self.multi_click
                 .set((!cursor).then_some((count, position, true)));
-            return Some(content_key(
-                line,
-                if cursor { range.end } else { range.start },
-            ));
+            return Some(line.content_key(if cursor { range.end } else { range.start }));
         }
         let point = point + self.bounds.origin + self.scroll_offset;
         let line = self.line_nearest(point, side)?;
-        Some(content_key(line, line.nearest_index(point)))
+        Some(line.content_key(line.nearest_index(point)))
     }
 
     fn line_nearest(&self, point: Point<Pixels>, side: Option<DiffSide>) -> Option<&PaintedLine> {
@@ -125,20 +126,18 @@ impl CodeGeometry {
             .unwrap_or_default()
     }
 
+    fn press(&self, state: &Entity<DiffState>, cx: &mut App) {
+        self.button_held.set(true);
+        if self.last_press.replace(Some(Instant::now())).is_none() {
+            state.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     fn is_in_marker_lane(&self, at: Point<Pixels>) -> bool {
         self.lines
             .iter()
             .any(|line| line.marker_lane.is_some_and(|lane| lane.contains(&at)))
     }
-}
-
-fn content_key(line: &PaintedLine, display_offset: usize) -> u64 {
-    let source_line = line.source_line();
-    encode_key(
-        line.id.file,
-        line.id.side,
-        source_line.source().start + source_line.source_offset(display_offset),
-    )
 }
 
 pub(super) fn line_distance(point: Point<Pixels>, bounds: Bounds<Pixels>) -> (bool, u32) {
@@ -232,7 +231,7 @@ fn lay_out_chunk(
         element.prepaint_at(bounds.origin, window, cx);
     });
     TextSelectionRun::new(text, layout, bounds.intersect(&line.visible_text))
-        .with_document_order(content_key(line, display_offset))
+        .with_document_order(line.content_key(display_offset).document_order())
 }
 
 #[derive(Clone)]
@@ -369,14 +368,6 @@ impl CodeLayer {
     }
 }
 
-fn press(geometry: &RefCell<CodeGeometry>, state: &Entity<DiffState>, cx: &mut App) {
-    let geometry = geometry.borrow();
-    geometry.button_held.set(true);
-    if geometry.last_press.replace(Some(Instant::now())).is_none() {
-        state.update(cx, |_, cx| cx.notify());
-    }
-}
-
 impl Element for CodeLayer {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;
@@ -461,7 +452,7 @@ impl Element for CodeLayer {
             move |event: &MouseDownEvent, phase, window, cx| {
                 if phase.capture() && event.button == MouseButton::Left {
                     if hitbox.is_hovered(window) {
-                        press(&geometry, &state, cx);
+                        geometry.borrow().press(&state, cx);
                     }
                     geometry
                         .borrow()

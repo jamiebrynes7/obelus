@@ -2,9 +2,7 @@ use std::collections::HashMap;
 
 use gpui_kit::component::ThemeColor;
 use gpui_kit::{Hsla, SharedString};
-use obelus_diff::{DiffFile, DiffFileStatus};
-
-use crate::ui::change_colors;
+use obelus_diff::{DiffFile, DiffFileStatus, DiffSide};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FileChange {
@@ -41,10 +39,10 @@ impl FileChange {
 
     pub fn color(&self, theme: &ThemeColor) -> Hsla {
         match self {
-            Self::Added | Self::Copied { .. } => change_colors::added(theme),
-            Self::Modified => change_colors::modified(theme),
-            Self::Deleted => change_colors::removed(theme),
-            Self::Renamed { .. } => change_colors::renamed(theme),
+            Self::Added | Self::Copied { .. } => DiffSide::Modified.change_color(theme),
+            Self::Modified => theme.warning,
+            Self::Deleted => DiffSide::Original.change_color(theme),
+            Self::Renamed { .. } => theme.magenta,
         }
     }
 

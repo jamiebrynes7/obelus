@@ -35,7 +35,9 @@ the rule landed. It only shrinks:
 - **A free function whose first argument is a type is usually a method on that type.** Examples:
   `verdict_label(verdict)` → `verdict.label()`, and `read_layer(path) -> SettingsLayer` →
   `SettingsLayer::read(path)`. Presentation mappings of a domain type, such as colours and labels,
-  go in an extension trait in the UI crate, not on the domain type.
+  go in an extension trait in the UI crate, not on the domain type. obelus-diff is the exception:
+  it is a gpui component, and its document types (`DiffSide`, `DiffFileStatus`) are the
+  component's own presentation model, so their colours and labels are methods on them.
 - **Use the type that exists.** Pass a `LineId`, not a `(file, side, ix)` triple. Don't pack fields
   into a bare `u64` and unpack them with free functions; give the key a type. Prefer an enum to a
   `bool` parameter or return value whose meaning needs explaining.

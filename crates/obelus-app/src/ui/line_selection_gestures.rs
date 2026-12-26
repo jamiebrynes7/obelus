@@ -104,9 +104,7 @@ impl LineSelectionGestures {
         let from = extending
             .then(|| self.state.read(cx).line_selection())
             .flatten()
-            .map(|selected| {
-                DiffLinePosition::new(selected.path().clone(), selected.side(), selected.start())
-            })
+            .map(|selected| selected.start_position())
             .unwrap_or_else(|| line.clone());
         if self.keyboard_line_selection.take().is_some() {
             cx.notify();
@@ -203,12 +201,7 @@ impl LineSelectionGestures {
 }
 
 fn restarted_at_its_end(lines: &DiffLineRange) -> DiffLineRange {
-    DiffLineRange::new(
-        lines.path().clone(),
-        lines.end_side(),
-        lines.end(),
-        lines.end(),
-    )
+    DiffLineRange::single(lines.end_position())
 }
 
 fn lets_the_keyboard_line_selection_stand(event: &DiffEvent) -> bool {

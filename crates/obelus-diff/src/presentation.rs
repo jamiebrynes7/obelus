@@ -27,6 +27,8 @@ pub(crate) struct FilePresentation {
     inline: [LineSpans<()>; 2],
 }
 
+type SpansPerLine<T> = Vec<Vec<(Range<u32>, T)>>;
+
 struct LineSpans<T> {
     starts: Vec<u32>,
     spans: Vec<(Range<u32>, T)>,
@@ -42,7 +44,7 @@ impl<T> Default for LineSpans<T> {
 }
 
 impl<T> LineSpans<T> {
-    fn from_lines(per_line: Vec<Vec<(Range<u32>, T)>>) -> Self {
+    fn from_lines(per_line: SpansPerLine<T>) -> Self {
         let mut spans = Self::default();
         spans.starts.reserve(per_line.len() + 1);
         spans.starts.push(0);
@@ -66,7 +68,7 @@ impl FilePresentation {
         let mut presentation = Self::default();
         let mut name_ixs = HashMap::<SharedString, u16>::new();
         for side in [DiffSide::Original, DiffSide::Modified] {
-            let per_line = syntax_spans(file, side, &mut |language, text| match custom {
+            let per_line = syntax_spans(file, side, |language, text| match custom {
                 Some(highlight) => highlight(language, text)
                     .into_iter()
                     .filter(|(range, _)| {
@@ -131,24 +133,24 @@ impl FilePresentation {
 fn syntax_spans(
     file: &DiffFile,
     side: DiffSide,
-    highlight: &mut dyn FnMut(&SharedString, &str) -> Vec<(Range<usize>, SyntaxPaint)>,
-) -> Vec<Vec<(Range<u32>, SyntaxPaint)>> {
+    mut highlight: impl FnMut(&SharedString, &str) -> Vec<(Range<usize>, SyntaxPaint)>,
+) -> SpansPerLine<SyntaxPaint> {
     let lines = file.lines(side);
-    let mut per_line: Vec<Vec<(Range<u32>, SyntaxPaint)>> =
-        (0..lines.len()).map(|_| Vec::new()).collect();
+    let mut per_line: SpansPerLine<SyntaxPaint> = (0..lines.len()).map(|_| Vec::new()).collect();
     let Some(language) = file.side_path(side).map(|path| detected_language(path)) else {
         return per_line;
     };
     if language.as_str() == "text" || lines.is_empty() {
         return per_line;
     }
-    let ranges = if file.hunks().is_empty() {
-        vec![0..lines.len()]
-    } else {
-        file.hunks().iter().map(|hunk| hunk.lines(side)).collect()
-    };
+    let whole_file = file.hunks().is_empty().then_some(0..lines.len());
+    let hunks = file.hunks().iter().map(|hunk| hunk.lines(side));
     let source = file.source(side);
-    for range in ranges.into_iter().filter(|range| !range.is_empty()) {
+    for range in whole_file
+        .into_iter()
+        .chain(hunks)
+        .filter(|range| !range.is_empty())
+    {
         let base = lines[range.start].source().start;
         let text = &source[base..lines[range.end - 1].source().end];
         let hunk_lines = &lines[range.clone()];
@@ -178,7 +180,7 @@ fn syntax_spans(
 }
 
 fn inline_changes(file: &DiffFile) -> [LineSpans<()>; 2] {
-    let mut sides: [Vec<Vec<(Range<u32>, ())>>; 2] = [
+    let mut sides: [SpansPerLine<()>; 2] = [
         (0..file.lines_count(DiffSide::Original))
             .map(|_| Vec::new())
             .collect(),
@@ -277,6 +279,10 @@ pub(crate) fn detected_language(path: &str) -> SharedString {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "the expected spans are lists that hold a single range"
+)]
 mod tests {
     use super::*;
 

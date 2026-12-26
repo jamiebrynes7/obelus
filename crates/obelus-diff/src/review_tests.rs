@@ -90,6 +90,10 @@ fn several_files_collapse_and_expand_at_once(cx: &mut TestAppContext) {
     assert!(events.borrow().is_empty());
 }
 
+#[expect(
+    clippy::single_range_in_vec_init,
+    reason = "the expected spans are lists that hold a single range"
+)]
 #[gpui_kit::test]
 fn folds_expand_by_direction_and_short_ranges_stay_visible(cx: &mut TestAppContext) {
     let original = (1..=60)
