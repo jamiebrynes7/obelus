@@ -77,7 +77,7 @@ fn drafted_cards<'a>(
 ) -> impl Iterator<Item = (&'a DocAnchor, &'a AnnotationDraft)> {
     let lightboxed = shown.lightboxed();
     draft.annotations().iter().filter_map(move |annotation| {
-        let anchor = annotation.anchor.on_doc()?;
+        let anchor = annotation.anchor().on_doc()?;
         let shown_in_lightbox =
             lightboxed.is_some_and(|lightbox| lightbox.region_of(anchor).is_some());
         (!shown_in_lightbox).then_some((anchor, annotation))
@@ -92,7 +92,7 @@ fn excerpt_of(anchor: &DocAnchor, shown: &ShownDoc, cx: &App) -> Excerpt {
 
 fn outlined_in(draft: &DecisionDraft) -> OutlinedRegions {
     OutlinedRegions::of(draft.annotations().iter().filter_map(|annotation| {
-        let anchor = annotation.anchor.on_doc()?;
+        let anchor = annotation.anchor().on_doc()?;
         Some((anchor.block(), anchor.image_region()?))
     }))
 }
@@ -260,7 +260,7 @@ fn refs_with_unsaved_comments(draft: &DecisionDraft) -> Vec<DocRef> {
         .annotations()
         .iter()
         .filter(|annotation| !annotation.is_saved())
-        .filter_map(|annotation| Some(annotation.anchor.on_doc()?.doc_ref()))
+        .filter_map(|annotation| Some(annotation.anchor().on_doc()?.doc_ref()))
         .collect()
 }
 

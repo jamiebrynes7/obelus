@@ -34,8 +34,26 @@ impl Default for NavigatorWidth {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct NavigatorColumn {
-    pub hidden: bool,
-    pub width: NavigatorWidth,
+    hidden: bool,
+    width: NavigatorWidth,
+}
+
+impl NavigatorColumn {
+    pub fn is_hidden(self) -> bool {
+        self.hidden
+    }
+
+    pub fn width(self) -> NavigatorWidth {
+        self.width
+    }
+
+    pub fn toggle(&mut self) {
+        self.hidden = !self.hidden;
+    }
+
+    pub fn set_width(&mut self, width: NavigatorWidth) {
+        self.width = width;
+    }
 }
 
 pub struct Navigator {
@@ -68,7 +86,7 @@ impl Navigator {
         body: impl IntoIterator<Item = AnyElement>,
         cx: &Context<QueueWindow>,
     ) -> AnyElement {
-        if column.hidden {
+        if column.is_hidden() {
             return self.hidden(cx);
         }
         let theme = cx.theme();
@@ -76,7 +94,7 @@ impl Navigator {
             .id(self.id)
             .test_support()
             .relative()
-            .w(column.width.pixels())
+            .w(column.width().pixels())
             .min_w(NavigatorWidth::NARROWEST.pixels())
             .h_full()
             .flex_shrink_0()

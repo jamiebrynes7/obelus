@@ -1,9 +1,10 @@
 use gpui_kit::{App, SharedString};
 use obelus_diff::{DiffFile, DiffMode};
 
-use crate::content::{AnnotatedDoc, SessionContent, markdown_as_plain_text};
+use crate::content::{AnnotatedDoc, SessionContent};
 use crate::ui::diff::{ReviewDiff, ShownLines};
 use crate::ui::matches::Findable;
+use crate::ui::review_description::ReviewDescription;
 use crate::ui::reviewed_files::ReviewedFiles;
 use crate::ui::shown_doc::ShownDoc;
 
@@ -22,31 +23,6 @@ pub enum ShownPatch<Diff> {
         source: SharedString,
         error: SharedString,
     },
-}
-
-pub struct ReviewDescription {
-    markdown: SharedString,
-    accessible_name: SharedString,
-    pub collapsed: bool,
-}
-
-impl ReviewDescription {
-    fn expanded(markdown: String) -> Self {
-        let accessible_name = markdown_as_plain_text(&markdown);
-        Self {
-            markdown: markdown.into(),
-            accessible_name: accessible_name.into(),
-            collapsed: false,
-        }
-    }
-
-    pub fn markdown(&self) -> &SharedString {
-        &self.markdown
-    }
-
-    pub fn accessible_name(&self) -> &SharedString {
-        &self.accessible_name
-    }
 }
 
 pub type ParsedContent = ShownContent<Vec<DiffFile>, AnnotatedDoc>;
@@ -219,9 +195,9 @@ mod tests {
         match ParsedContent::parse(review) {
             ShownContent::Review { description, .. } => description.map(|description| {
                 (
-                    description.markdown.to_string(),
-                    description.accessible_name.to_string(),
-                    description.collapsed,
+                    description.markdown().to_string(),
+                    description.accessible_name().to_string(),
+                    description.is_collapsed(),
                 )
             }),
             ShownContent::Annotate(_) => panic!("a review session was shown as a doc"),

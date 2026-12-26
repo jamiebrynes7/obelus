@@ -423,7 +423,7 @@ impl QueueWindow {
             .annotate(DraftAnchor::Doc(anchor), window, cx)
             .is_some()
         {
-            self.comments_column.hidden = false;
+            self.comments_column.show();
         }
     }
 
@@ -448,7 +448,7 @@ impl QueueWindow {
             .rev()
             .find(|annotation| {
                 annotation
-                    .anchor
+                    .anchor()
                     .on_doc()
                     .and_then(|anchor| lightbox.region_of(anchor))
                     .is_some_and(|region| lightbox.fractions_of(region).contains(&at))
@@ -567,7 +567,7 @@ impl QueueWindow {
         if let Some(shown) = self.shown_doc() {
             shown.comments_list().reveal(card);
         }
-        self.comments_column.hidden = false;
+        self.comments_column.show();
     }
 
     pub fn point_out_block(&mut self, block: usize, cx: &mut Context<Self>) {
@@ -601,9 +601,9 @@ impl QueueWindow {
             return;
         };
         let list = shown.comments_list();
-        if self.comments_column.hidden {
+        if self.comments_column.is_hidden() {
             list.locate(block);
-            self.comments_column.hidden = false;
+            self.comments_column.show();
         } else {
             list.toggle_located(block);
         }
@@ -692,7 +692,7 @@ impl QueueWindow {
             ..
         } = &mut self.open_session
         {
-            description.collapsed = !description.collapsed;
+            description.toggle();
             cx.notify();
         }
     }
@@ -760,25 +760,25 @@ impl QueueWindow {
     }
 
     pub fn toggle_navigator(&mut self, cx: &mut Context<Self>) {
-        self.navigator_column.hidden = !self.navigator_column.hidden;
+        self.navigator_column.toggle();
         cx.notify();
     }
 
     pub fn resize_navigator(&mut self, width: NavigatorWidth, cx: &mut Context<Self>) {
-        if self.navigator_column.width != width {
-            self.navigator_column.width = width;
+        if self.navigator_column.width() != width {
+            self.navigator_column.set_width(width);
             cx.notify();
         }
     }
 
     pub fn toggle_comments(&mut self, cx: &mut Context<Self>) {
-        self.comments_column.hidden = !self.comments_column.hidden;
+        self.comments_column.toggle();
         cx.notify();
     }
 
     pub fn resize_comments(&mut self, width: CommentsWidth, cx: &mut Context<Self>) {
-        if self.comments_column.width != width {
-            self.comments_column.width = width;
+        if self.comments_column.width() != width {
+            self.comments_column.set_width(width);
             cx.notify();
         }
     }
@@ -912,7 +912,7 @@ impl QueueWindow {
             return;
         };
         let comment = unsaved.comment.focus_handle(cx);
-        match &unsaved.anchor {
+        match unsaved.anchor() {
             DraftAnchor::Diff(lines) => {
                 let last_line = lines.last_line().clone();
                 if let Some(review) = self.shown_diff() {

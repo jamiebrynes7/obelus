@@ -48,7 +48,7 @@ impl<'a> OpenDecision<'a> {
             Self::Drafting(draft) => draft
                 .annotations()
                 .iter()
-                .any(|annotation| annotation.anchor.on_doc().is_some()),
+                .any(|annotation| annotation.anchor().on_doc().is_some()),
             Self::Decided(decision) => decision
                 .ruling
                 .annotations
@@ -190,7 +190,7 @@ fn shown_patch(
 ) -> AnyElement {
     match patch {
         ShownPatch::Diff(review) => {
-            let tree = match review.panes().filter(|_| !navigator_column.hidden) {
+            let tree = match review.panes().filter(|_| !navigator_column.is_hidden()) {
                 Some(panes) => panes.file_tree(navigator_column),
                 None => file_tree(
                     review,

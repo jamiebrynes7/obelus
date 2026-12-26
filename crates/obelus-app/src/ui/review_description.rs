@@ -3,12 +3,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, Styled,
-    TestSupportExt, div, prelude::*, relative,
+    AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString,
+    Styled, TestSupportExt, div, prelude::*, relative,
 };
 
+use crate::content::markdown_as_plain_text;
 use crate::ui::QueueWindow;
-use crate::ui::shown_content::ReviewDescription;
 
 const SHARE_OF_THE_PANE_AT_MOST: f32 = 0.4;
 
@@ -22,10 +22,41 @@ fn headings_near_body_size() -> TextViewStyle {
     })
 }
 
+pub struct ReviewDescription {
+    markdown: SharedString,
+    accessible_name: SharedString,
+    collapsed: bool,
+}
+
 impl ReviewDescription {
+    pub fn expanded(markdown: String) -> Self {
+        let accessible_name = markdown_as_plain_text(&markdown);
+        Self {
+            markdown: markdown.into(),
+            accessible_name: accessible_name.into(),
+            collapsed: false,
+        }
+    }
+
+    pub fn markdown(&self) -> &SharedString {
+        &self.markdown
+    }
+
+    pub fn accessible_name(&self) -> &SharedString {
+        &self.accessible_name
+    }
+
+    pub fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    pub fn toggle(&mut self) {
+        self.collapsed = !self.collapsed;
+    }
+
     pub fn render(&self, cx: &Context<QueueWindow>) -> AnyElement {
         let theme = cx.theme();
-        let (icon, action) = if self.collapsed {
+        let (icon, action) = if self.is_collapsed() {
             (IconName::ChevronRight, "Show description")
         } else {
             (IconName::ChevronDown, "Hide description")
@@ -83,7 +114,7 @@ impl ReviewDescription {
                                     .text_color(theme.muted_foreground)
                                     .child("Description"),
                             )
-                            .when(!self.collapsed, |column| {
+                            .when(!self.is_collapsed(), |column| {
                                 column.child(
                                     div()
                                         .id("review-description-text")
