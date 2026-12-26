@@ -31,7 +31,9 @@ use crate::ui::file_tree_items::files_in_tree_order;
 use crate::ui::file_tree_source::{FileTreeSource, root_items};
 use crate::ui::find_query::FindQuery;
 use crate::ui::finished_annotation::{Frame, finished_annotation};
-use crate::ui::line_selection_gestures::{LineSelectionGestureFollowers, LineSelectionGestures};
+use crate::ui::line_selection_gestures::{
+    LineSelectionGestureFollowers, LineSelectionGestures, SelectionDrag,
+};
 use crate::ui::matches::{Findable, MatchColors, MatchCount, Matches};
 use crate::ui::review_panes::ReviewPanes;
 use crate::ui::reviewed_files::ReviewedFiles;
@@ -443,6 +445,7 @@ fn drafted_diff(
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
     let editable = draft.is_editable();
+    let access = draft.card_access();
     let diff = review.view(Some(reviewed_checkbox_suffix(draft, editable, cx)));
     let cards: Rc<HashMap<ElementId, AnnotationCard>> = Rc::new(
         draft
@@ -463,7 +466,7 @@ fn drafted_diff(
         ))
     }))
     .render_annotation(move |annotation, _, cx| match cards.get(annotation.id()) {
-        Some(card) => card.render(editable, Frame::Card, cx),
+        Some(card) => card.render(access, Frame::Card, cx),
         None => div().into_any_element(),
     })
     .gutter_markers(review.gutter_markers(cx))
@@ -589,9 +592,13 @@ fn start_comment_button(
         .test_support()
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             cx.stop_propagation();
-            let extending = event.modifiers.shift;
+            let drag = if event.modifiers.shift {
+                SelectionDrag::Extending
+            } else {
+                SelectionDrag::Fresh
+            };
             line_selection_gestures.update(cx, |line_selection_gestures, cx| {
-                line_selection_gestures.drag_from_start_comment(&line, extending, cx)
+                line_selection_gestures.drag_from_start_comment(&line, drag, cx)
             });
         })
 }

@@ -4,6 +4,7 @@ use obelus_protocol::{Ruling, Verdict};
 
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DraftAnchor};
+use crate::ui::annotation_card::CardAccess;
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::reviewed_files::ReviewedFiles;
 
@@ -60,6 +61,14 @@ impl DecisionDraft {
 
     pub fn is_editable(&self) -> bool {
         self.submission.can_send()
+    }
+
+    pub fn card_access(&self) -> CardAccess {
+        if self.is_editable() {
+            CardAccess::Editable
+        } else {
+            CardAccess::ReadOnly
+        }
     }
 
     pub fn submission(&self) -> &Submission {

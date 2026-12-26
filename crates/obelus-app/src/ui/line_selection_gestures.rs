@@ -5,6 +5,12 @@ use crate::ui::annotation::LineAnchor;
 use crate::ui::line_number_press::{LineNumberPress, LineSelectionEnding};
 use crate::ui::start_comment_drag::StartCommentDrag;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionDrag {
+    Fresh,
+    Extending,
+}
+
 pub struct LineSelectionGestures {
     state: Entity<DiffState>,
     hovered_line: Option<DiffLinePosition>,
@@ -98,14 +104,18 @@ impl LineSelectionGestures {
     pub fn drag_from_start_comment(
         &mut self,
         line: &DiffLinePosition,
-        extending: bool,
+        drag: SelectionDrag,
         cx: &mut Context<Self>,
     ) {
-        let from = extending
-            .then(|| self.state.read(cx).line_selection())
-            .flatten()
-            .map(|selected| selected.start_position())
-            .unwrap_or_else(|| line.clone());
+        let selection_start = match drag {
+            SelectionDrag::Extending => self
+                .state
+                .read(cx)
+                .line_selection()
+                .map(|selected| selected.start_position()),
+            SelectionDrag::Fresh => None,
+        };
+        let from = selection_start.unwrap_or_else(|| line.clone());
         if self.keyboard_line_selection.take().is_some() {
             cx.notify();
         }
@@ -314,7 +324,11 @@ mod tests {
             selecting_lines
                 .line_selection_gestures
                 .update(cx, |line_selection_gestures, cx| {
-                    line_selection_gestures.drag_from_start_comment(&new_line(4), false, cx);
+                    line_selection_gestures.drag_from_start_comment(
+                        &new_line(4),
+                        SelectionDrag::Fresh,
+                        cx,
+                    );
                     line_selection_gestures.hover_line(&new_line(5), cx);
                 })
         });
@@ -338,7 +352,11 @@ mod tests {
             selecting_lines
                 .line_selection_gestures
                 .update(cx, |line_selection_gestures, cx| {
-                    line_selection_gestures.drag_from_start_comment(&new_line(4), false, cx);
+                    line_selection_gestures.drag_from_start_comment(
+                        &new_line(4),
+                        SelectionDrag::Fresh,
+                        cx,
+                    );
                     line_selection_gestures.abandon_start_comment_drag();
                     line_selection_gestures.finish_start_comment_drag(cx);
                 })
@@ -495,7 +513,7 @@ mod tests {
         select_from_the_keyboard(&selecting_lines, new_lines(4, 6), cx);
 
         update_gestures(&selecting_lines, cx, |gestures, cx| {
-            gestures.drag_from_start_comment(&new_line(9), false, cx)
+            gestures.drag_from_start_comment(&new_line(9), SelectionDrag::Fresh, cx)
         });
 
         assert_eq!(keyboard_line_selection(&selecting_lines, cx), None);

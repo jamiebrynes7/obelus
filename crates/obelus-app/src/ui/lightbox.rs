@@ -8,16 +8,16 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, ThemeStyled};
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, ElementId, FocusHandle, Image,
-    ImageSource, InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Role, SharedString, Styled,
-    TestSupportExt, actions, canvas, div, img, point, prelude::*, px, size,
+    ImageSource, InteractiveElement, IntoElement, KeyBinding, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Role, SharedString,
+    Styled, TestSupportExt, actions, canvas, div, img, point, prelude::*, px, size,
 };
 use obelus_protocol::{AttachmentDetails, PixelRegion};
 
 use crate::content::{AnnotatedDoc, DocImage};
 use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor};
-use crate::ui::annotation_card::AnnotationCard;
+use crate::ui::annotation_card::{AnnotationCard, CardAccess};
 use crate::ui::annotation_id::AnnotationId;
 use crate::ui::content::OpenDecision;
 use crate::ui::finished_annotation::{Frame, finished_annotation};
@@ -57,6 +57,13 @@ pub enum LightboxMode {
 }
 
 impl LightboxMode {
+    fn card_access(self) -> CardAccess {
+        match self {
+            Self::Commenting => CardAccess::Editable,
+            Self::Reading => CardAccess::ReadOnly,
+        }
+    }
+
     pub fn of(decision: Option<&OpenDecision>) -> Self {
         match decision {
             Some(OpenDecision::Drafting(draft)) if draft.is_editable() => Self::Commenting,
@@ -137,7 +144,6 @@ impl Lightbox {
                 RegionComment::Drafted(_) => None,
             }));
         let mode = LightboxMode::of(decision);
-        let editable = mode == LightboxMode::Commenting;
         let outlines = regions
             .iter()
             .enumerate()
@@ -187,7 +193,7 @@ impl Lightbox {
                                 OffStage::KeepOnStage
                             },
                             content: AnnotationCard::of(annotation, None, cx).render(
-                                editable,
+                                mode.card_access(),
                                 Frame::Host,
                                 cx,
                             ),
@@ -253,7 +259,7 @@ impl Lightbox {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|queue_window, event: &MouseDownEvent, window, cx| {
-                    queue_window.press_in_lightbox(event.position, event.modifiers.alt, window, cx)
+                    queue_window.press_in_lightbox(event.position, event.modifiers, window, cx)
                 }),
             )
             .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, cx| {
@@ -401,7 +407,7 @@ impl Lightbox {
     pub fn press(
         &mut self,
         position: Point<Pixels>,
-        zooming_out: bool,
+        modifiers: Modifiers,
         mode: LightboxMode,
     ) -> Press {
         self.pointer = Some(position);
@@ -414,12 +420,8 @@ impl Lightbox {
         let fitted = contained(stage, self.aspect_ratio());
         match self.tool(mode) {
             LightboxTool::Zoom => {
-                let factor = if zooming_out {
-                    ZOOM_STEP.recip()
-                } else {
-                    ZOOM_STEP
-                };
-                self.view.zoom_at(fraction_of(fitted, position), factor);
+                self.view
+                    .zoom_at(fraction_of(fitted, position), zoom_factor(modifiers));
             }
             LightboxTool::Pan => self.panning_from = Some(position),
             LightboxTool::Region => {
@@ -522,6 +524,14 @@ fn contained(within: Bounds<Pixels>, aspect_ratio: f32) -> Bounds<Pixels> {
         ),
         fits,
     )
+}
+
+fn zoom_factor(modifiers: Modifiers) -> f32 {
+    if modifiers.alt {
+        ZOOM_STEP.recip()
+    } else {
+        ZOOM_STEP
+    }
 }
 
 fn fraction_of(within: Bounds<Pixels>, position: Point<Pixels>) -> Point<f32> {
@@ -869,7 +879,11 @@ mod tests {
         );
 
         assert_eq!(lightbox.tool(LightboxMode::Reading), LightboxTool::Pan);
-        lightbox.press(point(px(200.), px(100.)), false, LightboxMode::Reading);
+        lightbox.press(
+            point(px(200.), px(100.)),
+            Modifiers::default(),
+            LightboxMode::Reading,
+        );
         lightbox.drag_to(point(px(300.), px(150.)), LightboxMode::Reading);
         assert_eq!(lightbox.drawing_fractions(LightboxMode::Reading), None);
         assert_eq!(lightbox.release(LightboxMode::Reading), Release::Nothing);
@@ -930,11 +944,19 @@ mod tests {
         let mut lightbox = filling_the_stage();
         let recorded = recorded_on(&lightbox, &[[550, 200, 100, 100], [1000, 400, 150, 150]]);
         lightbox.choose(LightboxTool::Zoom, LightboxMode::Commenting);
-        lightbox.press(point(px(150.), px(60.)), false, LightboxMode::Commenting);
+        lightbox.press(
+            point(px(150.), px(60.)),
+            Modifiers::default(),
+            LightboxMode::Commenting,
+        );
         lightbox.point_at(Some(point(px(450.), px(200.))));
         assert_eq!(shown(&lightbox, &recorded), Some(0));
 
-        lightbox.press(point(px(450.), px(200.)), true, LightboxMode::Commenting);
+        lightbox.press(
+            point(px(450.), px(200.)),
+            Modifiers::alt(),
+            LightboxMode::Commenting,
+        );
 
         assert_eq!(lightbox.view, ZoomedView::default());
         assert_eq!(shown(&lightbox, &recorded), Some(1));
@@ -946,7 +968,11 @@ mod tests {
         let recorded = recorded_on(&lightbox, &[[300, 150, 300, 150]]);
         lightbox.choose(LightboxTool::Pan, LightboxMode::Commenting);
 
-        lightbox.press(point(px(250.), px(125.)), false, LightboxMode::Commenting);
+        lightbox.press(
+            point(px(250.), px(125.)),
+            Modifiers::default(),
+            LightboxMode::Commenting,
+        );
         assert_eq!(shown(&lightbox, &recorded), Some(0));
         lightbox.drag_to(point(px(450.), px(125.)), LightboxMode::Commenting);
 
@@ -959,7 +985,11 @@ mod tests {
         lightbox.choose(LightboxTool::Zoom, LightboxMode::Commenting);
 
         assert_eq!(
-            lightbox.press(point(px(99.), px(100.)), false, LightboxMode::Commenting),
+            lightbox.press(
+                point(px(99.), px(100.)),
+                Modifiers::default(),
+                LightboxMode::Commenting
+            ),
             Press::OutsideImage
         );
         assert_eq!(lightbox.view, ZoomedView::default());
@@ -970,11 +1000,19 @@ mod tests {
         let mut square = shown_in(stage(), 300, 300);
 
         assert_eq!(
-            square.press(point(px(150.), px(150.)), false, LightboxMode::Commenting),
+            square.press(
+                point(px(150.), px(150.)),
+                Modifiers::default(),
+                LightboxMode::Commenting
+            ),
             Press::OutsideImage
         );
         assert_eq!(
-            square.press(point(px(250.), px(150.)), false, LightboxMode::Commenting),
+            square.press(
+                point(px(250.), px(150.)),
+                Modifiers::default(),
+                LightboxMode::Commenting
+            ),
             Press::OnImage
         );
         assert_eq!(
@@ -1000,7 +1038,11 @@ mod tests {
         lightbox.stage.set(None);
 
         assert_eq!(
-            lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting),
+            lightbox.press(
+                point(px(300.), px(150.)),
+                Modifiers::default(),
+                LightboxMode::Commenting
+            ),
             Press::OutsideImage
         );
     }
@@ -1012,14 +1054,14 @@ mod tests {
         let at_quarter = point(px(200.), px(100.));
 
         assert_eq!(
-            lightbox.press(at_quarter, false, LightboxMode::Commenting),
+            lightbox.press(at_quarter, Modifiers::default(), LightboxMode::Commenting),
             Press::OnImage
         );
         let mut expected = ZoomedView::default();
         expected.zoom_at(point(0.25, 0.25), 2.);
         assert_eq!(lightbox.view, expected);
 
-        lightbox.press(at_quarter, true, LightboxMode::Commenting);
+        lightbox.press(at_quarter, Modifiers::alt(), LightboxMode::Commenting);
         assert_eq!(lightbox.view, ZoomedView::default());
     }
 
@@ -1030,7 +1072,11 @@ mod tests {
         let before = lightbox.view.offset();
         lightbox.choose(LightboxTool::Pan, LightboxMode::Commenting);
 
-        lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting);
+        lightbox.press(
+            point(px(300.), px(150.)),
+            Modifiers::default(),
+            LightboxMode::Commenting,
+        );
         assert!(lightbox.drag_to(point(px(400.), px(100.)), LightboxMode::Commenting));
         lightbox.release(LightboxMode::Commenting);
 
@@ -1046,7 +1092,11 @@ mod tests {
         let before = lightbox.view;
 
         assert_eq!(
-            lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting),
+            lightbox.press(
+                point(px(300.), px(150.)),
+                Modifiers::default(),
+                LightboxMode::Commenting
+            ),
             Press::OnImage
         );
         assert!(lightbox.drag_to(point(px(350.), px(150.)), LightboxMode::Commenting));
@@ -1055,7 +1105,11 @@ mod tests {
     }
 
     fn drawing_from_the_middle(lightbox: &mut Lightbox) {
-        lightbox.press(point(px(200.), px(100.)), false, LightboxMode::Commenting);
+        lightbox.press(
+            point(px(200.), px(100.)),
+            Modifiers::default(),
+            LightboxMode::Commenting,
+        );
         lightbox.drag_to(point(px(300.), px(150.)), LightboxMode::Commenting);
     }
 
@@ -1090,7 +1144,11 @@ mod tests {
         let mut lightbox = filling_the_stage();
         lightbox.view.zoom_at(point(0.5, 0.5), 4.);
         let before = lightbox.view;
-        lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Reading);
+        lightbox.press(
+            point(px(300.), px(150.)),
+            Modifiers::default(),
+            LightboxMode::Reading,
+        );
 
         assert!(!lightbox.drag_to(point(px(400.), px(100.)), LightboxMode::Commenting));
         assert_eq!(lightbox.view, before);
@@ -1116,7 +1174,7 @@ mod tests {
     fn drag(lightbox: &mut Lightbox, from: (f32, f32), to: (f32, f32)) -> Release {
         lightbox.press(
             point(px(from.0), px(from.1)),
-            false,
+            Modifiers::default(),
             LightboxMode::Commenting,
         );
         lightbox.drag_to(point(px(to.0), px(to.1)), LightboxMode::Commenting);
@@ -1176,7 +1234,11 @@ mod tests {
     #[test]
     fn a_region_being_drawn_is_shown_as_a_share_of_the_image_and_choosing_a_tool_drops_it() {
         let mut lightbox = filling_the_stage();
-        lightbox.press(point(px(300.), px(150.)), false, LightboxMode::Commenting);
+        lightbox.press(
+            point(px(300.), px(150.)),
+            Modifiers::default(),
+            LightboxMode::Commenting,
+        );
         lightbox.drag_to(point(px(200.), px(100.)), LightboxMode::Commenting);
 
         assert_eq!(

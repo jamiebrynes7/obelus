@@ -118,7 +118,7 @@ pub fn annotate_view(
                     .id(annotation.id)
                     .test_support()
                     .child(AnnotationCard::of(annotation, location, cx).render(
-                        editable,
+                        draft.card_access(),
                         Frame::Card,
                         cx,
                     ))
