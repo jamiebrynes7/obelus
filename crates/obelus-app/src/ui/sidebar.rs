@@ -18,7 +18,7 @@ use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
 use crate::ui::read_state::{MARKER_GAP, MARKER_INDENT, read_marker, row_label, toggle_action};
 use crate::ui::session_labels::{age, kind_and_size};
 use crate::ui::title_bar::{SIDEBAR_TITLE_BAR_ID, TrafficLights, title_bar_row};
-use crate::ui::verdict::{verdict_color, verdict_label};
+use crate::ui::verdict::VerdictPresentation;
 use crate::ui::{QueueWindow, notice, status};
 
 pub(crate) const SIDEBAR_ID: &str = "sidebar";
@@ -372,8 +372,8 @@ fn done_row(
     let verdict = decided.decision.ruling.verdict;
     let detail = div()
         .text_xs()
-        .text_color(verdict_color(verdict, cx))
-        .child(verdict_label(verdict));
+        .text_color(verdict.color(cx))
+        .child(verdict.label());
     session_row(
         decided.session,
         RowParts {

@@ -19,10 +19,7 @@ use crate::ui::diff;
 use crate::ui::recorded_decision::{recorded_comment, recorded_verdict};
 use crate::ui::session_labels::kind_label;
 use crate::ui::title_bar::{CONTENT_TITLE_BAR_ID, TrafficLights, title_bar_row};
-use crate::ui::verdict::{
-    solid_verdict_button_divider, verdict_action, verdict_button_has_status_variant,
-    verdict_button_variant,
-};
+use crate::ui::verdict::VerdictPresentation;
 
 pub(crate) const VERDICTS_ID: &str = "verdicts";
 pub(crate) const DECIDE_ID: &str = "decide";
@@ -178,13 +175,13 @@ fn verdict_menu(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> DropdownBut
         .button(
             Button::new(DECIDE_ID)
                 .px_3()
-                .label(verdict_action(staged))
+                .label(staged.action())
                 .on_click(cx.listener(|this, _, window, cx| this.decide(window, cx))),
         )
-        .with_variant(verdict_button_variant(staged))
+        .with_variant(staged.button_variant())
         .small()
-        .when(verdict_button_has_status_variant(staged), |split| split.gap_px())
-        .when_some(solid_verdict_button_divider(staged, cx), |split, divider| {
+        .when(staged.has_status_button(), |split| split.gap_px())
+        .when_some(staged.solid_button_divider(cx), |split, divider| {
             split.rounded(cx.theme().radius).bg(divider)
         })
         .disabled(!draft.is_editable())
@@ -195,7 +192,7 @@ fn verdict_menu(draft: &DecisionDraft, cx: &Context<QueueWindow>) -> DropdownBut
                 .fold(menu, |menu, verdict| {
                     let queue_window = queue_window.clone();
                     menu.item(
-                        PopupMenuItem::new(verdict_action(verdict))
+                        PopupMenuItem::new(verdict.action())
                             .checked(verdict == staged)
                             .on_click(move |_, _, cx| {
                                 if let Err(error) = queue_window

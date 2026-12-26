@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 use obelus_protocol::Decision;
 
 use crate::ui::session_labels::relative_day;
-use crate::ui::verdict::{verdict_color, verdict_label};
+use crate::ui::verdict::VerdictPresentation;
 
 pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
     let verdict = decision.ruling.verdict;
@@ -17,7 +17,7 @@ pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
         .id("recorded-decision")
         .role(Role::Status)
         .test_support()
-        .aria_label(verdict_label(verdict))
+        .aria_label(verdict.label())
         .flex()
         .flex_col()
         .items_end()
@@ -25,8 +25,8 @@ pub fn recorded_verdict(decision: &Decision, cx: &App) -> AnyElement {
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(verdict_color(verdict, cx))
-                .child(verdict_label(verdict)),
+                .text_color(verdict.color(cx))
+                .child(verdict.label()),
         )
         .child(
             div()

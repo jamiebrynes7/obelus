@@ -3,7 +3,7 @@ use gpui_kit::{App, Window};
 use obelus_protocol::Verdict;
 
 use crate::ui::session_header::{DECIDE_ID, VERDICTS_ID};
-use crate::ui::verdict::verdict_action;
+use crate::ui::verdict::VerdictPresentation;
 
 pub fn choose_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     stage_verdict(window, cx, verdict);
@@ -25,7 +25,7 @@ pub fn open_verdict_menu(window: &mut Window, cx: &mut App) {
 
 pub fn pick_offered_verdict(window: &mut Window, cx: &mut App, verdict: Verdict) {
     let mut menu = window.within("popup-menu");
-    let label = verdict_action(verdict);
+    let label = verdict.action();
     let item = menu
         .find_by_label(label)
         .path()
@@ -38,7 +38,7 @@ pub fn pick_offered_verdict(window: &mut Window, cx: &mut App, verdict: Verdict)
 pub fn is_verdict_staged(window: &Window, verdict: Verdict) -> bool {
     window
         .try_find(DECIDE_ID)
-        .is_some_and(|decide| decide.label() == Some(verdict_action(verdict)))
+        .is_some_and(|decide| decide.label() == Some(verdict.action()))
 }
 
 pub fn is_verdict_menu_open(window: &mut Window) -> bool {
