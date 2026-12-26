@@ -568,7 +568,7 @@ fn shown_regions<'a>(
             .filter_map(|annotation| {
                 Some(ShownRegion {
                     comment: RegionComment::Drafted(annotation),
-                    region: lightbox.region_of(annotation.anchor.on_doc()?)?,
+                    region: lightbox.region_of(annotation.anchor().on_doc()?)?,
                 })
             })
             .collect(),

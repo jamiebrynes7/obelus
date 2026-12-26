@@ -23,7 +23,7 @@ impl ReviewPanes {
 
     pub fn file_tree(&self, column: NavigatorColumn) -> AnyElement {
         let size = StyleRefinement::default()
-            .w(column.width.pixels())
+            .w(column.width().pixels())
             .h_full()
             .flex_shrink_0();
         AnyView::from(self.file_tree.clone())

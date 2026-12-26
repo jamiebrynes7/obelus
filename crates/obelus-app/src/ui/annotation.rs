@@ -452,7 +452,7 @@ pub enum Cancelled {
 
 pub struct AnnotationDraft {
     pub id: AnnotationId,
-    pub anchor: DraftAnchor,
+    anchor: DraftAnchor,
     pub comment: Entity<TextareaState>,
     stage: CommentStage,
 }
@@ -465,6 +465,14 @@ impl AnnotationDraft {
             comment,
             stage: CommentStage::Unsaved { last_saved: None },
         }
+    }
+
+    pub fn anchor(&self) -> &DraftAnchor {
+        &self.anchor
+    }
+
+    pub fn move_to(&mut self, anchor: DraftAnchor) {
+        self.anchor = anchor;
     }
 
     pub fn is_saved(&self) -> bool {

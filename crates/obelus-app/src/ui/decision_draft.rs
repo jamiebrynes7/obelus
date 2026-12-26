@@ -133,7 +133,7 @@ impl DecisionDraft {
             .is_some_and(|draft| draft.is_fresh_and_blank(cx));
         if blank_draft_moves {
             let draft = self.annotations.last_mut()?;
-            draft.anchor = anchor;
+            draft.move_to(anchor);
             return Some(draft);
         }
         let comment = cx.new(|cx| {

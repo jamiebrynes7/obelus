@@ -452,14 +452,14 @@ fn drafted_diff(
             .annotations()
             .iter()
             .filter_map(|annotation| {
-                let location = annotation.anchor.on_diff()?.location();
+                let location = annotation.anchor().on_diff()?.location();
                 let card = AnnotationCard::of(annotation, Some(location), cx);
                 Some((ElementId::from(annotation.id), card))
             })
             .collect(),
     );
     diff.annotations(draft.annotations().iter().filter_map(|annotation| {
-        let lines = annotation.anchor.on_diff()?;
+        let lines = annotation.anchor().on_diff()?;
         Some(DiffAnnotation::line(
             annotation.id,
             lines.last_line().clone(),

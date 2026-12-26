@@ -42,11 +42,31 @@ impl Default for CommentsWidth {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct CommentsColumn {
-    pub hidden: bool,
-    pub width: CommentsWidth,
+    hidden: bool,
+    width: CommentsWidth,
 }
 
 impl CommentsColumn {
+    pub fn is_hidden(self) -> bool {
+        self.hidden
+    }
+
+    pub fn width(self) -> CommentsWidth {
+        self.width
+    }
+
+    pub fn show(&mut self) {
+        self.hidden = false;
+    }
+
+    pub fn toggle(&mut self) {
+        self.hidden = !self.hidden;
+    }
+
+    pub fn set_width(&mut self, width: CommentsWidth) {
+        self.width = width;
+    }
+
     pub fn for_opened_session(self, commented: bool) -> Self {
         Self {
             hidden: !commented,
@@ -88,7 +108,7 @@ impl CommentsList {
     ) -> AnyElement {
         let theme = cx.theme();
         let heading = SharedString::from(comments_heading(listed.len()));
-        if column.hidden {
+        if column.is_hidden() {
             return hidden_column(heading, listed.len(), cx);
         }
         self.scroll_to_revealed(&listed);
@@ -119,7 +139,7 @@ impl CommentsList {
             .test_support()
             .aria_label(heading.clone())
             .relative()
-            .w(column.width.pixels())
+            .w(column.width().pixels())
             .h_full()
             .flex_shrink_0()
             .flex()
