@@ -14,8 +14,9 @@ use jiff::Timestamp;
 use obelus_protocol::{SessionId, SessionSummary, display_path, group_name};
 
 use crate::daemon::Connection;
+use crate::queue::read_state::ReadState;
 use crate::queue::{DecidedSession, SessionGroup, SessionQueue};
-use crate::ui::read_state::{MARKER_GAP, MARKER_INDENT, read_marker, row_label, toggle_action};
+use crate::ui::read_state::{MARKER_GAP, MARKER_INDENT, ReadStatePresentation};
 use crate::ui::session_labels::{age, kind_and_size};
 use crate::ui::title_bar::{SIDEBAR_TITLE_BAR_ID, TrafficLights, title_bar_row};
 use crate::ui::verdict::VerdictPresentation;
@@ -204,7 +205,8 @@ fn session_group(
             group
                 .newest_first
                 .iter()
-                .map(|session| pending_row(session, open_id, now, cx)),
+                .filter_map(|session| Some((*session, ReadState::of(session)?)))
+                .map(|(session, read)| pending_row(session, read, open_id, now, cx)),
         )
 }
 
@@ -321,6 +323,7 @@ fn done_sessions(sessions: SidebarSessions<'_>, cx: &Context<QueueWindow>) -> An
 
 fn pending_row(
     session: &SessionSummary,
+    read: ReadState,
     open_id: Option<&SessionId>,
     now: Timestamp,
     cx: &Context<QueueWindow>,
@@ -336,13 +339,12 @@ fn pending_row(
         .text_xs()
         .text_color(muted)
         .child(age(session.metadata.created_at, now));
-    let read = session.is_read();
     let id = session.metadata.id.clone();
     let queue_window = cx.weak_entity();
     session_row(
         session,
         RowParts {
-            label: row_label(session.metadata.filing.title.as_str(), read),
+            label: read.row_label(session.metadata.filing.title.as_str()),
             read: Some(read),
             beside_title: Some(age.into_any_element()),
             detail: detail.into_any_element(),
@@ -354,9 +356,11 @@ fn pending_row(
         let queue_window = queue_window.clone();
         let id = id.clone();
         menu.item(
-            PopupMenuItem::new(toggle_action(read)).on_click(move |_, _, cx| {
+            PopupMenuItem::new(read.toggle_action()).on_click(move |_, _, cx| {
                 let id = id.clone();
-                if let Err(error) = queue_window.update(cx, |this, cx| this.mark(id, !read, cx)) {
+                if let Err(error) =
+                    queue_window.update(cx, |this, cx| this.mark(id, read.toggled(), cx))
+                {
                     tracing::warn!(%error, "could not mark a session: its window is gone");
                 }
             }),
@@ -389,7 +393,7 @@ fn done_row(
 
 struct RowParts {
     label: SharedString,
-    read: Option<bool>,
+    read: Option<ReadState>,
     beside_title: Option<AnyElement>,
     detail: AnyElement,
 }
@@ -440,7 +444,7 @@ fn session_row(
                         .min_w_0()
                         .items_center()
                         .gap(MARKER_GAP)
-                        .children(read.map(|read| read_marker(read, cx)))
+                        .children(read.map(|read| read.marker(cx)))
                         .child(div().flex_1().min_w_0().truncate().child(title)),
                 )
                 .children(beside_title),

@@ -1,6 +1,7 @@
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{ElementId, Role, Window};
 
+use crate::queue::read_state::ReadState;
 use crate::ui::read_state::{READ_MARKER_ID, UNREAD_LABEL_SUFFIX, UNREAD_MARKER_ID};
 pub use crate::ui::sidebar::session_row_id;
 use crate::ui::sidebar::{GROUP_ID_PREFIX, SIDEBAR_ID};
@@ -8,7 +9,7 @@ use crate::ui::sidebar::{GROUP_ID_PREFIX, SIDEBAR_ID};
 struct ListedRow {
     element: ElementSnapshot,
     title: String,
-    read: Option<bool>,
+    read: Option<ReadState>,
 }
 
 pub fn listed_titles(window: &Window) -> Vec<String> {
@@ -19,11 +20,11 @@ pub fn listed_titles(window: &Window) -> Vec<String> {
 }
 
 pub fn listed_unread_titles(window: &Window) -> Vec<String> {
-    titles_marked(window, false)
+    titles_marked(window, ReadState::Unread)
 }
 
 pub fn listed_read_titles(window: &Window) -> Vec<String> {
-    titles_marked(window, true)
+    titles_marked(window, ReadState::Read)
 }
 
 pub fn sidebar_statuses(window: &Window) -> Vec<String> {
@@ -66,7 +67,7 @@ pub fn listed_row(window: &Window, title: &str) -> ElementId {
         .unwrap_or_else(|| panic!("no sidebar row is titled {title:?}"))
 }
 
-fn titles_marked(window: &Window, read: bool) -> Vec<String> {
+fn titles_marked(window: &Window, read: ReadState) -> Vec<String> {
     listed_rows(window)
         .into_iter()
         .filter(|row| row.read == Some(read))
@@ -86,14 +87,14 @@ fn listed_rows(window: &Window) -> Vec<ListedRow> {
                     .any(|marker| marker.path().starts_with(element.path()))
             };
             let read = if holds(&unread_markers) {
-                Some(false)
+                Some(ReadState::Unread)
             } else if holds(&read_markers) {
-                Some(true)
+                Some(ReadState::Read)
             } else {
                 None
             };
             let label = label(&element);
-            let title = if read == Some(false) {
+            let title = if read == Some(ReadState::Unread) {
                 label
                     .strip_suffix(UNREAD_LABEL_SUFFIX)
                     .unwrap_or_else(|| panic!("the unread row {label:?} is not labelled unread"))

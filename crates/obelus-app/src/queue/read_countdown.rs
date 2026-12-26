@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use obelus_protocol::SessionId;
 
+use crate::queue::read_state::ReadState;
+
 pub const READ_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
@@ -29,14 +31,13 @@ impl<Countdown> ReadCountdown<Countdown> {
         }
     }
 
-    pub fn determined(&mut self, unread: bool) {
+    pub fn determined(&mut self, state: Option<ReadState>) {
         let Self::Undetermined(id) = self else {
             return;
         };
-        *self = if unread {
-            Self::Waiting(id.clone())
-        } else {
-            Self::Stopped
+        *self = match state {
+            Some(ReadState::Unread) => Self::Waiting(id.clone()),
+            Some(ReadState::Read) | None => Self::Stopped,
         };
     }
 
@@ -96,19 +97,15 @@ mod tests {
 
     use super::*;
 
-    fn start_running(countdown: &mut ReadCountdown<()>) {
-        countdown.run(());
-    }
-
     #[test]
     fn an_unread_opening_waits_to_run_until_it_runs() {
         let mut countdown = ReadCountdown::<()>::default();
         let id = session_id("ob-aaaaa1");
 
         countdown.opened(id.clone());
-        countdown.determined(true);
+        countdown.determined(Some(ReadState::Unread));
         let waiting = countdown.waiting_to_run().cloned();
-        start_running(&mut countdown);
+        countdown.run(());
 
         assert_eq!(waiting, Some(id));
         assert_eq!(countdown.waiting_to_run(), None);
@@ -119,8 +116,8 @@ mod tests {
         let mut countdown = ReadCountdown::<()>::default();
         let id = session_id("ob-aaaaa1");
         countdown.opened(id.clone());
-        countdown.determined(true);
-        start_running(&mut countdown);
+        countdown.determined(Some(ReadState::Unread));
+        countdown.run(());
 
         let other = countdown.elapse(&session_id("ob-bbbbb1"));
         let first = countdown.elapse(&id);
@@ -137,8 +134,8 @@ mod tests {
         let mut countdown = ReadCountdown::<()>::default();
         let id = session_id("ob-aaaaa1");
         countdown.opened(id.clone());
-        countdown.determined(true);
-        start_running(&mut countdown);
+        countdown.determined(Some(ReadState::Unread));
+        countdown.run(());
 
         countdown.rewind();
 
@@ -151,7 +148,7 @@ mod tests {
         let mut countdown = ReadCountdown::<()>::default();
         let id = session_id("ob-aaaaa1");
         countdown.opened(id.clone());
-        countdown.determined(true);
+        countdown.determined(Some(ReadState::Unread));
 
         countdown.stop_for(&session_id("ob-bbbbb1"));
         let after_other = countdown.waiting_to_run().cloned();
@@ -165,9 +162,19 @@ mod tests {
     fn a_stopped_countdown_does_not_start_running() {
         let mut countdown = ReadCountdown::<()>::default();
 
-        start_running(&mut countdown);
+        countdown.run(());
 
         assert!(!countdown.elapse(&session_id("ob-aaaaa1")));
+    }
+
+    #[test]
+    fn an_opening_with_no_read_state_never_waits_to_run() {
+        let mut countdown = ReadCountdown::<()>::default();
+
+        countdown.opened(session_id("ob-aaaaa1"));
+        countdown.determined(None);
+
+        assert_eq!(countdown.waiting_to_run(), None);
     }
 
     #[test]
@@ -175,7 +182,7 @@ mod tests {
         let mut countdown = ReadCountdown::<()>::default();
 
         countdown.opened(session_id("ob-aaaaa1"));
-        countdown.determined(false);
+        countdown.determined(Some(ReadState::Read));
 
         assert_eq!(countdown.waiting_to_run(), None);
     }
@@ -187,7 +194,7 @@ mod tests {
 
         countdown.opened(id.clone());
         let before = countdown.waiting_to_run().cloned();
-        countdown.determined(true);
+        countdown.determined(Some(ReadState::Unread));
 
         assert_eq!(before, None);
         assert_eq!(countdown.waiting_to_run(), Some(&id));
@@ -198,9 +205,9 @@ mod tests {
         let mut countdown = ReadCountdown::<()>::default();
         let id = session_id("ob-aaaaa1");
         countdown.opened(id.clone());
-        countdown.determined(true);
+        countdown.determined(Some(ReadState::Unread));
 
-        countdown.determined(false);
+        countdown.determined(Some(ReadState::Read));
 
         assert_eq!(countdown.waiting_to_run(), Some(&id));
     }

@@ -14,6 +14,7 @@ use obelus_protocol::{PixelRegion, SessionId, Verdict};
 
 use crate::content::{DocRef, LoadFailure, OpenSession, Resolved, SessionContent};
 use crate::daemon::{Connection, Link};
+use crate::queue::read_state::ReadState;
 use crate::queue::{DecidedIds, PendingOrder, READ_AFTER, ReadCountdown, SessionQueue};
 use crate::ui::annotation::{AnnotationDraft, Cancelled, DocAnchor, DraftAnchor};
 use crate::ui::annotation_id::AnnotationId;
@@ -535,12 +536,12 @@ impl QueueWindow {
         .detach();
     }
 
-    pub fn mark(&mut self, id: SessionId, read: bool, cx: &mut Context<Self>) {
+    pub fn mark(&mut self, id: SessionId, state: ReadState, cx: &mut Context<Self>) {
         self.read_countdown.stop_for(&id);
-        let marked = self.link.read(cx).mark(id.clone(), read);
+        let marked = self.link.read(cx).mark(id.clone(), state);
         cx.spawn(async move |_, _| {
             if let Err(error) = marked.await {
-                tracing::warn!(%id, read, %error, "failed to mark a session");
+                tracing::warn!(%id, ?state, %error, "failed to mark a session");
             }
         })
         .detach();
@@ -1101,7 +1102,7 @@ impl QueueWindow {
         self.queue
             .read(cx)
             .summary(id)
-            .is_some_and(|session| session.is_pending() && !session.is_read())
+            .is_some_and(|session| ReadState::of(session) == Some(ReadState::Unread))
     }
 
     fn determine_read_countdown(&mut self, cx: &mut Context<Self>) {
@@ -1109,8 +1110,7 @@ impl QueueWindow {
             let Some(summary) = self.queue.read(cx).summary(id) else {
                 return;
             };
-            let unread = summary.is_pending() && !summary.is_read();
-            self.read_countdown.determined(unread);
+            self.read_countdown.determined(ReadState::of(summary));
         }
         self.run_read_countdown(cx);
     }
@@ -1136,7 +1136,7 @@ impl QueueWindow {
         }
         let still_open = self.open_session.open_id() == Some(&id);
         if still_open && self.is_pending_and_unread(&id, cx) {
-            self.mark(id, true, cx);
+            self.mark(id, ReadState::Read, cx);
         }
     }
 

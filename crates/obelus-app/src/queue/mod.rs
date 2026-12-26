@@ -7,6 +7,7 @@ use obelus_protocol::{Decision, Event, SessionId, SessionSummary};
 mod decided_ids;
 mod pending_order;
 mod read_countdown;
+pub mod read_state;
 
 pub use decided_ids::DecidedIds;
 pub use pending_order::PendingOrder;

@@ -14,6 +14,7 @@ use obelus_protocol::{
 };
 
 use crate::queue::SessionQueue;
+use crate::queue::read_state::ReadState;
 
 pub struct Link {
     socket: PathBuf,
@@ -93,8 +94,9 @@ impl Link {
     pub fn mark(
         &self,
         id: SessionId,
-        read: bool,
+        state: ReadState,
     ) -> impl Future<Output = anyhow::Result<()>> + use<> {
+        let read = state == ReadState::Read;
         self.call_off_thread("mark", move |client| client.mark(id, read))
     }
 
@@ -465,7 +467,7 @@ mod tests {
         client.decide(id.clone(), approval()).unwrap();
         let link = link_to(&daemon, cx);
 
-        let marked = link.read_with(cx, |link, _| link.mark(id, true));
+        let marked = link.read_with(cx, |link, _| link.mark(id, ReadState::Read));
 
         let error = futures::executor::block_on(marked).unwrap_err();
         assert!(
