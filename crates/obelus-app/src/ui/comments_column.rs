@@ -79,6 +79,79 @@ pub struct ListedCard {
 }
 
 impl CommentsList {
+    pub fn render(
+        &self,
+        column: CommentsColumn,
+        listed: Vec<ListedCard>,
+        empty_hint: EmptyHint,
+        cx: &Context<QueueWindow>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let heading = SharedString::from(comments_heading(listed.len()));
+        if column.hidden {
+            return hidden_column(heading, listed.len(), cx);
+        }
+        self.scroll_to_revealed(&listed);
+        let body = if listed.is_empty() {
+            no_comments(empty_hint, cx)
+        } else {
+            let located =
+                |card: &ListedCard| card.block.is_some_and(|block| self.is_located(block));
+            div()
+                .id("comments-list")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll())
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_3()
+                .children(listed.into_iter().map(|card| {
+                    let located = located(&card);
+                    listed_card(card, located, cx)
+                }))
+                .into_any_element()
+        };
+        div()
+            .id("comments-column")
+            .test_support()
+            .aria_label(heading.clone())
+            .relative()
+            .w(column.width.pixels())
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(theme.border)
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<CommentsEdgeDrag>, _, cx| {
+                    let width = event.bounds.right() - event.event.position.x;
+                    this.resize_comments(CommentsWidth::clamped(width), cx);
+                }),
+            )
+            .child(column_header(
+                heading,
+                None,
+                comments_toggle(
+                    "hide-comments",
+                    IconName::ChevronsRight,
+                    "Hide comments",
+                    cx,
+                ),
+                cx,
+            ))
+            .child(body)
+            .child(
+                resize_handle("comments-edge", Axis::Horizontal)
+                    .inside(HandleEdge::Leading)
+                    .on_drag(CommentsEdgeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+            )
+            .into_any_element()
+    }
+
     pub fn reveal(&self, card: AnnotationId) {
         self.0.borrow_mut().revealing = Some(Revealing::Card(card));
     }
@@ -155,78 +228,6 @@ impl Render for CommentsEdgeDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
     }
-}
-
-pub fn comments_column(
-    column: CommentsColumn,
-    list: &CommentsList,
-    listed: Vec<ListedCard>,
-    empty_hint: EmptyHint,
-    cx: &Context<QueueWindow>,
-) -> AnyElement {
-    let theme = cx.theme();
-    let heading = SharedString::from(comments_heading(listed.len()));
-    if column.hidden {
-        return hidden_column(heading, listed.len(), cx);
-    }
-    list.scroll_to_revealed(&listed);
-    let body = if listed.is_empty() {
-        no_comments(empty_hint, cx)
-    } else {
-        let located = |card: &ListedCard| card.block.is_some_and(|block| list.is_located(block));
-        div()
-            .id("comments-list")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&list.scroll())
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .children(listed.into_iter().map(|card| {
-                let located = located(&card);
-                listed_card(card, located, cx)
-            }))
-            .into_any_element()
-    };
-    div()
-        .id("comments-column")
-        .test_support()
-        .aria_label(heading.clone())
-        .relative()
-        .w(column.width.pixels())
-        .h_full()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
-        .border_l_1()
-        .border_color(theme.border)
-        .on_drag_move(
-            cx.listener(|this, event: &DragMoveEvent<CommentsEdgeDrag>, _, cx| {
-                let width = event.bounds.right() - event.event.position.x;
-                this.resize_comments(CommentsWidth::clamped(width), cx);
-            }),
-        )
-        .child(column_header(
-            heading,
-            None,
-            comments_toggle(
-                "hide-comments",
-                IconName::ChevronsRight,
-                "Hide comments",
-                cx,
-            ),
-            cx,
-        ))
-        .child(body)
-        .child(
-            resize_handle("comments-edge", Axis::Horizontal)
-                .inside(HandleEdge::Leading)
-                .on_drag(CommentsEdgeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
-        )
-        .into_any_element()
 }
 
 fn hidden_column(heading: SharedString, count: usize, cx: &Context<QueueWindow>) -> AnyElement {

@@ -135,6 +135,181 @@ pub struct Lightbox {
 }
 
 impl Lightbox {
+    pub fn render(
+        &self,
+        decision: Option<&OpenDecision>,
+        annotated: &AnnotatedDoc,
+        cx: &Context<QueueWindow>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let alt = SharedString::from(self.image.alt.clone());
+        let stage_bounds = Rc::clone(&self.stage);
+        let regions = shown_regions(self, decision, annotated);
+        let under_pointer =
+            self.recorded_under_pointer(regions.iter().filter_map(|shown| match &shown.comment {
+                RegionComment::Recorded(recorded) => Some(recorded),
+                RegionComment::Drafted(_) => None,
+            }));
+        let mode = LightboxMode::of(decision);
+        let editable = mode == LightboxMode::Commenting;
+        let outlines = regions
+            .iter()
+            .enumerate()
+            .map(|(position, shown)| {
+                let outline = region_outline(self.fractions_of(shown.region), cx)
+                    .id(("image-region", position))
+                    .test_support();
+                outline.into_any_element()
+            })
+            .chain(self.drawing_fractions(mode).map(|drawing| {
+                region_outline(drawing, cx)
+                    .id("region-being-drawn")
+                    .test_support()
+                    .border_dashed()
+                    .into_any_element()
+            }))
+            .collect::<Vec<_>>();
+        let drawn = self.stage.get().map(|stage| {
+            let image_bounds = self.image_bounds(stage);
+            div()
+                .id("lightbox-zoomed")
+                .test_support()
+                .absolute()
+                .left(image_bounds.origin.x - stage.origin.x)
+                .top(image_bounds.origin.y - stage.origin.y)
+                .w(image_bounds.size.width)
+                .h(image_bounds.size.height)
+                .child(img(ImageSource::Image(Arc::clone(&self.drawn))).size_full())
+                .children(outlines)
+        });
+        let cards = self.stage.get().map(|stage| {
+            let image_bounds = self.image_bounds(stage);
+            let outlined = regions
+                .iter()
+                .map(|shown| within(image_bounds, self.fractions_of(shown.region)))
+                .collect::<Vec<_>>();
+            regions
+                .iter()
+                .zip(&outlined)
+                .filter_map(|(shown, region)| {
+                    let card = match &shown.comment {
+                        RegionComment::Drafted(annotation) => RegionCard {
+                            id: annotation.id.into(),
+                            off_stage: if annotation.is_saved() {
+                                OffStage::Hide
+                            } else {
+                                OffStage::KeepOnStage
+                            },
+                            content: AnnotationCard::of(annotation, None, cx).render(
+                                editable,
+                                Frame::Host,
+                                cx,
+                            ),
+                        },
+                        RegionComment::Recorded(recorded) => {
+                            if under_pointer != Some(recorded.index) {
+                                return None;
+                            }
+                            RegionCard {
+                                id: AnnotationId::Recorded(recorded.index).child("region"),
+                                off_stage: OffStage::Hide,
+                                content: recorded_annotation(
+                                    AnnotationId::Recorded(recorded.index),
+                                    None,
+                                    recorded.comment,
+                                    Frame::Host,
+                                    cx,
+                                ),
+                            }
+                        }
+                    };
+                    let placed = CardPlacement {
+                        region: *region,
+                        stage,
+                        outlined: &outlined,
+                    };
+                    region_card(self, card, placed, cx)
+                })
+                .collect::<Vec<_>>()
+        });
+        let stage = div()
+            .id("lightbox-stage")
+            .role(Role::Image)
+            .test_support()
+            .aria_label(alt.clone())
+            .relative()
+            .size_full()
+            .cursor(cursor_for(self, mode))
+            .children(drawn)
+            .children(cards.into_iter().flatten())
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        if stage_bounds.replace(Some(bounds)) != Some(bounds) {
+                            redraw_after_this_draw(window);
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        let viewport = div()
+            .id("lightbox-viewport")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .p_6()
+            .overflow_hidden()
+            .bg(theme.muted)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|queue_window, event: &MouseDownEvent, window, cx| {
+                    queue_window.press_in_lightbox(event.position, event.modifiers.alt, window, cx)
+                }),
+            )
+            .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    queue_window.drag_in_lightbox(event.position, cx);
+                } else {
+                    queue_window.point_in_lightbox(Some(event.position), cx);
+                }
+            }))
+            .on_hover(cx.listener(|queue_window, hovered: &bool, _, cx| {
+                if !hovered {
+                    queue_window.point_in_lightbox(None, cx);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|queue_window, _: &MouseUpEvent, window, cx| {
+                    queue_window.release_in_lightbox(window, cx)
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|queue_window, _: &MouseUpEvent, window, cx| {
+                    queue_window.release_in_lightbox(window, cx)
+                }),
+            )
+            .child(stage);
+        div()
+            .id("lightbox")
+            .role(Role::Dialog)
+            .test_support()
+            .aria_label(alt.clone())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .child(top_bar(self, mode, alt, cx))
+            .child(viewport)
+            .into_any_element()
+    }
+
     pub fn of(
         block: usize,
         image: DocImage,
@@ -412,181 +587,6 @@ fn shown_regions<'a>(
             .collect(),
         None => Vec::new(),
     }
-}
-
-pub fn lightbox(
-    lightbox: &Lightbox,
-    decision: Option<&OpenDecision>,
-    annotated: &AnnotatedDoc,
-    cx: &Context<QueueWindow>,
-) -> AnyElement {
-    let theme = cx.theme();
-    let alt = SharedString::from(lightbox.image.alt.clone());
-    let stage_bounds = Rc::clone(&lightbox.stage);
-    let regions = shown_regions(lightbox, decision, annotated);
-    let under_pointer =
-        lightbox.recorded_under_pointer(regions.iter().filter_map(|shown| match &shown.comment {
-            RegionComment::Recorded(recorded) => Some(recorded),
-            RegionComment::Drafted(_) => None,
-        }));
-    let mode = LightboxMode::of(decision);
-    let editable = mode == LightboxMode::Commenting;
-    let outlines = regions
-        .iter()
-        .enumerate()
-        .map(|(position, shown)| {
-            let outline = region_outline(lightbox.fractions_of(shown.region), cx)
-                .id(("image-region", position))
-                .test_support();
-            outline.into_any_element()
-        })
-        .chain(lightbox.drawing_fractions(mode).map(|drawing| {
-            region_outline(drawing, cx)
-                .id("region-being-drawn")
-                .test_support()
-                .border_dashed()
-                .into_any_element()
-        }))
-        .collect::<Vec<_>>();
-    let drawn = lightbox.stage.get().map(|stage| {
-        let image_bounds = lightbox.image_bounds(stage);
-        div()
-            .id("lightbox-zoomed")
-            .test_support()
-            .absolute()
-            .left(image_bounds.origin.x - stage.origin.x)
-            .top(image_bounds.origin.y - stage.origin.y)
-            .w(image_bounds.size.width)
-            .h(image_bounds.size.height)
-            .child(img(ImageSource::Image(Arc::clone(&lightbox.drawn))).size_full())
-            .children(outlines)
-    });
-    let cards = lightbox.stage.get().map(|stage| {
-        let image_bounds = lightbox.image_bounds(stage);
-        let outlined = regions
-            .iter()
-            .map(|shown| within(image_bounds, lightbox.fractions_of(shown.region)))
-            .collect::<Vec<_>>();
-        regions
-            .iter()
-            .zip(&outlined)
-            .filter_map(|(shown, region)| {
-                let card = match &shown.comment {
-                    RegionComment::Drafted(annotation) => RegionCard {
-                        id: annotation.id.into(),
-                        off_stage: if annotation.is_saved() {
-                            OffStage::Hide
-                        } else {
-                            OffStage::KeepOnStage
-                        },
-                        content: AnnotationCard::of(annotation, None, cx).render(
-                            editable,
-                            Frame::Host,
-                            cx,
-                        ),
-                    },
-                    RegionComment::Recorded(recorded) => {
-                        if under_pointer != Some(recorded.index) {
-                            return None;
-                        }
-                        RegionCard {
-                            id: AnnotationId::Recorded(recorded.index).child("region"),
-                            off_stage: OffStage::Hide,
-                            content: recorded_annotation(
-                                AnnotationId::Recorded(recorded.index),
-                                None,
-                                recorded.comment,
-                                Frame::Host,
-                                cx,
-                            ),
-                        }
-                    }
-                };
-                let placed = CardPlacement {
-                    region: *region,
-                    stage,
-                    outlined: &outlined,
-                };
-                region_card(lightbox, card, placed, cx)
-            })
-            .collect::<Vec<_>>()
-    });
-    let stage = div()
-        .id("lightbox-stage")
-        .role(Role::Image)
-        .test_support()
-        .aria_label(alt.clone())
-        .relative()
-        .size_full()
-        .cursor(cursor_for(lightbox, mode))
-        .children(drawn)
-        .children(cards.into_iter().flatten())
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    if stage_bounds.replace(Some(bounds)) != Some(bounds) {
-                        redraw_after_this_draw(window);
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
-    let viewport = div()
-        .id("lightbox-viewport")
-        .test_support()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .p_6()
-        .overflow_hidden()
-        .bg(theme.muted)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|queue_window, event: &MouseDownEvent, window, cx| {
-                queue_window.press_in_lightbox(event.position, event.modifiers.alt, window, cx)
-            }),
-        )
-        .on_mouse_move(cx.listener(|queue_window, event: &MouseMoveEvent, _, cx| {
-            if event.pressed_button == Some(MouseButton::Left) {
-                queue_window.drag_in_lightbox(event.position, cx);
-            } else {
-                queue_window.point_in_lightbox(Some(event.position), cx);
-            }
-        }))
-        .on_hover(cx.listener(|queue_window, hovered: &bool, _, cx| {
-            if !hovered {
-                queue_window.point_in_lightbox(None, cx);
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|queue_window, _: &MouseUpEvent, window, cx| {
-                queue_window.release_in_lightbox(window, cx)
-            }),
-        )
-        .on_mouse_up_out(
-            MouseButton::Left,
-            cx.listener(|queue_window, _: &MouseUpEvent, window, cx| {
-                queue_window.release_in_lightbox(window, cx)
-            }),
-        )
-        .child(stage);
-    div()
-        .id("lightbox")
-        .role(Role::Dialog)
-        .test_support()
-        .aria_label(alt.clone())
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .flex_col()
-        .bg(theme.background)
-        .child(top_bar(lightbox, mode, alt, cx))
-        .child(viewport)
-        .into_any_element()
 }
 
 struct RegionCard {

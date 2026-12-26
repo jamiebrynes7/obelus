@@ -34,6 +34,78 @@ pub struct FindBar {
 }
 
 impl FindBar {
+    pub fn render(
+        &self,
+        found: Option<MatchCount>,
+        cx: &Context<QueueWindow>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let count = SharedString::from(MatchCount::label(found));
+        div()
+            .id("find-bar")
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().flex_1())
+            .child(
+                div().w(px(280.)).child(
+                    Input::new(&self.input)
+                        .small()
+                        .prefix(Icon::new(IconName::Search).xsmall())
+                        .suffix(
+                            Button::new("match-case")
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::new(IconName::CaseSensitive))
+                                .tooltip("Match case")
+                                .accessibility_label("Match case")
+                                .selected(self.case == MatchCase::Exact)
+                                .on_click(cx.listener(|queue_window, _: &ClickEvent, _, cx| {
+                                    queue_window.toggle_find_match_case(cx)
+                                })),
+                        )
+                        .aria_label("Find"),
+                ),
+            )
+            .children(self.has_query(cx).then(|| {
+                div()
+                    .id("find-count")
+                    .role(Role::Status)
+                    .test_support()
+                    .aria_label(count.clone())
+                    .px_2()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(count)
+            }))
+            .child(
+                find_bar_button("find-previous", IconName::ChevronUp, "Previous match").on_click(
+                    cx.listener(|queue_window, _: &ClickEvent, _, cx| {
+                        queue_window.step_match(StepDirection::Previous, cx)
+                    }),
+                ),
+            )
+            .child(
+                find_bar_button("find-next", IconName::ChevronDown, "Next match").on_click(
+                    cx.listener(|queue_window, _: &ClickEvent, _, cx| {
+                        queue_window.step_match(StepDirection::Next, cx)
+                    }),
+                ),
+            )
+            .child(
+                find_bar_button("close-find", IconName::Close, "Close find").on_click(cx.listener(
+                    |queue_window, _: &ClickEvent, window, cx| {
+                        queue_window.dismiss_find(window, cx);
+                    },
+                )),
+            )
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<QueueWindow>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find"));
         let follows_its_input = cx.subscribe_in(
@@ -99,78 +171,6 @@ pub fn query_from_selection(selected_text: &str) -> Option<&str> {
     let line = without_final_line_ending(selected_text);
     let is_one_line = !line.contains(['\n', '\r']);
     (is_one_line && !line.trim().is_empty()).then_some(line)
-}
-
-pub fn find_bar(
-    bar: &FindBar,
-    found: Option<MatchCount>,
-    cx: &Context<QueueWindow>,
-) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let count = SharedString::from(MatchCount::label(found));
-    div()
-        .id("find-bar")
-        .test_support()
-        .flex()
-        .items_center()
-        .gap_1()
-        .px_3()
-        .py_1()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().flex_1())
-        .child(
-            div().w(px(280.)).child(
-                Input::new(&bar.input)
-                    .small()
-                    .prefix(Icon::new(IconName::Search).xsmall())
-                    .suffix(
-                        Button::new("match-case")
-                            .xsmall()
-                            .ghost()
-                            .icon(Icon::new(IconName::CaseSensitive))
-                            .tooltip("Match case")
-                            .accessibility_label("Match case")
-                            .selected(bar.case == MatchCase::Exact)
-                            .on_click(cx.listener(|queue_window, _: &ClickEvent, _, cx| {
-                                queue_window.toggle_find_match_case(cx)
-                            })),
-                    )
-                    .aria_label("Find"),
-            ),
-        )
-        .children(bar.has_query(cx).then(|| {
-            div()
-                .id("find-count")
-                .role(Role::Status)
-                .test_support()
-                .aria_label(count.clone())
-                .px_2()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .child(count)
-        }))
-        .child(
-            find_bar_button("find-previous", IconName::ChevronUp, "Previous match").on_click(
-                cx.listener(|queue_window, _: &ClickEvent, _, cx| {
-                    queue_window.step_match(StepDirection::Previous, cx)
-                }),
-            ),
-        )
-        .child(
-            find_bar_button("find-next", IconName::ChevronDown, "Next match").on_click(
-                cx.listener(|queue_window, _: &ClickEvent, _, cx| {
-                    queue_window.step_match(StepDirection::Next, cx)
-                }),
-            ),
-        )
-        .child(
-            find_bar_button("close-find", IconName::Close, "Close find").on_click(cx.listener(
-                |queue_window, _: &ClickEvent, window, cx| {
-                    queue_window.dismiss_find(window, cx);
-                },
-            )),
-        )
 }
 
 fn find_bar_button(id: &'static str, icon: IconName, action: &'static str) -> Button {

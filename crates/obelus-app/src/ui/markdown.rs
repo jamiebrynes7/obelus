@@ -13,7 +13,7 @@ use crate::ui::QueueWindow;
 use crate::ui::annotation::{AnnotationDraft, DocAnchor, recorded_location};
 use crate::ui::annotation_card::AnnotationCard;
 use crate::ui::annotation_id::AnnotationId;
-use crate::ui::comments_column::{EmptyHint, ListedCard, comments_column};
+use crate::ui::comments_column::{EmptyHint, ListedCard};
 use crate::ui::content::{ContentColumns, OpenDecision};
 use crate::ui::decision_draft::DecisionDraft;
 use crate::ui::drawn_image::drawn_image_row;
@@ -21,7 +21,7 @@ use crate::ui::excerpt::Excerpt;
 use crate::ui::finished_annotation::{Frame, recorded_annotation};
 use crate::ui::image_regions::{OutlinedRegions, RecordedRegion};
 use crate::ui::shown_doc::{ContentRef, ShownDoc};
-use crate::ui::table_of_contents::table_of_contents;
+use crate::ui::table_of_contents::TableOfContents;
 
 const READING_WIDTH: Pixels = px(720.);
 const MARK_GUTTER: Pixels = px(40.);
@@ -148,12 +148,8 @@ pub fn annotate_view(
         ),
     };
     let commented = comments.commented_blocks();
-    let contents = table_of_contents(
-        shown,
-        columns.navigator,
-        |block| commented.contains(&block),
-        cx,
-    );
+    let contents = TableOfContents::of(shown, |block| commented.contains(&block))
+        .render(columns.navigator, cx);
     shown.comments_list().forget_all_but(&commented);
     let inputs = BlockViewInputs {
         commentable,
@@ -189,21 +185,22 @@ pub fn annotate_view(
         .flex()
         .child(contents)
         .child(div().flex_1().min_w_0().h_full().child(document))
-        .child(comments_column(
-            columns.comments,
-            shown.comments_list(),
-            comments
-                .into_listed()
-                .map(|(block, (id, excerpt, element))| ListedCard {
-                    block,
-                    id,
-                    excerpt,
-                    element,
-                })
-                .collect(),
-            empty_hint,
-            cx,
-        ))
+        .child(
+            shown.comments_list().render(
+                columns.comments,
+                comments
+                    .into_listed()
+                    .map(|(block, (id, excerpt, element))| ListedCard {
+                        block,
+                        id,
+                        excerpt,
+                        element,
+                    })
+                    .collect(),
+                empty_hint,
+                cx,
+            ),
+        )
         .into_any_element()
 }
 
