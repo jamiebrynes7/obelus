@@ -1,13 +1,17 @@
+pub(crate) mod arguments;
+pub(crate) mod git;
+pub(crate) mod local_images;
+
 use std::env;
 use std::path::PathBuf;
 
 use obelus_client::Client;
 use obelus_protocol::NewSession;
 
-use crate::commands::arguments::require_utf8;
 use crate::failure::{Failure, LocalError};
-use crate::git::resolve_group;
-use crate::local_images::LocalImage;
+use crate::filing::arguments::require_utf8;
+use crate::filing::git::resolve_group;
+use crate::filing::local_images::LocalImage;
 use crate::output::Filed;
 
 pub(crate) fn submit(session: NewSession, images: Vec<LocalImage>) -> Result<Filed, Failure> {

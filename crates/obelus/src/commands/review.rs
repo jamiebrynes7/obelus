@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use obelus_protocol::{Description, Filing, NewSession, Subject, Title};
 
-use crate::commands::submit::{caller_group, submit};
 use crate::failure::{Failure, LocalError};
-use crate::git::{DiffBase, working_tree_patch};
+use crate::filing;
+use crate::filing::git::{DiffBase, working_tree_patch};
 use crate::output::Filed;
 
 #[derive(Args)]
@@ -80,7 +80,7 @@ impl PatchSource {
     }
 }
 
-pub(crate) fn review(args: ReviewArgs) -> Result<Filed, Failure> {
+pub(crate) fn run(args: ReviewArgs) -> Result<Filed, Failure> {
     let ReviewArgs {
         title,
         base,
@@ -92,13 +92,13 @@ pub(crate) fn review(args: ReviewArgs) -> Result<Filed, Failure> {
         .as_deref()
         .map(read_description)
         .transpose()?;
-    let group = caller_group()?;
+    let group = filing::caller_group()?;
     let snapshot = PatchSource::new(patch, base, dir).read()?;
     if snapshot.trim().is_empty() {
         return Err(LocalError::NothingToReview.into());
     }
 
-    submit(
+    filing::submit(
         NewSession {
             filing: Filing {
                 title,

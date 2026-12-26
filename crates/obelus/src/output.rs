@@ -1,7 +1,7 @@
+use std::process::{ExitCode, Termination};
+
 use obelus_protocol::{Decision, SessionId};
 use serde::Serialize;
-
-use crate::exit::Exit;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -21,6 +21,21 @@ impl Output {
             Self::Filed(_) | Self::Decided(_) => Exit::Success,
             Self::Pending(_) => Exit::TimedOut,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Exit {
+    Success = 0,
+    Local = 1,
+    Daemon = 2,
+    TimedOut = 3,
+}
+
+impl Termination for Exit {
+    fn report(self) -> ExitCode {
+        ExitCode::from(self as u8)
     }
 }
 
@@ -74,6 +89,14 @@ mod tests {
     use obelus_protocol::test_support::{annotate_decision, session_id};
 
     use super::*;
+
+    #[test]
+    fn exits_map_to_the_codes_the_spec_assigns() {
+        assert_eq!(Exit::Success as u8, 0);
+        assert_eq!(Exit::Local as u8, 1);
+        assert_eq!(Exit::Daemon as u8, 2);
+        assert_eq!(Exit::TimedOut as u8, 3);
+    }
 
     #[test]
     fn filed_renders_as_an_object_holding_only_the_id() {

@@ -3,13 +3,13 @@ use std::path::Path;
 
 use obelus_protocol::{Filing, NewSession, Subject, Title, local_image_references};
 
-use crate::commands::arguments::require_utf8;
-use crate::commands::submit::{caller_group, submit};
 use crate::failure::{Failure, LocalError};
-use crate::local_images::{BadReferences, LocalImage};
+use crate::filing;
+use crate::filing::arguments::require_utf8;
+use crate::filing::local_images::{BadReferences, LocalImage};
 use crate::output::Filed;
 
-pub(crate) fn annotate(title: Title, file: &Path) -> Result<Filed, Failure> {
+pub(crate) fn run(title: Title, file: &Path) -> Result<Filed, Failure> {
     let unreadable = |source| LocalError::Unreadable {
         path: file.to_path_buf(),
         source,
@@ -34,9 +34,9 @@ pub(crate) fn annotate(title: Title, file: &Path) -> Result<Filed, Failure> {
         }
         .into());
     }
-    let group = caller_group()?;
+    let group = filing::caller_group()?;
 
-    submit(
+    filing::submit(
         NewSession {
             filing: Filing {
                 title,

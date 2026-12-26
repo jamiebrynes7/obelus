@@ -1,8 +1,6 @@
 mod commands;
-mod exit;
 mod failure;
-mod git;
-mod local_images;
+mod filing;
 mod output;
 
 use std::path::PathBuf;
@@ -11,11 +9,10 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use obelus_protocol::{SessionId, Title};
 
-use crate::commands::annotate::annotate;
-use crate::commands::review::{ReviewArgs, review};
-use crate::commands::wait::{parse_timeout, wait};
-use crate::exit::Exit;
-use crate::output::Output;
+use crate::commands::review::ReviewArgs;
+use crate::commands::wait::parse_timeout;
+use crate::commands::{annotate, review, wait};
+use crate::output::{Exit, Output};
 
 #[derive(Parser)]
 #[command(
@@ -65,9 +62,9 @@ fn main() -> Exit {
         }
     };
     let outcome = match cli.command {
-        Command::Annotate { title, file } => annotate(title, &file).map(Output::Filed),
-        Command::Review(args) => review(args).map(Output::Filed),
-        Command::Wait { id, timeout } => wait(id, timeout).map(Output::from),
+        Command::Annotate { title, file } => annotate::run(title, &file).map(Output::Filed),
+        Command::Review(args) => review::run(args).map(Output::Filed),
+        Command::Wait { id, timeout } => wait::run(id, timeout).map(Output::from),
     };
     match outcome {
         Ok(output) => {
