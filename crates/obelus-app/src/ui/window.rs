@@ -1304,7 +1304,7 @@ mod tests {
     use gpui_kit::component::ThemeMode;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        InputEvent, Modifiers, MouseMoveEvent, ScrollDelta, ScrollEvent, TestAppContext,
+        InputEvent, Modifiers, MouseMoveEvent, Role, ScrollDelta, ScrollEvent, TestAppContext,
         WindowHandle, point,
     };
     use obelus_client::{Client, ConnectOptions};
@@ -1359,9 +1359,13 @@ mod tests {
     }
 
     fn file(daemon: &TestDaemon, title: &str) -> SessionId {
+        file_session(daemon, annotate_session(title, "/repo"))
+    }
+
+    fn file_session(daemon: &TestDaemon, session: NewSession) -> SessionId {
         Client::connect_with_options(ConnectOptions::default().socket(daemon.home().socket()))
             .unwrap()
-            .create(annotate_session(title, "/repo"))
+            .create(session)
             .unwrap()
     }
 
@@ -2941,5 +2945,29 @@ mod tests {
                 assert!(!draft.reviewed_files().contains("a.txt"));
             })
             .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_reviews_diff_is_released_once_another_session_is_shown(cx: &mut TestAppContext) {
+        let daemon = TestDaemon::start();
+        let first = file_session(&daemon, review_session("First", "/repo"));
+        let second = file_session(&daemon, review_session("Second", "/repo"));
+        let (window, queue) = queue_window_and_its_queue(&daemon, cx);
+        wait_until_listed(cx, &queue, 2);
+        open_and_show(cx, window, &first);
+        wait_until(cx, window.into(), "the file tree is drawn", |window, _| {
+            !window.find_all_by_role(Role::TreeItem).is_empty()
+        });
+        let diff = window
+            .read_with(cx, |window, _| {
+                window.shown_diff().unwrap().state().downgrade()
+            })
+            .unwrap();
+
+        open_and_show(cx, window, &second);
+
+        wait_until(cx, window.into(), "the first diff is released", |_, _| {
+            diff.upgrade().is_none()
+        });
     }
 }
