@@ -7,8 +7,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEntry, tree};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable};
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, IntoElement, ParentElement, Pixels, SharedString,
-    Styled, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    TestSupportExt, WeakEntity, Window, div, prelude::*, px,
 };
 use obelus_diff::DiffState;
 
@@ -42,7 +42,7 @@ pub fn file_tree(
     column: NavigatorColumn,
     cx: &Context<QueueWindow>,
 ) -> AnyElement {
-    let diff = review.state().clone();
+    let diff = review.state().downgrade();
     let file_changes = review.file_changes().clone();
     let progress = reviewed_files
         .map(|reviewed| reviewed_progress(reviewed.progress_through(review.file_paths())));
@@ -83,7 +83,7 @@ fn file_filter(field: &FileFilterField, cx: &Context<QueueWindow>) -> AnyElement
 
 fn matching_files(
     review: &ReviewDiff,
-    diff: Entity<DiffState>,
+    diff: WeakEntity<DiffState>,
     file_changes: Rc<FileChanges>,
     reviewed_files: Option<Rc<ReviewedFiles>>,
     cx: &Context<QueueWindow>,
@@ -112,7 +112,7 @@ fn matching_files(
 fn file_tree_row(
     ix: usize,
     entry: &TreeEntry,
-    diff: &Entity<DiffState>,
+    diff: &WeakEntity<DiffState>,
     file_changes: &Rc<FileChanges>,
     reviewed: bool,
     cx: &App,
@@ -174,7 +174,8 @@ fn file_tree_row(
     }
     let (diff, path) = (diff.clone(), item.id.clone());
     row.on_click(move |_, _, cx| {
-        diff.update(cx, |diff, cx| diff.scroll_to_file(&path, cx));
+        diff.update(cx, |diff, cx| diff.scroll_to_file(&path, cx))
+            .ok();
     })
 }
 
